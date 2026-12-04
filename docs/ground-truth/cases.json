@@ -124,7 +124,7 @@
       "variants": [
         {
           "label": "soi36-frontage",
-          "why": "The OSM site boundary is 13 m from the Soi 36 centreline, outside the 12 m class-default right-of-way + 3 m tolerance, so the engine does not see Soi 36 as a frontage. Mark it by hand as the UI allows (cleaned edge 0 = the west edge along Soi 36).",
+          "why": "The OSM site boundary is 13 m from the Soi 36 centreline, outside the 12 m class-default right-of-way + 3 m tolerance, so the engine does not see Soi 36 as a frontage (it warns, naming 19.6 m as the width at which it would). Since the 4 Dec 2026 fix the height plane uses Soi 36 anyway (nearest public road, MR55 ข้อ 44); marking the edge by hand (cleaned edge 0 = the west edge along Soi 36) adds its R14 setback and R24 frontage.",
           "frontageOverride": {
             "0": "osm-156261482"
           }
@@ -253,6 +253,13 @@
           "widthOverrides": {
             "osm-156261441": 10
           }
+        },
+        {
+          "label": "rear-driveway-private",
+          "why": "Since the 4 Dec 2026 fix, R17 uses public roads the plot does not front. Behind the plot (west) the engine finds way/868601722, which the app's roads.geojson has as highway=residential (8 m class default), so its plane binds the tower's rear (56 m). The 4 Dec 2026 OSM extract tags it highway=service, service=driveway, access=private, and the Checkraka review (S5) names a ~2-storey house on the west side and no road. Re-run without it.",
+          "excludeRoads": [
+            "osm-868601722"
+          ]
         }
       ],
       "expected": {
@@ -355,7 +362,16 @@
           "note": "aggregator; unit counts elsewhere vary (156/158/227/459)"
         }
       ],
-      "variants": [],
+      "variants": [
+        {
+          "label": "rear-lane-not-public",
+          "why": "Since the 4 Dec 2026 fix, R17 uses public roads the plot does not front. Behind the plot the engine finds way/340474222 + way/975270186, tagged highway=residential in OSM with no name, no access tag and no BMA register width; whether it is a public road (ถนนสาธารณะ) is unknown. Re-run without it.",
+          "excludeRoads": [
+            "osm-340474222",
+            "osm-975270186"
+          ]
+        }
+      ],
       "expected": {
         "highRiseLegalR24": true,
         "topUnderPlane": false,

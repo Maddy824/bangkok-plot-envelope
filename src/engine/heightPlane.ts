@@ -1,10 +1,12 @@
 // R17 height planes and R18 governing road.
 // For road r: h_r(p) = slope × (s_r(p) + W_r/2), where s_r is the signed distance from the
-// infinite line through r's centreline segment nearest its frontage (positive toward the plot).
+// infinite line through r's centreline segment nearest its frontage (or, for a road the plot does
+// not front, nearest the plot), positive toward the plot.
 // This is 2 × the distance to the far road boundary: a plane.
 import type { EdgeInfo, Ring, XY } from './types';
-import { RULES, ruleEnabled } from './rules';
+import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
 import { nearestSegment, type LocalRoad } from './frontage';
+import { distToSegment } from './polygon';
 
 export interface Plane {
   roadId: string;
@@ -14,6 +16,8 @@ export interface Plane {
   s0: number; // s(p) = nx·x + ny·y + s0
   dirX: number; // road direction (unit)
   dirY: number;
+  /** The plot fronts this road (MR55 ข้อ 45–46 apply only between such roads). */
+  frontage: boolean;
 }
 
 /** Linear function f(p) = a·x + b·y + c. */
@@ -32,32 +36,68 @@ export const planeLin = (pl: Plane): Lin => {
 /** distance from p to r's near boundary */
 const nearDist = (pl: Plane, p: XY) => sDist(pl, p) - pl.widthM / 2;
 
+/** Index and distance of the centreline segment nearest the plot boundary. */
+function segmentNearestRing(ring: Ring, line: XY[]): { i: number; d: number } {
+  let best = { i: 0, d: Infinity };
+  const n = ring.length;
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i];
+    const b = line[i + 1];
+    let d = Infinity;
+    for (let k = 0; k < n; k++) {
+      const p = ring[k];
+      const q = ring[(k + 1) % n];
+      d = Math.min(d, distToSegment(p, a, b), distToSegment(a, p, q), distToSegment(b, p, q));
+    }
+    if (d < best.d) best = { i, d };
+  }
+  return best;
+}
+
+/**
+ * One plane per road that can govern R17 (MR55 ข้อ 44: the far boundary of the public road nearest the building):
+ * - every frontage road, anchored on the centreline segment nearest its longest frontage edge;
+ * - every other public road (not `privateLane`) whose centreline comes within ASSUMPTIONS.planeRoadMaxM of the plot,
+ *   anchored on the segment nearest the plot, if the straight line through that segment keeps the whole plot
+ *   outside the extended right-of-way (a road pointing at the plot, e.g. a dead end, is not used).
+ */
 export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): Plane[] {
   const out: Plane[] = [];
   const n = ring.length;
-  for (const r of roads) {
-    const fr = edges.filter((e) => e.roadId === r.id);
-    if (!fr.length || r.line.length < 2) continue;
-    const e = fr.reduce((a, b) => (b.lengthM > a.lengthM ? b : a));
-    const a = ring[e.index];
-    const b = ring[(e.index + 1) % n];
-    const mid: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const seg = nearestSegment(mid, r.line);
-    const q = r.line[seg.i];
-    const q2 = r.line[seg.i + 1];
+  const cx = ring.reduce((s, p) => s + p[0], 0) / n;
+  const cy = ring.reduce((s, p) => s + p[1], 0) / n;
+  const make = (r: LocalRoad, i: number, frontage: boolean): Plane => {
+    const q = r.line[i];
+    const q2 = r.line[i + 1];
     const L = Math.hypot(q2[0] - q[0], q2[1] - q[1]);
     const dirX = (q2[0] - q[0]) / L;
     const dirY = (q2[1] - q[1]) / L;
     let nx = -dirY;
     let ny = dirX;
     // orient toward the plot centroid side
-    const cx = ring.reduce((s, p) => s + p[0], 0) / n;
-    const cy = ring.reduce((s, p) => s + p[1], 0) / n;
     if (nx * (cx - q[0]) + ny * (cy - q[1]) < 0) {
       nx = -nx;
       ny = -ny;
     }
-    out.push({ roadId: r.id, widthM: r.widthM, nx, ny, s0: -(nx * q[0] + ny * q[1]), dirX, dirY });
+    return { roadId: r.id, widthM: r.widthM, nx, ny, s0: -(nx * q[0] + ny * q[1]), dirX, dirY, frontage };
+  };
+  for (const r of roads) {
+    if (r.line.length < 2) continue;
+    const fr = edges.filter((e) => e.roadId === r.id);
+    if (fr.length) {
+      const e = fr.reduce((a, b) => (b.lengthM > a.lengthM ? b : a));
+      const a = ring[e.index];
+      const b = ring[(e.index + 1) % n];
+      out.push(make(r, nearestSegment([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], r.line).i, true));
+      continue;
+    }
+    if (r.privateLane) continue;
+    const seg = segmentNearestRing(ring, r.line);
+    if (seg.d > ASSUMPTIONS.planeRoadMaxM) continue;
+    const pl = make(r, seg.i, false);
+    const inside = r.widthM / 2 - RULES.R14.params.inRoadToleranceM;
+    if (ring.some((p) => sDist(pl, p) < inside)) continue;
+    out.push(pl);
   }
   return out;
 }
@@ -65,6 +105,8 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
 export interface GovPiece {
   plane: Plane;
   region: Ring; // convex, large; pieces partition the plane
+  /** R18 where a fronted road's plane was replaced by the wider fronted road's (MR55 ข้อ 45–46), else R17. */
+  ruleId: 'R17' | 'R18';
 }
 
 export interface Governance {
@@ -114,44 +156,49 @@ export function bigBox(ring: Ring, pad = 2000): Ring {
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 }
 
-/**
- * R18 (MR55 ข้อ 45–46): with ≥ 2 frontage roads, the widest governs everywhere if, for every
- * other road, it is a corner (directions differ > 45°) with the plot's extent along the narrower
- * road ≤ 60 m, or opposite (near-parallel, on opposite sides, near boundaries ≤ 60 m apart) with the
- * plot's extent along the wider road ≤ 60 m. The plot extent stands in for the building length
- * (conservative: a shorter building could qualify where the plot does not). Otherwise each point
- * takes the plane of the road whose near boundary is nearest.
- */
-export function governing(ring: Ring, planes: Plane[], opts: { disabledRules: string[] }): Governance {
-  const box = bigBox(ring);
-  if (planes.length === 0) return { pieces: [], widerRoadId: null, lines: [], note: 'No height plane (R17 off or no frontage).' };
-  if (planes.length === 1) {
-    return { pieces: [{ plane: planes[0], region: box }], widerRoadId: null, lines: [], note: `Height plane from the only frontage road.` };
-  }
+/** The wider fronted road if MR55 ข้อ 45–46 hand the plane to it (see `governing`), else null. */
+function widerFronted(ring: Ring, front: Plane[], opts: { disabledRules: string[] }): Plane | null {
+  if (front.length < 2 || !ruleEnabled(opts, 'R18')) return null;
   const p18 = RULES.R18.params;
-  const wide = planes.reduce((a, b) => (b.widthM > a.widthM ? b : a));
+  const wide = front.reduce((a, b) => (b.widthM > a.widthM ? b : a));
   const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length;
   const cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-  let widerOk = ruleEnabled(opts, 'R18');
-  for (const o of planes) {
-    if (!widerOk || o === wide) continue;
+  for (const o of front) {
+    if (o === wide) continue;
     const cosA = Math.abs(o.dirX * wide.dirX + o.dirY * wide.dirY);
     const angle = (Math.acos(Math.min(1, cosA)) * 180) / Math.PI;
+    let ok: boolean;
     if (angle > p18.cornerAngleDeg) {
-      widerOk = extentAlong(ring, o.dirX, o.dirY) <= p18.maxLengthM;
+      ok = extentAlong(ring, o.dirX, o.dirY) <= p18.maxLengthM;
     } else {
       const opposite = o.nx * wide.nx + o.ny * wide.ny < 0;
       const apart = nearDist(o, [cx, cy]) + nearDist(wide, [cx, cy]);
-      widerOk = opposite && apart <= p18.maxApartM && extentAlong(ring, wide.dirX, wide.dirY) <= p18.maxLengthM;
+      ok = opposite && apart <= p18.maxApartM && extentAlong(ring, wide.dirX, wide.dirY) <= p18.maxLengthM;
     }
+    if (!ok) return null;
   }
-  if (widerOk) {
-    return {
-      pieces: [{ plane: wide, region: box }],
-      widerRoadId: wide.roadId,
-      lines: [],
-      note: `The wider road (${wide.widthM} m) governs the height plane everywhere (MR55 ข้อ 45–46).`,
-    };
+  return wide;
+}
+
+/**
+ * Each point takes the plane of the road whose near boundary is nearest (MR55 ข้อ 44), among all planes from
+ * `buildPlanes` (frontage roads and nearby public roads the plot does not front).
+ * R18 (MR55 ข้อ 45–46), only between roads the plot fronts: with ≥ 2 frontage roads, the widest replaces the
+ * others wherever they are nearest if, for every other frontage road, it is a corner (directions differ > 45°)
+ * with the plot's extent along the narrower road ≤ 60 m, or opposite (near-parallel, on opposite sides, near
+ * boundaries ≤ 60 m apart) with the plot's extent along the wider road ≤ 60 m. The plot extent stands in for
+ * the building length (conservative: a shorter building could qualify where the plot does not).
+ */
+export function governing(ring: Ring, planes: Plane[], opts: { disabledRules: string[] }): Governance {
+  const box = bigBox(ring);
+  if (planes.length === 0) return { pieces: [], widerRoadId: null, lines: [], note: 'No height plane (R17 off or no road).' };
+  const wide = widerFronted(ring, planes.filter((p) => p.frontage), opts);
+  const gov = (p: Plane) => (wide && p.frontage ? wide : p);
+  const ruleOf = (p: Plane): 'R17' | 'R18' => (wide && p.frontage ? 'R18' : 'R17');
+  const widerRoadId = wide?.roadId ?? null;
+  if (new Set(planes.map(gov)).size === 1) {
+    const note = wide ? `The wider road (${wide.widthM} m) governs the height plane everywhere (MR55 ข้อ 45–46).` : 'Height plane from the only road that governs here.';
+    return { pieces: [{ plane: gov(planes[0]), region: box, ruleId: ruleOf(planes[0]) }], widerRoadId, lines: [], note };
   }
   const pieces: GovPiece[] = [];
   const lines: Lin[] = [];
@@ -162,11 +209,14 @@ export function governing(ring: Ring, planes: Plane[], opts: { disabledRules: st
       // nearDist_b − nearDist_a ≥ 0
       const f: Lin = { a: b.nx - a.nx, b: b.ny - a.ny, c: b.s0 - b.widthM / 2 - (a.s0 - a.widthM / 2) };
       region = clipHalf(region, f);
-      if (a.roadId < b.roadId) lines.push(f);
+      if (a.roadId < b.roadId && gov(a) !== gov(b)) lines.push(f);
     }
-    if (region.length >= 3) pieces.push({ plane: a, region });
+    if (region.length >= 3) pieces.push({ plane: gov(a), region, ruleId: ruleOf(a) });
   }
-  return { pieces, widerRoadId: null, lines, note: 'Each point takes the height plane of the nearest road (MR55 ข้อ 44).' };
+  const note = wide
+    ? `The wider road (${wide.widthM} m) governs the height plane next to the roads the plot fronts (MR55 ข้อ 45–46); elsewhere each point takes the nearest public road (ข้อ 44).`
+    : 'Each point takes the height plane of the nearest public road (MR55 ข้อ 44).';
+  return { pieces, widerRoadId, lines, note };
 }
 
 function inConvex(p: XY, poly: Ring): boolean {
@@ -178,19 +228,24 @@ function inConvex(p: XY, poly: Ring): boolean {
   return true;
 }
 
-/** Governing plane at p (the nearest-road piece containing p; ties take the lower). */
-export function planeAt(g: Governance, p: XY): Plane | null {
-  let best: Plane | null = null;
+/** Governing piece at p (the nearest-road piece containing p; ties take the lower). */
+export function pieceAt(g: Governance, p: XY): GovPiece | null {
+  let best: GovPiece | null = null;
   let bh = Infinity;
   for (const pc of g.pieces) {
     if (!inConvex(p, pc.region)) continue;
     const h = planeHeight(pc.plane, p);
     if (h < bh) {
       bh = h;
-      best = pc.plane;
+      best = pc;
     }
   }
   return best;
+}
+
+/** Governing plane at p. */
+export function planeAt(g: Governance, p: XY): Plane | null {
+  return pieceAt(g, p)?.plane ?? null;
 }
 
 /** Allowed highest point at p: min(governing plane, cap). */

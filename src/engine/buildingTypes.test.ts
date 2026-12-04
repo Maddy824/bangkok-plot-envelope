@@ -132,3 +132,38 @@ describe('hotel end to end through computeSite', () => {
   });
 });
 
+describe('office parking R36 (BMA44 ข้อ 83(6), 84(6), 84(16), 85; MR7 ข้อ 3(1)(ฉ))', () => {
+  const office = BUILDING_TYPES.office;
+  // useM2 = gross area of the office floors (lobby and parking floors excluded)
+  const p = (useM2: number, gfaM2: number, disabledRules: string[] = []) => requiredParking(office, { gfaM2, units: 0, bigUnits: 0, useM2 }, { disabledRules });
+  it('1 space per 60 m² of office floor, fractions rounded up; none below 300 m² of office', () => {
+    expect(p(299, 299)).toBe(0);
+    expect(p(300, 300)).toBe(5);
+    expect(p(1830, 1900)).toBe(31); // ⌈30.5⌉
+    expect(p(12000, 16000)).toBe(200); // ⌈16,000 ÷ 120⌉ = 134 is less
+  });
+  it('a large building (> 2,000 m²) needs at least ⌈GFA ÷ 120⌉, whichever is more', () => {
+    expect(p(1200, 2500)).toBe(21); // 20 by office area, ⌈2,500 ÷ 120⌉ = 21
+  });
+  it('switched off (R36) needs no parking', () => {
+    expect(p(12000, 16000, ['R36'])).toBe(0);
+  });
+});
+
+describe('office end to end through computeSite', () => {
+  const res = computeSite(input(rectXY(60, 60), [roadEW('r', 10, -5)], 'office'));
+  it('the parking check is R36 with a requirement, not an unresearched warning', () => {
+    for (const d of res.designs.filter((x) => x.floors.length)) {
+      const officeM2 = d.floors.filter((f) => f.use === 'office').reduce((s, f) => s + f.areaM2, 0);
+      const want = Math.max(officeM2 >= 300 ? Math.ceil(officeM2 / 60) : 0, d.gfaM2 > 2000 ? Math.ceil(d.gfaM2 / 120) : 0);
+      expect(d.parkingRequired).toBe(want);
+      const c = d.checks.find((x) => x.label === 'Parking')!;
+      expect(c.ruleId).toBe('R36');
+      expect(c.status).not.toBe('warn');
+      expect(c.required).toMatch(/60 m²/);
+      expect(d.checks.find((x) => x.ruleId === 'R29')).toBeUndefined();
+    }
+    expect(res.rules.find((r) => r.id === 'R36')!.applies).toBe(true);
+    expect(res.rules.find((r) => r.id === 'R29')!.applies).toBe(false);
+  });
+});

@@ -7,6 +7,7 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:frontage-width-dependent",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -28,11 +29,11 @@
       "farPublished": 9.59,
       "regime": "highrise",
       "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
-      "planeMinAtFootprintM": 101.6,
-      "planeMaxAtFootprintM": 260.2,
+      "planeMinAtFootprintM": 53.9,
+      "planeMaxAtFootprintM": 101.6,
       "topM": 177,
       "topUnderPlane": false,
-      "planeOkSharePct": 53,
+      "planeOkSharePct": 0,
       "footprintM2": 1409,
       "footprintOutsideM2": 0,
       "footprintMaxIntrusionM": 0,
@@ -53,20 +54,22 @@
         },
         {
           "id": "B",
-          "feasible": true,
+          "feasible": false,
           "gfaM2": 32942,
           "far": 8,
-          "fails": []
+          "fails": [
+            "R17"
+          ]
         }
       ],
       "bestScheme": {
-        "id": "B",
-        "gfaM2": 32942,
-        "far": 8
+        "id": "A",
+        "gfaM2": 9999,
+        "far": 2.43
       },
       "fits": false,
       "failures": [
-        "top 177 m over the height plane (101.6 m at the worst footprint corner; full height allowed on 53% of the footprint)",
+        "top 177 m over the height plane (53.9 m at the worst footprint corner; full height allowed on 0% of the footprint)",
         "GFA 38352 m² over the FAR cap 32942 m²"
       ]
     },
@@ -154,6 +157,7 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:frontage-width-dependent",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -175,11 +179,11 @@
       "farPublished": 9.59,
       "regime": "highrise",
       "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
-      "planeMinAtFootprintM": 101.6,
-      "planeMaxAtFootprintM": 260.2,
+      "planeMinAtFootprintM": 53.9,
+      "planeMaxAtFootprintM": 101.6,
       "topM": 177,
       "topUnderPlane": false,
-      "planeOkSharePct": 53,
+      "planeOkSharePct": 0,
       "footprintM2": 1409,
       "footprintOutsideM2": 0,
       "footprintMaxIntrusionM": 0,
@@ -200,25 +204,165 @@
         },
         {
           "id": "B",
-          "feasible": true,
-          "gfaM2": 39530,
-          "far": 9.6,
-          "fails": []
+          "feasible": false,
+          "gfaM2": 36788,
+          "far": 8.93,
+          "fails": [
+            "R17",
+            "R32"
+          ]
         }
       ],
       "bestScheme": {
-        "id": "B",
-        "gfaM2": 39530,
-        "far": 9.6
+        "id": "A",
+        "gfaM2": 9999,
+        "far": 2.43
       },
       "fits": false,
       "failures": [
-        "top 177 m over the height plane (101.6 m at the worst footprint corner; full height allowed on 53% of the footprint)"
+        "top 177 m over the height plane (53.9 m at the worst footprint corner; full height allowed on 0% of the footprint)"
       ]
     },
     {
       "id": "be33",
       "variant": "data",
+      "ok": true,
+      "issues": [
+        "warning:crosses-private-lane"
+      ],
+      "zone": "ย.10-4 100%",
+      "plotM2": 3223,
+      "plotPublishedM2": 3223.6,
+      "plotDiffPct": 0,
+      "frontage": [
+        {
+          "roadId": "osm-156261441",
+          "name": "Soi Sukhumvit 33",
+          "widthM": 9.5,
+          "source": "bma",
+          "frontageM": 50.5
+        }
+      ],
+      "farCap": 8,
+      "gfaCapM2": 25787,
+      "gfaPublishedM2": null,
+      "farPublished": null,
+      "regime": "highrise",
+      "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
+      "planeMinAtFootprintM": 56,
+      "planeMaxAtFootprintM": 96,
+      "topM": 100.2,
+      "topUnderPlane": false,
+      "planeOkSharePct": 0,
+      "footprintM2": 641,
+      "footprintOutsideM2": 0,
+      "footprintMaxIntrusionM": 0,
+      "footprintInside": true,
+      "highRiseLegalR24": false,
+      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma)",
+      "gfaUnderCap": null,
+      "openLandM2": 2582,
+      "openLandNeedM2": 967,
+      "openSpaceOk": true,
+      "schemes": [
+        {
+          "id": "A",
+          "feasible": true,
+          "gfaM2": 9875,
+          "far": 3.06,
+          "fails": []
+        },
+        {
+          "id": "B",
+          "feasible": false,
+          "gfaM2": 25606,
+          "far": 7.94,
+          "fails": [
+            "R24"
+          ]
+        }
+      ],
+      "bestScheme": {
+        "id": "A",
+        "gfaM2": 9875,
+        "far": 3.06
+      },
+      "fits": false,
+      "failures": [
+        "top 100.2 m over the height plane (56 m at the worst footprint corner; full height allowed on 0% of the footprint)",
+        "high-rise not allowed on this frontage (R24: needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma))"
+      ]
+    },
+    {
+      "id": "be33",
+      "variant": "soi33-10m",
+      "ok": true,
+      "issues": [
+        "warning:crosses-private-lane"
+      ],
+      "zone": "ย.10-4 100%",
+      "plotM2": 3223,
+      "plotPublishedM2": 3223.6,
+      "plotDiffPct": 0,
+      "frontage": [
+        {
+          "roadId": "osm-156261441",
+          "name": "Soi Sukhumvit 33",
+          "widthM": 10,
+          "source": "user",
+          "frontageM": 50.5
+        }
+      ],
+      "farCap": 8,
+      "gfaCapM2": 25787,
+      "gfaPublishedM2": null,
+      "farPublished": null,
+      "regime": "highrise",
+      "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
+      "planeMinAtFootprintM": 56,
+      "planeMaxAtFootprintM": 96.5,
+      "topM": 100.2,
+      "topUnderPlane": false,
+      "planeOkSharePct": 0,
+      "footprintM2": 641,
+      "footprintOutsideM2": 0,
+      "footprintMaxIntrusionM": 0,
+      "footprintInside": true,
+      "highRiseLegalR24": true,
+      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (10 m, user)",
+      "gfaUnderCap": null,
+      "openLandM2": 2582,
+      "openLandNeedM2": 967,
+      "openSpaceOk": true,
+      "schemes": [
+        {
+          "id": "A",
+          "feasible": true,
+          "gfaM2": 9878,
+          "far": 3.06,
+          "fails": []
+        },
+        {
+          "id": "B",
+          "feasible": true,
+          "gfaM2": 25674,
+          "far": 7.96,
+          "fails": []
+        }
+      ],
+      "bestScheme": {
+        "id": "B",
+        "gfaM2": 25674,
+        "far": 7.96
+      },
+      "fits": false,
+      "failures": [
+        "top 100.2 m over the height plane (56 m at the worst footprint corner; full height allowed on 0% of the footprint)"
+      ]
+    },
+    {
+      "id": "be33",
+      "variant": "rear-driveway-private",
       "ok": true,
       "issues": [
         "warning:crosses-private-lane"
@@ -287,75 +431,73 @@
       ]
     },
     {
-      "id": "be33",
-      "variant": "soi33-10m",
+      "id": "diplomat39",
+      "variant": "data",
       "ok": true,
-      "issues": [
-        "warning:crosses-private-lane"
-      ],
+      "issues": [],
       "zone": "ย.10-4 100%",
-      "plotM2": 3223,
-      "plotPublishedM2": 3223.6,
+      "plotM2": 2948,
+      "plotPublishedM2": 2948,
       "plotDiffPct": 0,
       "frontage": [
         {
-          "roadId": "osm-156261441",
-          "name": "Soi Sukhumvit 33",
-          "widthM": 10,
-          "source": "user",
-          "frontageM": 50.5
+          "roadId": "osm-156261446",
+          "name": "Soi Sukhumvit 39",
+          "widthM": 12,
+          "source": "class-default",
+          "frontageM": 38.4
         }
       ],
       "farCap": 8,
-      "gfaCapM2": 25787,
+      "gfaCapM2": 23582,
       "gfaPublishedM2": null,
       "farPublished": null,
       "regime": "highrise",
       "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
-      "planeMinAtFootprintM": 93.4,
-      "planeMaxAtFootprintM": 132.8,
+      "planeMinAtFootprintM": 53.6,
+      "planeMaxAtFootprintM": 106.2,
       "topM": 100.2,
       "topUnderPlane": false,
-      "planeOkSharePct": 85,
-      "footprintM2": 641,
+      "planeOkSharePct": 10,
+      "footprintM2": 1304,
       "footprintOutsideM2": 0,
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (10 m, user)",
+      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 38.4 m on Soi Sukhumvit 39 (12 m, class-default)",
       "gfaUnderCap": null,
-      "openLandM2": 2582,
-      "openLandNeedM2": 967,
+      "openLandM2": 1644,
+      "openLandNeedM2": 884,
       "openSpaceOk": true,
       "schemes": [
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9878,
-          "far": 3.06,
+          "gfaM2": 9898,
+          "far": 3.36,
           "fails": []
         },
         {
           "id": "B",
           "feasible": true,
-          "gfaM2": 25675,
-          "far": 7.97,
+          "gfaM2": 23582,
+          "far": 8,
           "fails": []
         }
       ],
       "bestScheme": {
         "id": "B",
-        "gfaM2": 25675,
-        "far": 7.97
+        "gfaM2": 23582,
+        "far": 8
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (93.4 m at the worst footprint corner; full height allowed on 85% of the footprint)"
+        "top 100.2 m over the height plane (53.6 m at the worst footprint corner; full height allowed on 10% of the footprint)"
       ]
     },
     {
       "id": "diplomat39",
-      "variant": "data",
+      "variant": "rear-lane-not-public",
       "ok": true,
       "issues": [],
       "zone": "ย.10-4 100%",
@@ -453,7 +595,7 @@
       "regime": "lowrise",
       "regimeWhy": "roof deck 22.9 m < 23 m and GFA < 10,000 m²",
       "planeMinAtFootprintM": 14,
-      "planeMaxAtFootprintM": 90.2,
+      "planeMaxAtFootprintM": 74.4,
       "topM": 25.5,
       "topUnderPlane": false,
       "planeOkSharePct": 98,
@@ -478,11 +620,10 @@
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 32812,
-          "far": 7.35,
+          "gfaM2": 31316,
+          "far": 7.02,
           "fails": [
-            "R24",
-            "R17"
+            "R24"
           ]
         }
       ],

@@ -4,6 +4,7 @@ import { COORDINATE_SYSTEM, type Layer } from '@deck.gl/core';
 import { PathLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
 import type { Face, FloorUse, Ring, SiteResult } from '../engine';
 import type { DesignId, Regime } from '../store';
+import { FRONTAGE_STRIP_LINE, SHADOW_NEIGHBOUR, SHADOW_SCHEME } from './sun/palette';
 
 type RGBA = [number, number, number, number];
 
@@ -28,6 +29,17 @@ const SETBACK_LINE: RGBA = [176, 112, 0, 230];
 
 const GROUND_Z = 0.04;
 const FLOOR_GAP = 0.3;
+// Ground shadows sit just above the plot line's ground and below the strip line, so nothing z-fights.
+const SHADOW_Z_NEIGHBOUR = 0.06;
+const SHADOW_Z_SCHEME = 0.08;
+
+/** Ground shadows from the sun study (src/ui/sun), in the same local metres as the result. */
+export interface ShadowLayerData {
+  origin: [number, number];
+  scheme: Ring[][];
+  neighbours: Ring[][];
+  strips: Ring[];
+}
 
 export interface LayerState {
   result: SiteResult | null;
@@ -36,6 +48,39 @@ export interface LayerState {
   hoverRule: string | null;
   showMassing: boolean;
   onHoverRule(id: string | null): void;
+}
+
+const lifted = (poly: Ring[], z: number) => poly.map((ring) => ring.map(([x, y]) => [x, y, z]));
+
+export function buildShadowLayers(sun: ShadowLayerData | null): Layer[] {
+  if (!sun) return [];
+  const common = { coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS, coordinateOrigin: [sun.origin[0], sun.origin[1], 0] as [number, number, number] };
+  const fill = (id: string, data: Ring[][], z: number, colour: number[]) =>
+    new SolidPolygonLayer<Ring[]>({
+      ...common,
+      id,
+      data,
+      extruded: false,
+      getPolygon: (p) => lifted(p, z) as never,
+      getFillColor: colour as [number, number, number, number],
+      // Translucent, tested against buildings (they hide shadow under them) but writing no depth,
+      // so overlapping shadows blend and the plot line stays on top.
+      parameters: { depthWriteEnabled: false },
+    });
+  return [
+    fill('shadow-neighbours', sun.neighbours, SHADOW_Z_NEIGHBOUR, SHADOW_NEIGHBOUR),
+    fill('shadow-scheme', sun.scheme, SHADOW_Z_SCHEME, SHADOW_SCHEME),
+    new PathLayer<Ring>({
+      ...common,
+      id: 'shadow-frontage-strip',
+      data: sun.strips,
+      getPath: (ring) => closed(ring, SHADOW_Z_SCHEME + 0.02) as never,
+      getColor: FRONTAGE_STRIP_LINE,
+      getWidth: 1.25,
+      widthUnits: 'pixels',
+      parameters: { depthWriteEnabled: false },
+    }),
+  ];
 }
 
 const closed = (r: Ring, z: number): [number, number, number][] => [...r, r[0]].map(([x, y]) => [x, y, z]);

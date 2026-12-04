@@ -5,6 +5,9 @@ import { encodeHash, readHash } from './hash';
 import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT } from './format';
+import { AssumptionsSection } from './assumptions/AssumptionsSection';
+import { SunControl } from './sun/SunControl';
+import { ShareStudyButton } from './report';
 
 // The panel follows the order a developer works in: the land, the law, the volume, the schemes.
 const PARTS = [
@@ -12,6 +15,7 @@ const PARTS = [
   { id: 'rules', label: 'Rules' },
   { id: 'volume', label: 'Volume' },
   { id: 'schemes', label: 'Schemes' },
+  { id: 'assumptions', label: 'Assumptions' },
 ] as const;
 type PartId = (typeof PARTS)[number]['id'];
 
@@ -61,7 +65,8 @@ export function App() {
           s.disabledRules !== p.disabledRules ||
           s.farBonusPct !== p.farBonusPct ||
           s.design !== p.design ||
-          s.regime !== p.regime
+          s.regime !== p.regime ||
+          s.unitMix !== p.unitMix
         ) {
           history.replaceState(null, '', encodeHash(s));
         }
@@ -106,6 +111,7 @@ export function App() {
     rules: <RulesSection />,
     volume: <VolumeSection />,
     schemes: <SchemesSection />,
+    assumptions: <AssumptionsSection />,
   };
 
   const tabs = (
@@ -139,6 +145,7 @@ export function App() {
     <div className="relative min-h-0 flex-1">
       <MapView showMassing={showMassing} />
       <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact={mobile} />
+      <SunControl showMassing={showMassing} compact={mobile} />
     </div>
   );
 
@@ -147,7 +154,7 @@ export function App() {
       <a href="#panel" className="sr-only-focusable btn absolute left-2 top-2 z-50">
         Skip to the study panel
       </a>
-      <TopBar plotSet={!!plot} />
+      <TopBar plotSet={!!plot} showMassing={showMassing} />
       {mobile ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="relative flex h-[52%] flex-none flex-col">{map}</div>
@@ -186,8 +193,9 @@ function Disclaimer() {
   );
 }
 
-function TopBar({ plotSet }: { plotSet: boolean }) {
+function TopBar({ plotSet, showMassing }: { plotSet: boolean; showMassing: boolean }) {
   const area = useApp((s) => s.result?.totals?.plotAreaM2);
+  const settled = useApp((s) => s.resultVersion === s.inputVersion && !!s.result);
   const zone = useApp((s) => s.site.zone);
   const road = useApp((s) => s.roadRows[0]);
   const [copied, setCopied] = useState(false);
@@ -202,7 +210,7 @@ function TopBar({ plotSet }: { plotSet: boolean }) {
   };
   const where = plotSet ? [road ? road.name_en || road.name : null, zone?.code ?? null, area ? `${Math.round(area).toLocaleString('en-US')} m²` : null].filter(Boolean) : [];
   return (
-    <header className="flex h-[52px] flex-none items-center gap-4 border-b border-[var(--c-line-strong)] bg-[var(--c-surface)] px-4">
+    <header className="flex h-[52px] flex-none items-center gap-2 border-b border-[var(--c-line-strong)] bg-[var(--c-surface)] px-2 sm:gap-4 sm:px-4">
       <div className="flex min-w-0 items-center gap-2.5">
         <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden className="flex-none">
           <path d="M3 20.5h18" stroke="var(--c-accent)" strokeWidth="2.2" strokeLinecap="round" />
@@ -221,9 +229,10 @@ function TopBar({ plotSet }: { plotSet: boolean }) {
         <div className="hidden lg:block">
           <StatusChip />
         </div>
-        <button className="btn" onClick={copy} disabled={!plotSet}>
+        <button className="btn !px-2 sm:!px-3" onClick={copy} disabled={!plotSet}>
           {copied ? 'Link copied' : 'Copy link'}
         </button>
+        <ShareStudyButton disabled={!plotSet || !settled} showMassing={showMassing} />
       </div>
     </header>
   );

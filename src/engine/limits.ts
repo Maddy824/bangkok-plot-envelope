@@ -22,6 +22,7 @@ const PLAIN: Record<string, string> = {
   R16: 'the 10% open-space rule',
   R15a: 'the 30% open-space rule for hotels',
   R35: 'the hotel parking requirement',
+  R36: 'the office parking requirement',
   R14: 'the road setback',
   R17: 'the height plane',
   R18: 'the wider-road rule for several roads',

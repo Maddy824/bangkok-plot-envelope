@@ -12,7 +12,7 @@ import { multiToPaths, multiArea } from './clip';
 import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
 import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
-import type { Governance } from './heightPlane';
+import { pieceAt, type Governance } from './heightPlane';
 
 export function regimeOf(roofDeckM: number, gfaM2: number): Regime {
   return roofDeckM >= RULES.R19.params.highRiseM || gfaM2 >= RULES.R20.params.extraLargeM2 ? 'highrise' : 'lowrise';
@@ -41,10 +41,14 @@ function unitsOf(floors: Floor[], ctx: DesignContext): UnitCount {
   return countUnits(ctx.def, sumArea(floors.filter((f) => f.use === ctx.def.floorUse)), ctx.mix);
 }
 
-/** Required parking for these floors: depends on GFA (parking floors count, R13) and on the units, so on the mix. */
+/** Gross area of the type's own floors (e.g. office floors; lobby and parking excluded). */
+const useArea = (floors: Floor[], ctx: DesignContext) => sumArea(floors.filter((f) => f.use === ctx.def.floorUse));
+
+/** Required parking for these floors: depends on GFA (parking floors count, R13), on the type's floor area and on
+ * the units, so on the mix. */
 function parkingFor(floors: Floor[], ctx: DesignContext): number {
   const u = unitsOf(floors, ctx);
-  return requiredParking(ctx.def, { gfaM2: sumArea(floors), units: u.total, bigUnits: u.bigUnits }, ctx.opts);
+  return requiredParking(ctx.def, { gfaM2: sumArea(floors), units: u.total, bigUnits: u.bigUnits, useM2: useArea(floors, ctx) }, ctx.opts);
 }
 
 /** Floor area counted against the FAR cap: all floors (R13 on), or all but parking floors (R13 switched off). */
@@ -74,7 +78,7 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
     roofDeckM: roofDeck,
     isHighRise: floors.length > 0 && regimeOf(roofDeck, gfa) === 'highrise',
     units: u.total,
-    parkingRequired: requiredParking(ctx.def, { gfaM2: gfa, units: u.total, bigUnits: u.bigUnits }, ctx.opts),
+    parkingRequired: requiredParking(ctx.def, { gfaM2: gfa, units: u.total, bigUnits: u.bigUnits, useM2: useArea(floors, ctx) }, ctx.opts),
     parkingProvided: floors.reduce((s, f) => s + spacesOn(f), 0),
     checks: [],
     feasible: false,
@@ -358,7 +362,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   let pStart = 1;
   {
     // lower bound (no per-unit count); the loop below adds podium floors until the actual floors are served
-    const need = requiredParking(ctx.def, { gfaM2: cap, units: 0, bigUnits: 0 }, ctx.opts);
+    const need = requiredParking(ctx.def, { gfaM2: cap, units: 0, bigUnits: 0, useM2: 0 }, ctx.opts);
     const ground = Math.floor(Math.max(0, podA - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace);
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
@@ -376,13 +380,13 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const d = finish('B', name, fl, ctx, '', extra);
     let b: Binding;
     if (c.stop === 'cap') b = { ruleId: 'R3', label: 'FAR cap', detail: `Floor area ${fmt(gfa)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
-    else if (d.parkingProvided < d.parkingRequired) b = { ruleId: 'R29', label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
+    else if (d.parkingProvided < d.parkingRequired) b = { ruleId: ctx.def.parking.ruleId, label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
     else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks and height plane.` };
-    else b = { ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
+    else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
     B_HINTS.set(d, { mask: c.m, pods });
-    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R29' ? 'parking short (R29)' : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note}`
       : `No tower: ${stopTxt}. Podium only.${r24Note}`;
@@ -488,9 +492,10 @@ function pointInPoly(p: XY, poly: Ring[]): boolean {
 
 /** min over plate vertices of (plane height − top above that vertex incl. parapet). Plates are nested, so the
  * top above a vertex is the highest floor containing it (searched from the top down, bbox first). */
-function planeMargin(floors: Floor[], ctx: DesignContext): { margin: number; at: number; lim: number } {
+function planeMargin(floors: Floor[], ctx: DesignContext): { margin: number; at: number; lim: number; ruleId: 'R17' | 'R18' } {
   let margin = Infinity, at = 0, lim = 0;
-  if (!ctx.gov.pieces.length) return { margin, at, lim };
+  let worst: XY | null = null;
+  if (!ctx.gov.pieces.length) return { margin, at, lim, ruleId: 'R17' };
   const boxes = floors.map((f) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const poly of f.polygons) for (const q of poly[0]) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
@@ -505,9 +510,9 @@ function planeMargin(floors: Floor[], ctx: DesignContext): { margin: number; at:
     }
     const H = top + ASSUMPTIONS.parapetM;
     const c = ctx.high.ceiling(p, Infinity);
-    if (c - H < margin) { margin = c - H; at = H; lim = c; }
+    if (c - H < margin) { margin = c - H; at = H; lim = c; worst = p; }
   }
-  return { margin, at, lim };
+  return { margin, at, lim, ruleId: (worst && pieceAt(ctx.gov, worst)?.ruleId) || 'R17' };
 }
 
 function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
@@ -550,8 +555,8 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
   if (on(sideId) && isFinite(worstSide)) out.push({ ruleId: sideId, label: sideId === 'R23' ? '6 m from every boundary (high-rise)' : 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });
   // height plane at every plate vertex: highest point above that vertex
   if (on('R17') && ctx.gov.pieces.length) {
-    const { margin, at, lim } = planeMargin(d.floors, ctx);
-    out.push({ ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2 × distance to far road boundary)', required: `Top (incl. parapet) ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m`, status: st(margin >= -1e-3) });
+    const { margin, at, lim, ruleId } = planeMargin(d.floors, ctx);
+    out.push({ ruleId, label: 'Height plane (2 × distance to far road boundary)', required: `Top (incl. parapet) ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m`, status: st(margin >= -1e-3) });
   }
   if (on('R19')) out.push(regime === 'lowrise'
     ? { ruleId: 'R19', label: 'Roof deck below 23 m (stays low-rise)', required: '< 23.00 m', actual: `${fmt(d.roofDeckM, 2)} m`, status: st(d.roofDeckM < RULES.R19.params.highRiseM) }
@@ -574,9 +579,12 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
     else {
       const u = unitsOf(d.floors, ctx);
       const byArea = Math.ceil(d.gfaM2 / RULES.R29.params.m2PerSpace);
+      const p36 = RULES.R36.params;
       const how = pk.kind === 'units-or-area'
         ? `max(units ≥ ${RULES.R29.params.unitMinM2} m² = ${u.bigUnits}, ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉ = ${byArea})`
-        : `${u.total} ${ctx.def.unitNoun}: ${parkingRuleText(ctx.def)}`;
+        : pk.kind === 'use-area-or-large'
+          ? `${fmt(useArea(d.floors, ctx))} m² of ${pk.note ?? 'type'} floor: ${parkingRuleText(ctx.def)}; ⌈GFA ÷ ${p36.largeM2PerSpace}⌉ = ${Math.ceil(d.gfaM2 / p36.largeM2PerSpace - 1e-9)}`
+          : `${u.total} ${ctx.def.unitNoun}: ${parkingRuleText(ctx.def)}`;
       out.push({ ruleId: pk.ruleId, label: 'Parking', required: `${d.parkingRequired} spaces (${how})`, actual: `${d.parkingProvided} spaces (30 m² each, assumption)`, status: st(d.parkingProvided >= d.parkingRequired) });
     }
   }

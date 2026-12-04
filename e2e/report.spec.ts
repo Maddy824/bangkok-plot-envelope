@@ -1,0 +1,139 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+
+// The in-app example plot (EXAMPLE_PLOT in src/ui/format.ts): ~2,450 m² on Soi Phrom Chit, zone ย.10-4.
+const PLOT: [number, number][] = [
+  [100.5706, 13.737068],
+  [100.5711, 13.737034],
+  [100.57114, 13.7373],
+  [100.57106, 13.73747],
+  [100.57072, 13.7375],
+  [100.57064, 13.73733],
+];
+
+const n0 = (v: number) => Math.round(v).toLocaleString('en-US');
+
+async function openWithPlot(page: Page) {
+  await page.goto('/');
+  await page.waitForFunction(() => document.body.dataset.mapReady === '1', null, { timeout: 60_000 });
+  await page.waitForFunction(() => !!document.body.dataset.siteData, null, { timeout: 30_000 });
+  const v = Number(await page.evaluate(() => document.body.dataset.envelopeVersion ?? 0));
+  await page.evaluate((p) => window.__app.setPlot(p), PLOT);
+  await page.waitForFunction((n) => Number(document.body.dataset.envelopeVersion ?? 0) > n && window.__app.isSettled(), v, { timeout: 30_000 });
+}
+
+test('share study: one A4 study sheet, numbers match the result', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('console', (m) => {
+    const t = m.text();
+    if ((m.type() === 'error' && !/Failed to load resource/.test(t)) || (m.type() === 'warning' && /React|Warning: /.test(t))) problems.push(t);
+  });
+  page.on('pageerror', (e) => problems.push(String(e)));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWithPlot(page);
+  const result = (await page.evaluate(() => window.__app.getResult()))!;
+  expect(result.ok).toBe(true);
+  const camera = await page.evaluate(() => {
+    const m = window.__app.map!;
+    return { zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() };
+  });
+
+  await page.getByTestId('share-study').click();
+  const sheet = page.getByTestId('report-sheet');
+  await expect(sheet).toBeVisible();
+
+  // The map image arrives without blocking: a spinner first, then a real picture (not a blank canvas).
+  const img = page.getByTestId('report-map-3d');
+  await expect(img).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('report-map-plan')).toBeVisible();
+  const colours = await img.evaluate(async (el: HTMLImageElement) => {
+    await el.decode();
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 32;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(el, 0, 0, 64, 32);
+    const d = ctx.getImageData(0, 0, 64, 32).data;
+    const set = new Set<number>();
+    for (let i = 0; i < d.length; i += 4) set.add((d[i] >> 3) * 1024 + (d[i + 1] >> 3) * 32 + (d[i + 2] >> 3));
+    return set.size;
+  });
+  expect(colours).toBeGreaterThan(40);
+  // The camera is put back after the capture.
+  const after = await page.evaluate(() => {
+    const m = window.__app.map!;
+    return { zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() };
+  });
+  expect(after.zoom).toBeCloseTo(camera.zoom, 3);
+  expect(after.pitch).toBeCloseTo(camera.pitch, 3);
+
+  // Header: zone, plot area, live link with the hash state.
+  const header = page.getByTestId('report-header');
+  await expect(header).toContainText('ย.10');
+  await expect(page.getByTestId('report-area')).toContainText(`${n0(result.totals!.plotAreaM2)} m²`);
+  await expect(header).toContainText('Condominium');
+  const href = await page.getByTestId('report-link').getAttribute('href');
+  expect(href).toBe(page.url());
+  expect(href).toContain('#p=');
+
+  // Rules that apply: one row each.
+  const applying = result.rules.filter((r) => r.applies || !r.enabled);
+  await expect(page.getByTestId('report-rule')).toHaveCount(applying.length);
+
+  // Volume: both regimes.
+  const vol = page.getByTestId('report-volume');
+  await expect(vol).toContainText(`${n0(result.envelopes!.lowrise.volumeM3)} m³`);
+  await expect(vol).toContainText(`${n0(result.envelopes!.highrise.volumeM3)} m³`);
+  await expect(vol).toContainText(n0(result.totals!.gfaCapM2));
+
+  // Both schemes side by side, numbers from the result; floor schedules add up to the GFA.
+  for (const d of result.designs) {
+    const s = page.getByTestId(`report-scheme-${d.id}`);
+    await expect(s.getByTestId('report-gfa')).toHaveText(n0(d.gfaM2));
+    await expect(page.getByTestId(`report-floors-total-${d.id}`)).toHaveText(n0(d.gfaM2));
+    await expect(s.getByTestId('report-units')).toContainText(n0(d.units));
+    await expect(s.getByTestId('report-parking')).toContainText(`${n0(d.parkingProvided)} spaces`);
+    const pass = d.checks.filter((c) => c.status === 'pass').length;
+    const warn = d.checks.filter((c) => c.status === 'warn').length;
+    const fail = d.checks.filter((c) => c.status === 'fail').length;
+    const checks = page.getByTestId(`report-checks-${d.id}`);
+    await expect(checks).toContainText(`${pass} Passes`);
+    await expect(checks).toContainText(`${warn} Needs a check`);
+    await expect(checks).toContainText(`${fail} Fails`);
+    for (const c of d.checks.filter((x) => x.status === 'fail')) await expect(checks).toContainText(c.label);
+  }
+
+  // Every assumption is listed.
+  await expect(page.getByTestId('report-assumption')).toHaveCount((result.assumptions?.length ?? 0) + 3);
+  await expect(sheet.getByTestId('report-assumption').filter({ hasText: 'Neighbour building heights' })).toBeVisible();
+  await expect(sheet).toContainText('Concept-stage feasibility, not legal advice');
+
+  // Grouped schedules include every floor; displayed area rows sum to the rounded GFA.
+  for (const d of result.designs) {
+    const rows = page.getByTestId(`report-floors-${d.id}`).locator('tbody tr');
+    const areas = await rows.locator('td:last-child').allTextContents();
+    expect(areas.reduce((sum, v) => sum + Number(v.replace(/,/g, '')), 0)).toBe(Math.round(d.gfaM2));
+  }
+  await expect(page.getByTestId('report-status')).toHaveText('A4, 1 page');
+
+  // Preview screenshot: a viewport tall enough to show the sheet whole.
+  await page.evaluate(() => document.fonts.ready);
+  const h = await sheet.evaluate((el) => el.scrollHeight);
+  await page.setViewportSize({ width: 1000, height: h + 140 });
+  await page.waitForTimeout(300);
+  await sheet.screenshot({ path: 'docs/screens/report-preview.png' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Print: exactly one A4 page, not the surrounding application.
+  await page.pdf({ path: 'docs/screens/report-a4.pdf', format: 'A4', printBackground: true, preferCSSPageSize: true });
+  const pdf = readFileSync('docs/screens/report-a4.pdf').toString('latin1');
+  const pages = (pdf.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+  expect(pages).toBe(1);
+
+  // Escape returns to the study.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('report')).toHaveCount(0);
+  await expect(page.getByTestId('share-study')).toBeFocused();
+
+  expect(problems, problems.join('\n')).toEqual([]);
+});

@@ -7,9 +7,12 @@ A browser tool for a developer weighing a plot in Bangkok's high-density residen
 
 - **the rules that apply**, each with its source clause (FAR, open-space ratio, road setback, boundary setbacks, the 2:1 height plane from the far side of the road, the 23 m high-rise rules, parking);
 - **the buildable envelope** in 3D on the real site among the surrounding buildings, for both regimes: *below 23 m* (2–3 m side setbacks) and *high-rise* (6 m from every boundary, podium and basement included);
-- **two schemes that fit**, a mid-rise slab below 23 m and a tower on a podium, each with a checklist (Passes / Needs a check / Fails) and a floor-by-floor table whose total is the built-up area (GFA) used for FAR.
+- **two candidate schemes**, a mid-rise slab below 23 m and a tower on a podium, each with a checklist (Passes / Needs a check / Fails) and a floor-by-floor table whose total is the built-up area (GFA) used for FAR. A scheme may fail a check, for example if the road is too narrow for a tower;
+- **Assumptions**, ordered by impact, with the source, the current value and what changes if it is wrong; a live condo unit-mix editor changes unit counts and parking requirements;
+- **Sun and shadow**, with a Bangkok-time slider, calendar date and seasonal presets, showing scheme (or envelope) and neighbouring-building shadows; calculations run in a separate worker, with estimated heights and a 250 m neighbour search;
+- **Share study**, a printable one-page A4 summary of the map and selected envelope, both schemes with grouped floor schedules and checklist, clause-referenced rules and assumptions, plus a live link.
 
-Change the plot, the road width or the building type (condominium or office) and everything recomputes at once, without reloading. Switching a rule off shows how much it costs.
+Change the plot, the road width or the building type (condominium, office or hotel) and everything recomputes at once, without reloading. Switching a rule off shows how much it costs. Plot, type, rule switches, road widths and unit mix survive reload in the URL hash.
 
 The law and its sources are in [RULES.md](RULES.md). The plan and the calls made are in [PLAN.md](PLAN.md) and [DECISIONS.md](DECISIONS.md), and known AI pitfalls are in [AI-NOTES.md](AI-NOTES.md).
 
@@ -40,6 +43,9 @@ Requires Node 22+ and a browser with WebGL2.
 | Height planes, including which road governs on corner plots | [src/engine/heightPlane.ts](src/engine/heightPlane.ts) |
 | Exact envelope solid (tiers, sloped roof, walls) | [src/engine/envelope.ts](src/engine/envelope.ts) |
 | Schemes A and B and their checklists | [src/engine/designs.ts](src/engine/designs.ts) |
+| A4 print preview and browser PDF | [src/ui/report/](src/ui/report/) |
+| Assumptions and unit mix | [src/ui/assumptions/](src/ui/assumptions/), [src/engine/assumptions.ts](src/engine/assumptions.ts) |
+| Sun and shadows | [src/ui/sun/](src/ui/sun/), [src/engine/shadow.ts](src/engine/shadow.ts) |
 | Map, drawing, panels, 3D layers | [src/ui/](src/ui/) (MapLibre GL 6, deck.gl 9 interleaved, terra-draw) |
 
 ## What we tried to break

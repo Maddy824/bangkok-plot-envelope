@@ -15,7 +15,10 @@ import {
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import type { LngLat } from '../engine';
 import { useApp } from '../store';
-import { buildLayers } from './layers';
+import { buildLayers, buildShadowLayers } from './layers';
+import { cacheByKeys } from './layerCache';
+import { shadowLayerData, useSun } from './sun/store';
+import { sameSunContext } from './sun/context';
 import { bboxOf } from '../data/geo';
 
 setWorkerUrl(workerUrl);
@@ -163,6 +166,17 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     let rendered = 0;
     let lastResult: unknown = null;
 
+    const staticLayers = cacheByKeys(() => {
+      const s = useApp.getState();
+      return buildLayers({
+        result: s.result,
+        regime: s.regime,
+        design: s.design,
+        hoverRule: s.hoverRule,
+        showMassing: showMassingRef.current,
+        onHoverRule: s.setHoverRule,
+      });
+    });
     const refresh = () => {
       if (!overlay) return;
       const s = useApp.getState();
@@ -171,14 +185,10 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         if (s.result?.envelopes) pendingEnvelope = true;
       }
       overlay.setProps({
-        layers: buildLayers({
-          result: s.result,
-          regime: s.regime,
-          design: s.design,
-          hoverRule: s.hoverRule,
-          showMassing: showMassingRef.current,
-          onHoverRule: s.setHoverRule,
-        }),
+        layers: [
+          ...buildShadowLayers(shadowLayerData(s.result)),
+          ...staticLayers([s.result, s.regime, s.design, s.hoverRule, showMassingRef.current]),
+        ],
       });
       map.triggerRepaint();
     };
@@ -482,8 +492,14 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule) refresh();
     });
 
+    // Sun study: redraw when its shadows arrive or it is switched off.
+    const unsubSun = useSun.subscribe((s, prev) => {
+      if (s.now !== prev.now || s.on !== prev.on || (s.wantNow !== prev.wantNow && !sameSunContext(s.wantNow, prev.wantNow))) refresh();
+    });
+
     return () => {
       unsub();
+      unsubSun();
       window.clearTimeout(fallbackTimer);
       try {
         draw?.stop();

@@ -109,8 +109,8 @@ export function countUnits(def: BuildingTypeDef, grossM2: number, mix: UnitMixEn
 // ---------------------------------------------------------------------------
 // Parking
 
-/** Required spaces for a building of this type. */
-export function requiredParking(def: BuildingTypeDef, b: { gfaM2: number; units: number; bigUnits: number }, opts: { disabledRules: string[] }): number {
+/** Required spaces for a building of this type. `useM2` is the gross area of the type's own floors (default: GFA). */
+export function requiredParking(def: BuildingTypeDef, b: { gfaM2: number; units: number; bigUnits: number; useM2?: number }, opts: { disabledRules: string[] }): number {
   if (!ruleEnabled(opts, def.parking.ruleId)) return 0;
   switch (def.parking.kind) {
     case 'units-or-area': {
@@ -127,6 +127,12 @@ export function requiredParking(def: BuildingTypeDef, b: { gfaM2: number; units:
           ? p.firstSpaces + Math.ceil((r - p.firstRooms) / p.perRoomsLow)
           : p.firstSpaces + Math.ceil((p.midRooms - p.firstRooms) / p.perRoomsLow) + Math.ceil((r - p.midRooms) / p.perRoomsHigh);
       return b.gfaM2 > p.largeAboveM2 ? Math.max(byRooms, Math.ceil(b.gfaM2 / p.m2PerSpace)) : byRooms;
+    }
+    case 'use-area-or-large': {
+      const p = RULES.R36.params;
+      const use = Math.max(0, b.useM2 ?? b.gfaM2);
+      const byUse = use >= p.appliesFromM2 ? Math.ceil(use / p.m2PerSpace - 1e-9) : 0;
+      return b.gfaM2 > p.largeAboveM2 ? Math.max(byUse, Math.ceil(b.gfaM2 / p.largeM2PerSpace - 1e-9)) : byUse;
     }
     case 'not-researched':
       return 0;
@@ -145,6 +151,10 @@ export function parkingText(kind: ParkingKind, note?: string): string {
     case 'rooms-or-area': {
       const p = RULES.R35.params;
       return `${p.firstSpaces} for the first ${p.firstRooms} rooms, +1 per ${p.perRoomsLow} rooms to ${p.midRooms}, +1 per ${p.perRoomsHigh} above; at least ⌈GFA ÷ ${p.m2PerSpace}⌉ above ${p.largeAboveM2.toLocaleString('en-US')} m²`;
+    }
+    case 'use-area-or-large': {
+      const p = RULES.R36.params;
+      return `1 per ${p.m2PerSpace} m² of ${note ?? 'the building type\'s'} floor area (from ${p.appliesFromM2} m²); at least ⌈GFA ÷ ${p.largeM2PerSpace}⌉ above ${p.largeAboveM2.toLocaleString('en-US')} m²`;
     }
     case 'not-researched':
       return note ?? 'Not researched';

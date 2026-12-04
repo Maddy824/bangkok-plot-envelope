@@ -8,6 +8,9 @@ import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2 } from './format';
 import { USE_COLOURS, rgb } from './layers';
 import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
+import { BonusCaption, BuildingTypePicker, typeDef } from './assumptions/TypePicker';
+import { UnitMixInput } from './assumptions/UnitMixInput';
+import { useRuleFocus } from './assumptions/ruleLink';
 
 const CLS_LABEL: Record<string, string> = {
   primary: 'Primary road',
@@ -165,8 +168,6 @@ export function SiteSection() {
   const data = useApp((s) => s.data);
   const site = useApp((s) => s.site);
   const rows = useApp((s) => s.roadRows);
-  const buildingType = useApp((s) => s.buildingType);
-  const setBuildingType = useApp((s) => s.setBuildingType);
   const bonus = useApp((s) => s.farBonusPct);
   const setFarBonus = useApp((s) => s.setFarBonus);
   const area = usePlotArea();
@@ -191,16 +192,9 @@ export function SiteSection() {
           />
         </div>
 
-        <div>
-          <SubHead>Building type</SubHead>
-          <div className="seg" role="group" aria-label="Building type" data-testid="building-type">
-            {(['condo', 'office'] as const).map((t) => (
-              <button key={t} aria-pressed={buildingType === t} onClick={() => setBuildingType(t)} data-value={t}>
-                {t === 'condo' ? 'Condominium' : 'Office'}
-              </button>
-            ))}
-          </div>
-        </div>
+        <BuildingTypePicker />
+
+        <UnitMixInput />
 
         <div>
           <SubHead>Roads beside the plot</SubHead>
@@ -222,9 +216,7 @@ export function SiteSection() {
             <span className="num text-[13px] font-medium">+{bonus} %</span>
           </div>
           <input id="bonus" type="range" min={0} max={20} step={1} value={bonus} onChange={(e) => setFarBonus(Number(e.target.value))} className="w-full" />
-          <p className="text-[12.5px] leading-relaxed text-[var(--c-muted)]">
-            Extra floor area a condominium can earn for affordable units (ข้อ 52), rainwater retention (ข้อ 55) or a certified energy-efficient building (ข้อ 56): up to 20 % of the base FAR in total (ข้อ 57).
-          </p>
+          <BonusCaption />
         </div>
         {heightNote && <p className="text-[12.5px] text-[var(--c-muted)]">{heightNote}</p>}
       </div>
@@ -577,6 +569,20 @@ export function RulesSection() {
   const setHoverRule = useApp((s) => s.setHoverRule);
   const hoverRule = useApp((s) => s.hoverRule);
   const [all, setAll] = useState(false);
+  // "R13" links in the assumptions list land here: show the row (even if hidden as not applying), scroll, flash it.
+  useRuleFocus((id) => {
+    if (!result?.rules.some((r) => r.id === id && (r.applies || !r.enabled))) setAll(true);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const row = document.getElementById(`rule-${id}`);
+        if (!row) return;
+        row.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        row.focus({ preventScroll: true });
+        setHoverRule(id);
+        window.setTimeout(() => useApp.getState().hoverRule === id && setHoverRule(null), 2000);
+      }),
+    );
+  });
   const t = result?.totals;
   const noWaterData = !!data && !data.waterways;
   const rules = (result?.rules ?? []).map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not handled: no waterway data here', applies: false } : r));
@@ -632,6 +638,9 @@ export function RulesSection() {
                 {shown.map((r) => (
                   <li
                     key={r.id}
+                    id={`rule-${r.id}`}
+                    tabIndex={-1}
+                    data-testid="rule-row"
                     onMouseEnter={() => setHoverRule(r.id)}
                     onMouseLeave={() => setHoverRule(null)}
                     className={`grid grid-cols-[22px_1fr] gap-x-2 py-2.5 pl-1 ${!r.applies ? 'text-[var(--c-muted)]' : ''}`}
@@ -968,6 +977,7 @@ export function SchemesSection() {
 }
 
 function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: boolean; maxH: number; farCap: number; area: number; onSelect(): void }) {
+  const noun = useApp((s) => typeDef(s.buildingType)?.unitNoun ?? 'units');
   const share = d.farShareOfCap ?? (farCap > 0 ? d.far / farCap : 0);
   return (
     <article
@@ -1009,7 +1019,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12.5px]">
         <dt className="text-[var(--c-muted)]">Storeys</dt>
         <dd className="num">{n0(d.floors.length)}</dd>
-        <dt className="text-[var(--c-muted)]">Units</dt>
+        <dt className="text-[var(--c-muted)] first-letter:uppercase">{noun}</dt>
         <dd className="num">{d.units > 0 ? n0(d.units) : '–'}</dd>
         <dt className="text-[var(--c-muted)]">Parking</dt>
         <dd className="num">

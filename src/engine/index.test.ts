@@ -4,6 +4,7 @@ import { makeFrame } from './geo';
 import { distToSegment } from './polygon';
 import { multiArea, multiDifference } from './clip';
 import type { LngLat, RoadInput, SiteInput, XY, Design, SiteResult } from './types';
+import { ASSUMPTIONS } from './rules';
 
 // Phrom Phong, Sukhumvit 39–49
 const F = makeFrame([100.5708, 13.7375]);
@@ -230,6 +231,89 @@ describe('corner plot with two roads of different widths', () => {
   });
 });
 
+describe('R17 from a public soi the plot does not front (MR55 ข้อ 44)', () => {
+  // ground-truth bug 1: a 40 × 70 m plot on a 30 m road (north); an 8 m soi runs 6 m beyond the south boundary
+  const plot = rectXY(40, 70);
+  const wide = roadEW('wide', 30, 85);
+  const soi = (over: Partial<RoadInput> = {}): RoadInput => ({ ...roadEW('soi', 8, -10), osmClass: 'residential', ...over });
+  /** highest envelope vertex within `dy` m of the south boundary (result frame is centred on the plot) */
+  const topNearSouth = (res: SiteResult, dy: number) => {
+    const y0 = Math.min(...res.plotLocal.map((p) => p[1]));
+    return Math.max(...res.envelopes!.highrise.faces.flatMap((f) => f.points.filter((q) => q[1] <= y0 + dy).map((q) => q[2])));
+  };
+
+  it('the high-rise envelope slopes down toward the soi (R17); R18 does not apply with one frontage', () => {
+    const res = computeSite(input(plot, [wide, soi()]));
+    expect(res.ok).toBe(true);
+    expect(res.edges.filter((e) => e.roadId).map((e) => e.roadId)).toEqual(['wide']);
+    // at the 6 m high-rise setback line: 2 × (6 + 6 + 8) = 40 m (was 188 m from the 30 m road)
+    expect(topNearSouth(res, 6.01)).toBeCloseTo(40, 1);
+    const y0 = Math.min(...res.plotLocal.map((p) => p[1]));
+    expect(res.envelopes!.highrise.faces.some((f) => f.kind === 'slope' && f.ruleId === 'R17' && f.points.every((q) => q[1] < y0 + 30))).toBe(true);
+    expect(res.rules.find((r) => r.id === 'R18')!.applies).toBe(false);
+  });
+
+  it('an unregistered OSM service lane is not a public road for R17; a registered one is', () => {
+    const lane = computeSite(input(plot, [wide, soi({ osmClass: 'service', widthSource: 'class-default' })]));
+    expect(topNearSouth(lane, 6.01)).toBeGreaterThan(100);
+    const reg = computeSite(input(plot, [wide, soi({ osmClass: 'service', widthSource: 'bma' })]));
+    expect(topNearSouth(reg, 6.01)).toBeCloseTo(40, 1);
+  });
+});
+
+describe('corner plot with a lane behind it', () => {
+  // main 31 m (south) and soi 8 m (west) are fronted: ข้อ 46 hands the plane to main next to both. A 6 m lane runs
+  // 7 m behind the north boundary; the plot does not front it, so ข้อ 44 (nearest road) governs next to it.
+  const res = computeSite(input(rectXY(45, 35), [roadEW('main', 31, -15.5), roadNS('soi', 8, -4), roadEW('lane', 6, 45)]));
+  it('slope faces near the lane are R17, the rest R18; the design B plane check names the rule at its tightest point', () => {
+    expect(res.ok).toBe(true);
+    const y0 = Math.min(...res.plotLocal.map((p) => p[1]));
+    const slopes = res.envelopes!.highrise.faces.filter((f) => f.kind === 'slope');
+    // lane and main boundaries are equidistant at y = 21
+    expect(slopes.some((f) => f.ruleId === 'R17' && f.points.every((q) => q[1] > y0 + 20.9))).toBe(true);
+    expect(slopes.filter((f) => f.ruleId === 'R17').every((f) => f.points.every((q) => q[1] > y0 + 20.9))).toBe(true);
+    expect(slopes.some((f) => f.ruleId === 'R18')).toBe(true);
+    const B = res.designs.find((d) => d.id === 'B')!;
+    const plane = B.checks.find((c) => c.label.startsWith('Height plane'));
+    if (plane) expect(['R17', 'R18']).toContain(plane.ruleId);
+    expect(res.rules.find((r) => r.id === 'R18')!.value).toMatch(/next to the roads the plot fronts/);
+  });
+});
+
+describe('frontage that depends on the road width', () => {
+  // ground-truth bug 2: an edge 10 m from a soi centreline is a frontage at 14 m width (7 + 3 m tolerance), not at 12 m
+  const plot = rectXY(40, 40);
+  const soi = (w: number) => roadNS('soi', w, 50); // along edge 2 (index 1), centreline 10 m off
+  const main = roadEW('main', 20, -10); // on edge 1 (index 0)
+  const hint = (res: SiteResult) => res.issues.find((i) => i.code === 'frontage-width-dependent');
+
+  it('warns with the width at which the edge would count, also when the plot has no frontage at all', () => {
+    const res = computeSite(input(plot, [soi(12)]));
+    expect(res.ok).toBe(false);
+    expect(res.issues.map((i) => i.code)).toContain('no-frontage');
+    const h = hint(res)!;
+    expect(h.severity).toBe('warning');
+    expect(h.edgeIndices).toEqual([1]);
+    expect(h.message).toMatch(/14\.0 m/);
+    expect(h.message).toMatch(/12 m/);
+  });
+
+  it('warns on a plot that fronts another road', () => {
+    const res = computeSite(input(plot, [main, soi(12)]));
+    expect(res.ok).toBe(true);
+    expect(hint(res)!.edgeIndices).toEqual([1]);
+  });
+
+  it(`no warning once it is a frontage, beyond ${ASSUMPTIONS.frontageHintM} m, across the edge, or when the user marked the edge`, () => {
+    expect(hint(computeSite(input(plot, [soi(14)])))).toBeUndefined();
+    expect(hint(computeSite(input(plot, [main, roadNS('far', 12, 56)])))).toBeUndefined(); // 16 m off
+    // a road heading away from edge 2 at right angles, ending 10 m from its midpoint
+    const across: RoadInput = { id: 'across', name: 'across', centerline: ll([[50, 20], [300, 20]]), widthM: 12, widthSource: 'user' };
+    expect(hint(computeSite(input(plot, [main, across])))).toBeUndefined();
+    expect(hint(computeSite(input(plot, [main, soi(12)], { frontageOverride: { 1: null } })))).toBeUndefined();
+  });
+});
+
 describe('thresholds', () => {
   it('roof deck 22.99 is low-rise, 23.00 is high-rise; GFA 9,999 vs 10,000', async () => {
     const { regimeOf } = await import('./designs');
@@ -252,12 +336,13 @@ describe('rule toggles', () => {
 });
 
 describe('office building type', () => {
-  it('uses office floors, 10% open space and flags parking as unresearched', () => {
+  it('uses office floors, 10% open space and office parking (R36)', () => {
     const res = computeSite(input(rectXY(60, 60), [roadEW('r', 10, -5)], { buildingType: 'office' }));
     expect(res.totals!.openSpacePctOfPlot).toBe(10);
     const B = res.designs.find((d) => d.id === 'B')!;
     expect(B.floors.some((f) => f.use === 'office')).toBe(true);
-    expect(B.checks.find((c) => c.ruleId === 'R29')!.status).toBe('warn');
+    expect(B.checks.find((c) => c.ruleId === 'R29')).toBeUndefined();
+    expect(B.checks.find((c) => c.ruleId === 'R36')!.status).not.toBe('warn');
     // office GFA > 10,000 × (1/0.75) on a 10 m road with no station → R8a fails
     if (B.gfaM2 * 0.75 > 10000) expect(B.checks.find((c) => c.ruleId === 'R8a')!.status).toBe('fail');
     const ok = computeSite(input(rectXY(60, 60), [roadEW('r', 10, -5)], { buildingType: 'office', options: { disabledRules: [], farBonusPct: 0, blankWallEdges: [], stationDistanceM: 300 } }));
