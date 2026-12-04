@@ -291,7 +291,7 @@ export function designA(ctx: DesignContext): Design {
 }
 
 function designACore(ctx: DesignContext, small: boolean): Design {
-  const name = 'Mid-rise: roof deck under 23 m';
+  const name = ruleEnabled(ctx.opts, 'R19') ? 'Mid-rise: roof deck under 23 m' : 'Mid-rise study: roof deck limit off';
   const typ = ctx.def.floorM;
   const resUse: FloorUse = ctx.def.floorUse;
   const hrOn = ruleEnabled(ctx.opts, 'R19');
@@ -365,14 +365,14 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     const d = finish('A', name, floors, ctx, '');
     let binding: Binding;
     if (d.farAreaM2 >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
-    else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys${small ? '; more storeys would require the taller-building road setback (R14)' : '; more storeys would cross the 23.00 m roof-deck line (R19)'}.` };
+    else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys${small ? '; more storeys would require the taller-building road setback (R14)' : '; additional storeys limited by the modelled height range'}.` };
     else if (c.dropped && ctx.gov.pieces.length) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
     else if (c.dropped) binding = { ruleId: 'ASSUMPTION', label: 'Massing limit', detail: `Above roof deck ${fmt(deck, 1)} m a plate would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped; height plane not checked.` };
     else if (small && n === N) binding = { ruleId: 'R14', label: 'Small-building road setback', detail: `At ${n} storey(s) and top ${fmt(d.heightM, 1)} m, the relaxed setback applies. Another storey would exceed 2 storeys or 8 m and require the taller-building road setback (R14).` };
     else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
     else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
     const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : ctx.gov.pieces.length ? 'plates limited by the setbacks and height plane' : 'plates limited by the setbacks and modelled massing limits';
-    d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
+    d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (${deck < RULES.R19.params.highRiseM ? 'below' : 'at or above'} the 23 m high-rise line, R19${hrOn ? '' : '; R19 off'}); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
     d.binding = binding;
     d.variant = c.m.label;
     if (!usable(d,ctx)) d.summary = noUseReason(d,ctx) + ' ' + d.summary;
@@ -991,7 +991,7 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   const own = (id: string) => ctx.def.ruleIds.includes(id) && on(id);
   if (own('R31')) {
     const min = Math.min(...ctx.mix.map((e) => e.sizeM2));
-    out.push({ ruleId: 'R31', label: 'Minimum unit size', required: `≥ ${RULES.R31.params.unitMinM2} m²`, actual: `Smallest unit in the mix ${fmt(min, 1)} m² (assumption)`, status: st(min >= RULES.R31.params.unitMinM2) });
+    out.push({ ruleId: 'R31', label: 'Minimum unit size (mix only)', required: `≥ ${RULES.R31.params.unitMinM2} m²`, actual: `Smallest unit in the mix ${fmt(min, 1)} m² (assumption)`, status: st(min >= RULES.R31.params.unitMinM2) });
   }
   if (own('R33')) out.push({ ruleId: 'R33', label: 'EIA (threshold unverified)', required: `Commonly quoted: ≥ ${RULES.R33.params.units} ${ctx.def.unitNoun} or ≥ ${fmt(RULES.R33.params.gfaM2)} m²`, actual: `${d.units} ${ctx.def.unitNoun}, ${fmt(d.gfaM2)} m²; not verified`, status: 'warn' });
   if (on('R28')) out.push({ ruleId: 'R28', label: 'Special-area ordinances', required: 'Not checked by this tool', actual: 'Not checked', status: 'warn' });

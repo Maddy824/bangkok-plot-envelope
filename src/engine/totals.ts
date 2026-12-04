@@ -34,7 +34,7 @@ export function computeTotals(A: number, def: BuildingTypeDef, opts: { disabledR
   const osLand = (osPct / 100) * A;
   const open = Math.max(osrLand, osLand);
   const osId = def.openSpaceRuleId;
-  const farSrc = ruleEnabled(opts, 'R3') ? 'FAR 8 (R3)' : 'the building-law FAR 10 (R26, zoning FAR switched off)';
+  const farSrc = ruleEnabled(opts, 'R3') ? 'FAR 8 (R3)' : 'a nominal FAR 10 for this scenario (zoning FAR switched off)';
   const bonusTxt = bonus > 0 ? ` with a ${bonus}% bonus (R10)` : '';
   const which = osrLand >= osLand ? `the OSR ${osr}% of floor area (R4–R5) needs ${fmt(osrLand)} m² of open land and binds coverage` : `the ${osPct}% open-space rule (${osId}) needs ${fmt(osLand)} m² and binds coverage`;
   return {
@@ -45,6 +45,6 @@ export function computeTotals(A: number, def: BuildingTypeDef, opts: { disabledR
     osrPct: osr,
     openSpacePctOfPlot: osPct,
     coverageMaxAtCapM2: A - open,
-    bindingNote: `Floor area is capped by ${farSrc}${bonusTxt} at ${fmt(gfaCap)} m². At that floor area ${which}, so the ground footprint may be at most ${fmt(A - open)} m².`,
+    bindingNote: `The modelled FAR-counted area cap is ${fmt(gfaCap)} m² using ${farSrc}${bonusTxt}. At gross GFA equal to that cap ${which}, so the ground footprint may be at most ${fmt(A - open)} m².`,
   };
 }

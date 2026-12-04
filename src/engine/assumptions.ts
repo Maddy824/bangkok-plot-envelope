@@ -86,7 +86,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       label: 'Road width means right-of-way',
       value: 'Road width = right-of-way (เขตทาง), boundary to boundary incl. footpaths, not the carriageway',
       basis: 'R34: BMA44 ข้อ 4(4) defines เขตทาง; MR33 ข้อ 2 says เขตทาง; MR55 ข้อ 41 says only "ความกว้าง" (M-H)',
-      ifWrong: `If width meant the carriageway (say 3 m less for footpaths), the widest frontage road would count as ${formatRoadWidth(Wc)} m instead of ${formatRoadWidth(W)} m: the height plane at the far road edge drops from ${fmt(2 * W, 1)} m to ${fmt(2 * Wc, 1)} m (R17)${lost ? ` and this frontage would fall below the R24 width minimum (needs ${towerNeed} m)` : ''}${W >= r14.narrowW && Wc < r14.narrowW ? `, and the road setback becomes ${r14.narrowFromCentreM} m from the centreline (R14)` : ''}.`,
+      ifWrong: `If width meant the carriageway (say 3 m less for footpaths), the widest frontage road would count as ${formatRoadWidth(Wc)} m instead of ${formatRoadWidth(W)} m: the height plane at the near road edge drops from ${fmt(2 * W, 1)} m to ${fmt(2 * Wc, 1)} m (R17)${lost ? ` and this frontage would fall below the R24 width minimum (needs ${towerNeed} m)` : ''}${W >= r14.narrowW && Wc < r14.narrowW ? `, and the road setback becomes ${r14.narrowFromCentreM} m from the centreline (R14)` : ''}.`,
       ruleIds: ['R34', 'R14', 'R17', 'R24'],
       severity: lost ? 'high' : 'medium',
     });
@@ -305,9 +305,9 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     out.push({
       id: 'station-distance',
       label: 'Distance to a station',
-      value: s === null ? 'No mass-transit station distance known' : `Nearest station platform ${fmt(s)} m away (OSM station data, straight line)`,
+      value: s === null ? 'No mass-transit station distance known' : `Nearest mapped station/platform point ${fmt(s)} m from the plot (OSM, straight line)`,
       basis: `${g.ruleId}: CP56 measures 500 m from around the station (ข้อ 37); straight-line distance from OSM is our approximation`,
-      ifWrong: `${g.ruleId} allows more than ${fmt(g.limit ?? 0)} ${g.measure === 'units' ? c.def.unitNoun : 'm² of operating area'} only on a road ≥ ${g.roadMinM} m or within ${g.stationM} m of a station; if the real distance is on the other side of ${g.stationM} m, that check flips.`,
+      ifWrong: `${g.ruleId} allows more than ${fmt(g.limit ?? 0)} ${g.measure === 'units' ? c.def.unitNoun : 'm² of operating area'} only on a road ≥ ${g.roadMinM} m or within ${g.stationM} m of a station; crossing ${g.stationM} m can change eligibility when the road and size alternatives do not qualify.`,
       ruleIds: [g.ruleId],
       severity: s !== null && Math.abs(s - g.stationM) < 100 ? 'high' : 'medium',
     });

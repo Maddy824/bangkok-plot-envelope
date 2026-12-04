@@ -56,31 +56,21 @@
         },
         {
           "id": "B",
-          "feasible": false,
+          "feasible": true,
           "gfaM2": 32942,
           "far": 8,
-          "fails": [
-            "R17"
-          ],
+          "fails": [],
           "roadChecks": {
             "R24": "pass",
             "R23": "warn",
             "R25": "warn"
           }
-        },
-        {
-          "id": "C",
-          "feasible": true,
-          "gfaM2": 5999,
-          "far": 1.46,
-          "fails": [],
-          "roadChecks": {}
         }
       ],
       "bestScheme": {
-        "id": "A",
-        "gfaM2": 9999,
-        "far": 2.43
+        "id": "B",
+        "gfaM2": 32942,
+        "far": 8
       },
       "fits": false,
       "failures": [
@@ -91,94 +81,15 @@
     {
       "id": "esse36",
       "variant": "soi36-frontage",
-      "ok": true,
+      "ok": false,
       "issues": [
         "warning:crosses-private-lane",
-        "warning:plot-in-road",
-        "warning:plot-in-road"
+        "error:frontage-override-refused"
       ],
       "zone": "ย.10-7 100%",
-      "plotM2": 4118,
-      "plotPublishedM2": 4000,
-      "plotDiffPct": 2.9,
-      "frontage": [
-        {
-          "roadId": "osm-156261482",
-          "name": "Soi Sukhumvit 36",
-          "widthM": 12,
-          "source": "class-default",
-          "frontageM": 121.8
-        },
-        {
-          "roadId": "osm-710591527",
-          "name": "Sukhumvit Road",
-          "widthM": 31,
-          "source": "bma",
-          "frontageM": 35
-        }
-      ],
-      "farCap": 8,
-      "gfaCapM2": 32942,
-      "gfaPublishedM2": 38352,
-      "farPublished": 9.59,
-      "regime": "highrise",
-      "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
-      "planeMinAtFootprintM": 53.9,
-      "planeMaxAtFootprintM": 129,
-      "topM": 177,
-      "topUnderPlane": false,
-      "planeOkSharePct": 0,
-      "footprintM2": 1409,
-      "footprintOutsideM2": 0,
-      "footprintMaxIntrusionM": 0,
-      "footprintInside": true,
-      "highRiseLegalR24": true,
-      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 18 m wide, continuing to another public road of that width; 35.0 m on a 31.0 m road; mapped connection to Soi Sukhumvit 22",
-      "gfaUnderCap": false,
-      "openLandM2": 2709,
-      "openLandNeedM2": 1534,
-      "openSpaceOk": true,
-      "schemes": [
-        {
-          "id": "A",
-          "feasible": true,
-          "gfaM2": 9999,
-          "far": 2.43,
-          "fails": [],
-          "roadChecks": {}
-        },
-        {
-          "id": "B",
-          "feasible": false,
-          "gfaM2": 32942,
-          "far": 8,
-          "fails": [
-            "R17"
-          ],
-          "roadChecks": {
-            "R24": "pass",
-            "R23": "warn",
-            "R25": "warn"
-          }
-        },
-        {
-          "id": "C",
-          "feasible": true,
-          "gfaM2": 5999,
-          "far": 1.46,
-          "fails": [],
-          "roadChecks": {}
-        }
-      ],
-      "bestScheme": {
-        "id": "A",
-        "gfaM2": 9999,
-        "far": 2.43
-      },
-      "fits": false,
       "failures": [
-        "top 177 m over the height plane (53.9 m at the worst point of the footprint; full height allowed on 0% of the footprint)",
-        "GFA 38352 m² over the FAR cap 32942 m²"
+        "An unnamed lane and An unnamed lane and An unnamed lane (a service lane mapped in OpenStreetMap, not in the BMA road register) runs through the plot. It is treated as a private lane inside the land and ignored; if it is a public way, the plot cannot be built across it.",
+        "Side 1: Soi Sukhumvit 36 has no measured adjoining public-road stretch within the width/2 + 3 m band and 20° tolerance. Choose Automatic or No road, or check the road width and plot boundary."
       ]
     },
     {
@@ -236,32 +147,21 @@
         },
         {
           "id": "B",
-          "feasible": false,
-          "gfaM2": 36341,
-          "far": 8.83,
-          "fails": [
-            "R17",
-            "R32"
-          ],
+          "feasible": true,
+          "gfaM2": 33651,
+          "far": 8.17,
+          "fails": [],
           "roadChecks": {
             "R24": "pass",
             "R23": "warn",
             "R25": "warn"
           }
-        },
-        {
-          "id": "C",
-          "feasible": true,
-          "gfaM2": 5999,
-          "far": 1.46,
-          "fails": [],
-          "roadChecks": {}
         }
       ],
       "bestScheme": {
-        "id": "A",
-        "gfaM2": 9999,
-        "far": 2.43
+        "id": "B",
+        "gfaM2": 33651,
+        "far": 8.17
       },
       "fits": false,
       "failures": [
@@ -315,16 +215,16 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9874,
-          "far": 3.06,
+          "gfaM2": 9968,
+          "far": 3.09,
           "fails": [],
           "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 25599,
-          "far": 7.94,
+          "gfaM2": 25787,
+          "far": 8,
           "fails": [
             "R24"
           ],
@@ -337,7 +237,7 @@
         {
           "id": "C",
           "feasible": true,
-          "gfaM2": 5998,
+          "gfaM2": 5999,
           "far": 1.86,
           "fails": [],
           "roadChecks": {}
@@ -345,8 +245,8 @@
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9874,
-        "far": 3.06
+        "gfaM2": 9968,
+        "far": 3.09
       },
       "fits": false,
       "failures": [
@@ -401,16 +301,16 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9878,
-          "far": 3.06,
+          "gfaM2": 9973,
+          "far": 3.09,
           "fails": [],
           "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": true,
-          "gfaM2": 25624,
-          "far": 7.95,
+          "gfaM2": 25787,
+          "far": 8,
           "fails": [],
           "roadChecks": {
             "R24": "pass",
@@ -421,8 +321,8 @@
       ],
       "bestScheme": {
         "id": "B",
-        "gfaM2": 25624,
-        "far": 7.95
+        "gfaM2": 25787,
+        "far": 8
       },
       "fits": false,
       "failures": [
@@ -456,7 +356,7 @@
       "farPublished": null,
       "regime": "highrise",
       "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
-      "planeMinAtFootprintM": 92.9,
+      "planeMinAtFootprintM": 92.8,
       "planeMaxAtFootprintM": 132.3,
       "topM": 100.2,
       "topUnderPlane": false,
@@ -475,16 +375,16 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9874,
-          "far": 3.06,
+          "gfaM2": 9968,
+          "far": 3.09,
           "fails": [],
           "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 25601,
-          "far": 7.94,
+          "gfaM2": 25658,
+          "far": 7.96,
           "fails": [
             "R24"
           ],
@@ -497,7 +397,7 @@
         {
           "id": "C",
           "feasible": true,
-          "gfaM2": 5998,
+          "gfaM2": 5999,
           "far": 1.86,
           "fails": [],
           "roadChecks": {}
@@ -505,12 +405,12 @@
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9874,
-        "far": 3.06
+        "gfaM2": 9968,
+        "far": 3.09
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (92.9 m at the worst point of the footprint; full height allowed on 84% of the footprint)",
+        "top 100.2 m over the height plane (92.8 m at the worst point of the footprint; full height allowed on 84% of the footprint)",
         "high-rise not allowed on this frontage (R24: One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 9.5 m road (under 10 m))"
       ]
     },
@@ -559,8 +459,8 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9898,
-          "far": 3.36,
+          "gfaM2": 9998,
+          "far": 3.39,
           "fails": [],
           "roadChecks": {}
         },
@@ -632,8 +532,8 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9898,
-          "far": 3.36,
+          "gfaM2": 9998,
+          "far": 3.39,
           "fails": [],
           "roadChecks": {}
         },
@@ -696,7 +596,7 @@
       "farPublished": null,
       "regime": "lowrise",
       "regimeWhy": "roof deck 22.9 m < 23 m and GFA < 10,000 m²",
-      "planeMinAtFootprintM": 14,
+      "planeMinAtFootprintM": 13.8,
       "planeMaxAtFootprintM": 93.5,
       "topM": 25.5,
       "topUnderPlane": false,
@@ -715,16 +615,16 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9728,
-          "far": 2.18,
+          "gfaM2": 9553,
+          "far": 2.14,
           "fails": [],
           "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 29008,
-          "far": 6.5,
+          "gfaM2": 30822,
+          "far": 6.91,
           "fails": [
             "R24"
           ],
@@ -737,21 +637,21 @@
         {
           "id": "C",
           "feasible": true,
-          "gfaM2": 5983,
-          "far": 1.34,
+          "gfaM2": 5895,
+          "far": 1.32,
           "fails": [],
           "roadChecks": {}
         }
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9728,
-        "far": 2.18
+        "gfaM2": 9553,
+        "far": 2.14
       },
       "fits": false,
       "failures": [
         "footprint 10 m² outside the lowrise setback region (up to 3 m in)",
-        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
+        "top 25.5 m over the height plane (13.8 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
       ]
     },
     {
@@ -782,7 +682,7 @@
       "farPublished": null,
       "regime": "lowrise",
       "regimeWhy": "roof deck 22.9 m < 23 m and GFA < 10,000 m²",
-      "planeMinAtFootprintM": 14,
+      "planeMinAtFootprintM": 13.8,
       "planeMaxAtFootprintM": 134.2,
       "topM": 25.5,
       "topUnderPlane": false,
@@ -801,8 +701,8 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9728,
-          "far": 2.18,
+          "gfaM2": 9543,
+          "far": 2.14,
           "fails": [],
           "roadChecks": {}
         },
@@ -823,21 +723,21 @@
         {
           "id": "C",
           "feasible": true,
-          "gfaM2": 5922,
-          "far": 1.33,
+          "gfaM2": 5855,
+          "far": 1.31,
           "fails": [],
           "roadChecks": {}
         }
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9728,
-        "far": 2.18
+        "gfaM2": 9543,
+        "far": 2.14
       },
       "fits": false,
       "failures": [
         "footprint 10 m² outside the lowrise setback region (up to 3 m in)",
-        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
+        "top 25.5 m over the height plane (13.8 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
       ]
     },
     {
@@ -868,7 +768,7 @@
       "farPublished": 3.19,
       "regime": "highrise",
       "regimeWhy": "GFA 13500 m² ≥ 10,000 m² (R20 extra-large)",
-      "planeMinAtFootprintM": 14,
+      "planeMinAtFootprintM": 13.8,
       "planeMaxAtFootprintM": 134.2,
       "topM": 25.5,
       "topUnderPlane": false,
@@ -887,8 +787,8 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9728,
-          "far": 2.18,
+          "gfaM2": 9543,
+          "far": 2.14,
           "fails": [],
           "roadChecks": {}
         },
@@ -909,21 +809,21 @@
         {
           "id": "C",
           "feasible": true,
-          "gfaM2": 5922,
-          "far": 1.33,
+          "gfaM2": 5855,
+          "far": 1.31,
           "fails": [],
           "roadChecks": {}
         }
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9728,
-        "far": 2.18
+        "gfaM2": 9543,
+        "far": 2.14
       },
       "fits": false,
       "failures": [
         "footprint 53 m² outside the highrise setback region (up to 7 m in)",
-        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)",
+        "top 25.5 m over the height plane (13.8 m at the worst point of the footprint; full height allowed on 98% of the footprint)",
         "high-rise not allowed on this frontage (R24: One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width; 91.5 m on a 8.0 m road (under 10 m))"
       ]
     }

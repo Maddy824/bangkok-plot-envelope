@@ -16,7 +16,7 @@ const LEVEL = {
 
 // Extra words the engine's text does not carry, keyed by assumption id.
 const NOTE: Record<string, string> = {
-  'parking-in-gfa': 'This is the conservative reading: counting parking can only lower the floor area shown. Switch R13 off to see the other reading.',
+  'parking-in-gfa': 'This is the conservative reading: counting parking uses more of the zoning FAR allowance. Switch R13 off to compare; the bounded massing search may not produce a larger concept.',
 };
 
 export function AssumptionsSection() {

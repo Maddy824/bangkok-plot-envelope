@@ -231,7 +231,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <h2 id="rp-vol">
                       The buildable volume
                       <span className="rp-h2-aside num">
-                        Floor area cap {m2(t.gfaCapM2)}, FAR {n2(t.farCap)} × {n0(area)} m²{t.farCap > t.farBase ? ` (base ${n2(t.farBase)} plus a bonus)` : ''}
+                        FAR-counted area cap {m2(t.gfaCapM2)}, FAR {n2(t.farCap)} × {n0(area)} m²{t.farCap > t.farBase ? ` (base ${n2(t.farBase)} plus a bonus)` : ''}
                       </span>
                     </h2>
                     {t.bindingNote && <p className="rp-cap">{t.bindingNote}</p>}
@@ -252,7 +252,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                         </tbody>
                       </table>
                     )}
-                    <p className="rp-note">*Display/massing cutoff, not a legal height cap. Numeric and eligibility rules constrain designs, not this volume.</p>
+                    <p className="rp-note">*Modelled top may be a display cutoff. Regime labels assume default rules; switched-off scenarios are not compliance findings. FAR, open-space and eligibility checks constrain designs, not this volume.</p>
                   </section>
 
                   {/* Schemes */}
@@ -261,20 +261,20 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <p className="rp-note" data-testid="report-fitting-options">{fittingOptionsMessage(designs)}</p>
                     <div className="rp-schemes">
                       {designs.filter(d=>d.feasible).map((d) => (
-                        <Scheme key={d.id} d={d} area={area} farCap={t.farCap} shown={d.id === shownDesign?.id} />
+                        <Scheme key={d.id} d={d} area={area} farCap={t.farCap} buildingType={buildingType} shown={d.id === shownDesign?.id} />
                       ))}
                     </div>
                     {rejected.length > 0 && <div data-testid="report-rejected-concepts">
                       <h3>Attempts that do not fit</h3>
                       {rejected.map(d=>selectableConcept(d)
-                        ? <Scheme key={d.id} d={d} area={area} farCap={t.farCap} shown={d.id===shownDesign?.id} />
+                        ? <Scheme key={d.id} d={d} area={area} farCap={t.farCap} buildingType={buildingType} shown={d.id===shownDesign?.id} />
                         : <p key={d.id} className="rp-note"><b>Scheme {d.id}:</b> {d.summary}</p>)}
                     </div>}
                     {(rejectedTower || result?.towerScenario?.feasible) && <div className="rp-conditional" data-testid="report-conditional-tower">
                       <h3>{towerScenarioTitle(result?.towerScenario)}</h3>
                       <p className="rp-note">{towerScenarioSummary(result?.towerScenario)}</p>
                       {rejectedTower && <p className="rp-note">{TOWER_SCENARIO_NOTE}</p>}
-                      {rejectedTower && <Scheme d={rejectedTower} area={area} farCap={t.farCap} shown={rejectedTower.id===shownDesign?.id} />}
+                      {rejectedTower && <Scheme d={rejectedTower} area={area} farCap={t.farCap} buildingType={buildingType} shown={rejectedTower.id===shownDesign?.id} />}
                     </div>}
                   </section>
 
@@ -302,7 +302,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                 </>
               )}
               <footer className="rp-foot">
-                <p><b>Concept-stage feasibility, not legal advice.</b> Parking geometry (R30), fire stairs (R32), special-area ordinances, airport heights and EIA thresholds are not checked or resolved.</p>
+                <p><b>Concept-stage feasibility, not legal advice.</b> Parking and unit layouts, actual planting, detailed fire access and fire stairs, special-area ordinances, airport heights and EIA determination are not checked or resolved.</p>
                 <p>CP56: Bangkok Comprehensive Plan B.E. 2556. MR: Building Control Act ministerial regulations. BMA44: Bangkok Building Control Ordinance B.E. 2544. Data: © OpenStreetMap contributors (ODbL), BMA, OpenFreeMap.</p>
               </footer>
             </div>
@@ -403,7 +403,7 @@ function VolumeRow({ label, e }: { label: string; e: Envelope }) {
   );
 }
 
-export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: number; shown: boolean }) {
+export function Scheme({ d, area, farCap, shown, buildingType }: { d: Design; area: number; farCap: number; shown: boolean; buildingType?: string }) {
   const h = heightsOf(d);
   const c = checkCounts(d);
   const share = d.farShareOfCap ?? (farCap > 0 ? d.far / farCap : 0);
@@ -436,7 +436,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
       <dl className="rp-facts">
         <dt>Roof deck</dt>
         <dd className="num">
-          <b>{m(h.roofDeckM)}</b>, tested against the {n0(h.highRiseLineM)} m high-rise line (R19)
+          <b>{m(h.roofDeckM)}</b>, {n0(h.highRiseLineM)} m high-rise line (R19)
         </dd>
         <dt>Top</dt>
         <dd className="num">
@@ -445,7 +445,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
         <dt>Storeys</dt>
         <dd className="num">
           {n0(d.floors.length)}
-          <span className="rp-dt-inline">Units</span>
+          <span className="rp-dt-inline">{buildingType === 'hotel' ? 'Rooms' : 'Units'}</span>
           <span data-testid="report-units">
             {d.units > 0 ? n0(d.units) : '–'}
             {mix && mix.length > 0 && <span className="rp-muted"> ({mix.map((u) => `${n0(u.count)} ${u.label}`).join(', ')})</span>}
@@ -516,7 +516,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
             <tr key={g.first.index}>
               <td className="num">{g.count === 1 ? floorName(g.first.index) : `${floorName(g.first.index)}–${floorName(g.last.index)}`}</td>
               <td>
-                {USE_LABEL[g.use]}
+                {buildingType === 'hotel' && g.use === 'residential' ? 'Guest rooms' : USE_LABEL[g.use]}
                 {g.count > 1 ? <span className="rp-muted">, {g.count} floors</span> : null}
               </td>
               <td className="r">{Math.round(g.minArea) === Math.round(g.maxArea) ? n0(g.maxArea) : `${n0(g.maxArea)} to ${n0(g.minArea)}`}</td>

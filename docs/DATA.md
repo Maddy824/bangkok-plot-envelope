@@ -10,8 +10,7 @@ Nothing is fetched from OSM or BMA at runtime.
   query with the same endpoints, retries and fallbacks).
 - **Coordinates:** WGS84 lon/lat, rounded to 6 decimals (about 0.1 m). Polygon outer rings are
   counter-clockwise and holes clockwise (RFC 7946).
-- **Metric work** (areas, distances) uses a local equirectangular projection centred on the box. The
-  error is well under 0.1%.
+- **Metric work:** prefetch and site lookup use a local equirectangular approximation (site lookup centred on the plot); the engine uses an ellipsoidal tangent-plane frame for authoritative plot/plate areas and setbacks.
 
 ## Rebuild
 
@@ -354,8 +353,7 @@ For the waterway setback of MR55 ข้อ 42 (3 m from a public waterway under 
 **Lines:** OSM ways with `waterway` = river, canal, stream, drain or ditch, kept whole (not clipped).
 - **Width:** OSM `width` ("12", "12 m", "12,5"); feet, ranges and junk fall back to the default.
 - **`covered`** is true when `tunnel=culvert`, `tunnel=yes`, `covered=yes` or `layer < 0`. Covered
-  ways are kept so the UI can show them; whether ข้อ 42 applies to a culverted khlong is a legal
-  question the engine has to decide (and flag).
+  ways are kept so the UI can show them; covered waterways are listed/flagged and excluded from setback calculation; applicability needs verification.
 
 Default widths when OSM has no `width` (**assumptions, not measurements**):
 
@@ -406,8 +404,7 @@ not emitted twice. Skipped: polygons under 50 m² (net of holes; 2 dropped), swi
   assumed width. OSM centrelines can be a few metres off.
 - **"Public" is not in OSM.** Private drains and estate ponds are included; the user must confirm that a
   waterway is public before the setback applies.
-- **Lake vs. pond is lost.** All polygons are `kind: 'water'`; the 12 m lake rule needs a judgement
-  (the box has no sea and no lake in the legal sense beyond the Benjakitti ponds).
+- **Lake vs. pond is lost.** All polygons are `kind: 'water'`; the engine treats polygons over 10,000 m² as lakes, including large canal polygons; smaller ones use an approximate width (2 × area / perimeter). Verify actual type and boundary.
 - **Covered khlongs are mapped unevenly.** Some culverts are tagged, others are simply missing.
 
 ---
