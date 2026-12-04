@@ -1,0 +1,285 @@
+// SiteResult.assumptions: every assumption the result depends on, with what changes for THIS plot if it is
+// wrong. Cheap: arithmetic on the computed result, plus at most one re-run of design B (R13).
+import type { AssumptionItem, Design, Envelope, Floor, SiteInput, Totals, UnitMixEntry } from './types';
+import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
+import { plausibleRange } from './roadWidth';
+import { MASSING } from './massing';
+import { multiArea } from './clip';
+import { averageUnitM2, mixText } from './buildingType';
+import type { LocalWaterway } from './waterway';
+
+export interface AssumptionInput {
+  input: SiteInput;
+  def: BuildingTypeDef;
+  A: number;
+  totals: Totals;
+  edges: { roadId: string | null; widthM: number | null; lengthM: number }[];
+  designs: Design[];
+  lowrise: Envelope;
+  nearWater: LocalWaterway[];
+  mix: { mix: UnitMixEntry[]; isDefault: boolean };
+  /** Re-run design B's winning mask and podium with these extra rules switched off (used once, for R13). */
+  rerunB: (disabled: string[]) => { floors: Floor[]; required: number; provided: number } | null;
+}
+
+const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+/** Area rounded to 10 m², for "about" figures. */
+const about = (x: number) => fmt(Math.round(x / 10) * 10);
+const area = (d: Design, use?: string) => d.floors.filter((f) => !use || f.use === use).reduce((s, f) => s + f.areaM2, 0);
+
+export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
+  const out: AssumptionItem[] = [];
+  const A = c.designs.find((d) => d.id === 'A');
+  const B = c.designs.find((d) => d.id === 'B');
+  const on = (id: string) => ruleEnabled(c.input.options, id);
+  const r24 = RULES.R24.params;
+  const r14 = RULES.R14.params;
+  const towerNeed = c.totals.gfaCapM2 > r24.largeGfaM2 ? r24.roadMinLargeM : r24.roadMinM;
+
+  // --- road widths, one per frontage road
+  const front = new Map<string, number>();
+  for (const e of c.edges) if (e.roadId) front.set(e.roadId, (front.get(e.roadId) ?? 0) + e.lengthM);
+  for (const [roadId, frontM] of front) {
+    const r = c.input.roads.find((x) => x.id === roadId);
+    if (!r) continue;
+    const w = c.edges.find((e) => e.roadId === roadId)!.widthM ?? r.widthM;
+    const [lo, hi] = plausibleRange(w, r.widthSource, r.osmClass);
+    const src = r.widthSource === 'bma' ? 'from the BMA road register' : r.widthSource === 'user' ? 'entered by the user' : `a default for an OSM '${r.osmClass ?? 'road'}' road, not measured`;
+    const flips: string[] = [];
+    let high = false;
+    if (on('R24') && frontM >= r24.frontageM) {
+      if (w < towerNeed && hi >= towerNeed) { flips.push(`at ${fmt(towerNeed, 1)} m or more a tower becomes possible (R24, MR33 ข้อ 2)`); high = true; }
+      if (w >= towerNeed && lo < towerNeed) { flips.push(`below ${fmt(towerNeed, 1)} m a tower is no longer allowed (R24, MR33 ข้อ 2)`); high = true; }
+    }
+    if (on('R14')) {
+      if ((w < r14.narrowW && hi >= r14.narrowW) || (w >= r14.narrowW && lo < r14.narrowW)) flips.push(`at ${fmt(r14.narrowW, 1)} m the road setback switches between ${r14.narrowFromCentreM} m from the centreline and W/10 from the road boundary (R14)`);
+      if ((w <= r14.wideW && hi > r14.wideW) || (w > r14.wideW && lo <= r14.wideW)) flips.push(`above ${fmt(r14.wideW, 1)} m the road setback drops to ${r14.wideFromBoundaryM} m (R14)`);
+    }
+    const plane = on('R17') ? ` Each metre of width moves the height plane by ${RULES.R17.params.slope} m (R17).` : '';
+    out.push({
+      id: `road-width:${roadId}`,
+      label: `Width of ${r.name || roadId}`,
+      value: `${r.name || roadId}: ${fmt(w, 1)} m right-of-way, ${src}`,
+      basis: r.widthSource === 'bma' ? 'R34; BMA road register ROAD_WIDTH matched to the OSM road' : r.widthSource === 'user' ? 'R34; user input' : 'R34; OSM road class default (DATA.md)',
+      ifWrong: (flips.length
+        ? `Plausible range ${fmt(lo, 1)}–${fmt(hi, 1)} m: ${flips.join('; ')}.`
+        : `No rule threshold lies in the plausible range ${fmt(lo, 1)}–${fmt(hi, 1)} m, so the same rules apply.`) + plane,
+      ruleIds: ['R34', 'R14', 'R17', 'R24'],
+      severity: high ? 'high' : flips.length || r.widthSource === 'class-default' ? 'medium' : 'low',
+    });
+  }
+
+  // --- right-of-way vs carriageway (R34)
+  {
+    const widths = [...front.keys()].map((id) => c.edges.find((e) => e.roadId === id)!.widthM ?? 0);
+    const W = Math.max(0, ...widths);
+    const Wc = Math.max(0, W - 3);
+    const lost = on('R24') && W >= towerNeed && Wc < towerNeed;
+    out.push({
+      id: 'right-of-way',
+      label: 'Road width means right-of-way',
+      value: 'Road width = right-of-way (เขตทาง), boundary to boundary incl. footpaths, not the carriageway',
+      basis: 'R34: BMA44 ข้อ 4(4) defines เขตทาง; MR33 ข้อ 2 says เขตทาง; MR55 ข้อ 41 says only "ความกว้าง" (M-H)',
+      ifWrong: `If width meant the carriageway (say 3 m less for footpaths), the widest frontage road would count as ${fmt(Wc, 1)} m instead of ${fmt(W, 1)} m: the height plane at the far road edge drops from ${fmt(2 * W, 1)} m to ${fmt(2 * Wc, 1)} m (R17)${lost ? ` and a tower would no longer be allowed (R24 needs ${towerNeed} m)` : ''}${W >= r14.narrowW && Wc < r14.narrowW ? `, and the road setback becomes ${r14.narrowFromCentreM} m from the centreline (R14)` : ''}.`,
+      ruleIds: ['R34', 'R14', 'R17', 'R24'],
+      severity: lost ? 'high' : 'medium',
+    });
+  }
+
+  // --- parking counted in GFA (R13)
+  if (B && A) {
+    const pB = area(B, 'parking'), pA = area(A, 'parking');
+    let ifWrong: string;
+    let severity: AssumptionItem['severity'] = 'low';
+    if (!on('R13')) ifWrong = 'R13 is switched off here, so parking floors are already left out of the FAR test; if they count (our conservative reading), scheme B loses that floor area again.';
+    else if (pB <= 0) ifWrong = `Scheme B has no parking floors, so excluding parking from FAR would not change it${pA > 0 ? `; scheme A has ${about(pA)} m² of parking but is limited by ${A.binding?.label ?? 'other rules'}, not by FAR` : ''}.`;
+    else if (B.binding?.ruleId !== 'R3') ifWrong = `Scheme B is limited by ${B.binding?.label ?? 'other rules'} (${B.binding?.ruleId ?? '–'}), not by the FAR cap, so leaving its ${about(pB)} m² of parking out of FAR would not add floor area.`;
+    else {
+      const b2 = c.rerunB(['R13']);
+      const sum = (fs: Floor[], use: string) => fs.filter((f) => f.use === use).reduce((s, f) => s + f.areaM2, 0);
+      const gain = b2 ? Math.max(0, sum(b2.floors, c.def.floorUse) - area(B, c.def.floorUse)) : 0;
+      const total = b2 ? b2.floors.reduce((s, f) => s + f.areaM2, 0) : B.gfaM2;
+      const short = b2 ? b2.required - b2.provided : 0;
+      const what = c.def.unitNoun === 'rooms' ? 'hotel rooms' : 'flats';
+      ifWrong = `If parking floor area were excluded from FAR (R13), scheme B could add about ${about(gain)} m² of ${what} (${fmt(B.gfaM2)} → ${fmt(total)} m² of total floor area; ${about(pB)} m² of parking)${short > 0 ? `, before adding the ${short} more parking spaces those ${what} need` : ''}${B.feasible ? '' : '; scheme B fails other checks here'}.`;
+      severity = gain > 0.05 * B.gfaM2 ? 'high' : gain > 0 ? 'medium' : 'low';
+    }
+    out.push({
+      id: 'parking-in-gfa',
+      label: 'Parking counts in floor area',
+      value: `Parking floors count in GFA and FAR: scheme A ${about(pA)} m², scheme B ${about(pB)} m² of parking floors`,
+      basis: 'R13: CP56 ข้อ 54 วรรคสอง exempts only extra public parking, implying normal parking counts (M); DECISIONS Q9',
+      ifWrong,
+      ruleIds: ['R13', 'R3', 'R29'],
+      severity,
+    });
+  }
+
+  // --- unit mix → units → parking (unit-mix types)
+  if (c.def.units.kind === 'unit-mix' && B) {
+    const avg = averageUnitM2(c.mix.mix);
+    const bigShare = c.mix.mix.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((s, e) => s + e.sharePct, 0) / c.mix.mix.reduce((s, e) => s + e.sharePct, 0);
+    const big = B.unitBreakdown?.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((s, e) => s + e.count, 0) ?? 0;
+    const byArea = Math.ceil(B.gfaM2 / RULES.R29.params.m2PerSpace);
+    const all60 = Math.floor((area(B, c.def.floorUse) * c.def.netToGross) / RULES.R29.params.unitMinM2);
+    const need60 = Math.max(all60, byArea);
+    out.push({
+      id: 'unit-mix',
+      label: 'Unit mix',
+      value: `${c.mix.isDefault ? 'Default mix (assumption)' : 'Mix as entered'}: ${mixText(c.mix.mix)}; average ${fmt(avg, 1)} m², ${fmt(c.def.netToGross * 100)}% net of gross; scheme B ${B.units} units, ${big} of them ≥ ${RULES.R29.params.unitMinM2} m²`,
+      basis: 'Design assumption (ASSUMPTIONS.unitMix); R29 needs 1 space per unit ≥ 60 m², or ⌈GFA ÷ 120⌉, whichever is more (MR7 ข้อ 3(1)(ค), (ซ); BMA44 ข้อ 84)',
+      ifWrong: `Scheme B needs ⌈GFA ÷ 120⌉ = ${byArea} spaces until more than ${byArea} units are ≥ 60 m² (now ${big}, ${fmt(bigShare * 100)}% of the mix). If every unit were 60 m², it would have ${all60} units and need ${need60} spaces (${need60 > B.parkingRequired ? `+${need60 - B.parkingRequired}, about ${about((need60 - B.parkingRequired) * ASSUMPTIONS.parkingM2PerSpace)} m² more parking counted in GFA` : 'no more than now'}).`,
+      ruleIds: ['R29', 'R31', 'R13'],
+      severity: need60 > B.parkingRequired ? 'medium' : 'low',
+    });
+  }
+
+  // --- floor-to-floor heights (storeys under 23 m)
+  if (A) {
+    const hr = RULES.R19.params.highRiseM;
+    const storeys = (typ: number) => { let n = 0; while (ASSUMPTIONS.groundFloorM + (n + 1) * typ < hr - 1e-9) n++; return n + 1; };
+    const typ = c.def.floorM;
+    const t2 = Math.round((typ + 0.2) * 10) / 10;
+    const n2 = storeys(t2);
+    const lostN = Math.max(0, A.floors.length - n2);
+    const lostM2 = A.floors.slice(A.floors.length - lostN).reduce((s, f) => s + f.areaM2, 0);
+    out.push({
+      id: 'floor-heights',
+      label: 'Floor-to-floor heights',
+      value: `Ground ${fmt(ASSUMPTIONS.groundFloorM, 1)} m, ${c.def.label.en.toLowerCase()} floors ${fmt(typ, 1)} m, parking ${fmt(ASSUMPTIONS.parkingFloorM, 1)} m, parapet ${fmt(ASSUMPTIONS.parapetM, 1)} m; scheme A: ${A.floors.length} storeys, roof deck ${fmt(A.roofDeckM, 1)} m`,
+      basis: 'Design assumption (DECISIONS Q11); the 23 m line is measured to the roof deck (R19, MR33 ข้อ 1)',
+      ifWrong: lostN > 0
+        ? `With ${fmt(t2, 1)} m floors scheme A would fit only ${n2} storeys under the ${hr} m line (R19) and lose its top ${lostN > 1 ? `${lostN} floors` : 'floor'}, about ${about(lostM2)} m².`
+        : `With ${fmt(t2, 1)} m floors scheme A would still fit its ${A.floors.length} storeys (${n2} storeys fit under the ${hr} m line, R19); taller floors raise the tower's top against the height plane (R17).`,
+      ruleIds: ['R19', 'R17'],
+      severity: lostN > 0 ? 'medium' : 'low',
+    });
+  }
+
+  // --- daylight depth of plates
+  if (A) {
+    const ground = c.lowrise.tiers.length ? multiArea(c.lowrise.tiers[0].polygons) : 0;
+    const allowed = Math.min(ground, c.A * (1 - c.totals.openSpacePctOfPlot / 100));
+    const short = Math.max(0, allowed - A.footprintM2);
+    const limited = A.floors.length > 0 && short > 0.05 * allowed;
+    out.push({
+      id: 'daylight-depth',
+      label: 'Daylight depth of plates',
+      value: `No point of a ${c.def.unitNoun === 'rooms' ? 'room' : 'flat or office'} more than ${MASSING.maxFacadeDistM} m from a facade (plates up to ${2 * MASSING.maxFacadeDistM} m deep, courtyards ≥ ${MASSING.minCourtM} m)`,
+      basis: 'Design assumption (MASSING.maxFacadeDistM); not law',
+      ifWrong: limited
+        ? `Scheme A's ground plate is ${about(A.footprintM2)} m² of the ${about(allowed)} m² the setbacks and open-space rule allow; deeper plates (e.g. internal-corridor blocks) could use up to about ${about(short)} m² more per floor.`
+        : `Not binding for scheme A here: its plate already uses the area the setbacks and open-space rule allow (${about(A.footprintM2)} of ${about(allowed)} m²); scheme B's tower plates (${ASSUMPTIONS.towerDepthM.join('–')} m deep) could grow with deeper plates.`,
+      ruleIds: ['R15', 'R21', 'R23'],
+      severity: limited ? 'medium' : 'low',
+    });
+  }
+
+  // --- walls with openings on every side (Q6)
+  {
+    const side = c.edges.filter((e) => !e.roadId).reduce((s, e) => s + e.lengthM, 0);
+    const blank = c.input.options.blankWallEdges ?? [];
+    const r21 = RULES.R21.params, r22 = RULES.R22.params;
+    out.push({
+      id: 'walls-with-openings',
+      label: 'Walls with windows on every side',
+      value: blank.length ? `Blank walls on edge(s) ${blank.map((i) => i + 1).join(', ')}; windows or balconies on the rest` : `Every wall has windows or balconies: ${r21.lowSetback} m (≤ ${r21.lowM} m) / ${r21.midSetback} m (above) from side and rear boundaries`,
+      basis: 'DECISIONS Q6 (conservative for condos); R21 MR55 ข้อ 50, BMA44 ข้อ 54; R22 BMA44 ข้อ 55',
+      ifWrong: `With blank walls on the side and rear boundaries (${fmt(side, 0)} m long) the low-rise distance drops to ${r22.lowSetback} m up to ${r22.lowM} m and ${r22.highSetback} m above (R22): roughly ${about(side * (r21.midSetback - r22.highSetback))} m² more plate per upper floor of scheme A, less at corners. The high-rise 6 m (R23) does not change.`,
+      ruleIds: ['R21', 'R22', 'R23'],
+      severity: 'low',
+    });
+  }
+
+  // --- 2013 plan rather than the 2026 draft
+  {
+    const draftFar = 6;
+    out.push({
+      id: 'plan-2013',
+      label: '2013 plan, not the 2026 draft',
+      value: `2013 Bangkok Comprehensive Plan in force: ย.10, FAR ${RULES.R3.params.far}, OSR ${RULES.R5.params.osrPct}% of total floor area`,
+      basis: 'R1: CP56 ข้อ 1; TPA62 ม. 111; the 4th-revision draft finished public posting on 9 Nov 2026 and is not law (DECISIONS Q1)',
+      ifWrong: `If the draft took effect, this brown area would likely fall in a draft brown zone ย.11–ย.15 (FAR 6–8, OSR 7–5% of usable rather than total floor area; not checked against the draft map). At FAR ${draftFar} the cap would be ${fmt(draftFar * c.A)} m² instead of ${fmt(RULES.R3.params.far * c.A)} m²; condos over 30,000 m² would be barred in ย.11–ย.13; bonuses could reach +25% instead of +20%. The draft's own "ย.10" is an orange FAR 5.5 zone, so codes cannot be carried over.`,
+      ruleIds: ['R1', 'R3', 'R5', 'R10'],
+      severity: 'medium',
+    });
+  }
+
+  // --- EIA (R33)
+  if (c.def.ruleIds.includes('R33')) {
+    const p = RULES.R33.params;
+    const over = c.designs.filter((d) => d.floors.length && (d.units >= p.units || d.gfaM2 >= p.gfaM2));
+    out.push({
+      id: 'eia',
+      label: 'EIA threshold unverified',
+      value: `EIA threshold not read (ONEP 2566 notification unreachable); shown as a flag only`,
+      basis: 'R33 (L): ONEP list of notifications in force; commonly quoted ≥ 80 units / rooms or ≥ 4,000 m²',
+      ifWrong: over.length
+        ? `If the commonly quoted threshold (≥ ${p.units} ${c.def.unitNoun} or ≥ ${fmt(p.gfaM2)} m²) is right, ${over.map((d) => `scheme ${d.id} (${d.units} ${c.def.unitNoun}, ${fmt(d.gfaM2)} m²)`).join(' and ')} ${over.length > 1 ? 'need' : 'needs'} an approved EIA before a building permit, which typically adds months.`
+        : `Both schemes are under the commonly quoted threshold (≥ ${p.units} ${c.def.unitNoun} or ≥ ${fmt(p.gfaM2)} m²); a lower real threshold would add an EIA.`,
+      ruleIds: ['R33'],
+      severity: over.length ? 'medium' : 'low',
+    });
+  } else {
+    out.push({
+      id: 'eia',
+      label: 'EIA not assessed',
+      value: `EIA is not assessed for a ${c.def.label.en.toLowerCase()}`,
+      basis: 'R33 covers condominiums and hotels only; other thresholds not researched',
+      ifWrong: 'If this building needs an EIA, a permit waits for its approval, which typically adds months.',
+      ruleIds: ['R33'],
+      severity: 'low',
+    });
+  }
+
+  // --- special-area ordinances (R28)
+  out.push({
+    id: 'special-areas',
+    label: 'Special-area ordinances not checked',
+    value: 'No area-specific ordinance (BCA ม. 10(2)) applied',
+    basis: 'R28: out of scope; ASA index https://asa.or.th/bb-zonings/',
+    ifWrong: 'An ordinance for this location (e.g. Rattanakosin and palace-area height limits, use bans along named roads, airport height zones) overrides the heights and uses shown here, possibly ruling out the tower; check the index for this site.',
+    ruleIds: ['R28'],
+    severity: 'medium',
+  });
+
+  // --- waterway widths defaulted (R27)
+  const r27 = RULES.R27.params;
+  for (const w of c.nearWater) {
+    if (w.src.widthSource !== 'default' || w.isLake || !w.src.line) continue;
+    const wide = w.widthM >= r27.wideWaterwayM;
+    out.push({
+      id: `waterway-width:${w.src.id}`,
+      label: `Width of ${w.src.name || 'waterway'}`,
+      value: `${w.src.name || w.src.id}: assumed ${fmt(w.widthM, 1)} m wide (default; OSM has no width), so ${fmt(w.requiredM)} m setback`,
+      basis: 'R27: MR55 ข้อ 42; width default by waterway kind (DATA.md)',
+      ifWrong: wide
+        ? `If it is narrower than ${r27.wideWaterwayM} m, the setback from it drops from ${r27.wideM} m to ${r27.narrowM} m (R27).`
+        : `If it is ${r27.wideWaterwayM} m wide or more, the setback from it doubles from ${r27.narrowM} m to ${r27.wideM} m (R27, MR55 ข้อ 42).`,
+      ruleIds: ['R27'],
+      severity: 'medium',
+    });
+  }
+
+  // --- station distance, where the type's zone-use gate depends on it
+  const g = c.def.zoneUse;
+  if (g.measure !== 'none' && g.stationM !== undefined) {
+    const s = c.input.options.stationDistanceM;
+    out.push({
+      id: 'station-distance',
+      label: 'Distance to a station',
+      value: s === null ? 'No mass-transit station distance known' : `Nearest station platform ${fmt(s)} m away (OSM station data, straight line)`,
+      basis: `${g.ruleId}: CP56 measures 500 m from around the station (ข้อ 37); straight-line distance from OSM is our approximation`,
+      ifWrong: `${g.ruleId} allows more than ${fmt(g.limit ?? 0)} ${g.measure === 'units' ? c.def.unitNoun : 'm² of operating area'} only on a road ≥ ${g.roadMinM} m or within ${g.stationM} m of a station; if the real distance is on the other side of ${g.stationM} m, that check flips.`,
+      ruleIds: [g.ruleId],
+      severity: s !== null && Math.abs(s - g.stationM) < 100 ? 'high' : 'medium',
+    });
+  }
+
+  // --- type-specific assumptions from the registry, with this plot's count
+  for (const t of c.def.assumptions) {
+    const counts = c.def.units.kind !== 'none' && A && B && t.ruleIds.includes(c.def.zoneUse.ruleId) ? `; this plot: scheme A ${A.units} ${c.def.unitNoun}, scheme B ${B.units} ${c.def.unitNoun}` : '';
+    out.push({ ...t, ruleIds: [...t.ruleIds], value: t.value + counts });
+  }
+  return out;
+}

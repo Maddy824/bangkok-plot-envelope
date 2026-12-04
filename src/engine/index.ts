@@ -5,18 +5,21 @@
 // (EdgeInfo.index, Issue.edgeIndices, frontageOverride, blankWallEdges) refers to its edges;
 // EdgeInfo.sourceIndex maps back to the drawn edge.
 import type { Envelope, Issue, LngLat, RuleEval, SiteInput, SiteResult, XY } from './types';
-import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled } from './rules';
+import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
+import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue } from './buildingType';
 import { makeFrame } from './geo';
 import { cleanRing, ensureCCW, polylineCrossesInterior, ringArea, validateRing } from './polygon';
 import { detectFrontage, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
-import { designA, designB } from './designs';
+import { designA, designB, designBFloors, designBHint, parkingBalance } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
+import { buildAssumptions } from './assumptions';
 
 export * from './types';
-export { RULES, ASSUMPTIONS, SOURCES } from './rules';
+export { RULES, ASSUMPTIONS, SOURCES, BUILDING_TYPES } from './rules';
+export type { BuildingTypeDef, KnownBuildingType } from './rules';
 export { computeLimits } from './limits';
 export { computeWidthSensitivity } from './sensitivity';
 
@@ -78,6 +81,8 @@ function computeSiteInner(input: SiteInput): SiteResult {
     return fail(origin, [], [{ code: 'bad-coordinates', severity: 'error', message: 'Some plot corners have no valid coordinates. Redraw the plot.' }]);
   }
   const rawLocal = raw.map((p) => frame.toLocal(p));
+  const def = buildingTypeOf(input.buildingType);
+  if (!def) return fail(origin, rawLocal, [unknownTypeIssue(input.buildingType)]);
 
   const vIssues = validateRing(rawLocal);
   if (vIssues.some((i) => i.severity === 'error')) return fail(origin, rawLocal, vIssues);
@@ -144,7 +149,9 @@ function computeSiteInner(input: SiteInput): SiteResult {
   }
 
   const A = ringArea(ring);
-  const totals = computeTotals(A, input.buildingType, opts);
+  const totals = computeTotals(A, def, opts);
+  const unitMix = resolveUnitMix(opts.unitMix);
+  if (def.units.kind === 'unit-mix') issues.push(...unitMix.issues);
   const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads) : [];
   const gov = governing(ring, planes, opts);
   const water = analyseWaterways(ring, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
@@ -156,7 +163,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     gov,
     opts: sOpts,
     gfaCap: totals.gfaCapM2,
-    floorM: input.buildingType === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM,
+    floorM: def.floorM,
     water: water.forbidden,
     roadNames: Object.fromEntries(input.roads.map((r) => [r.id, r.name || r.id])),
   };
@@ -171,8 +178,26 @@ function computeSiteInner(input: SiteInput): SiteResult {
     setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
   }));
 
-  const dctx = { A, ring, edges, totals, type: input.buildingType, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const dctx = { A, ring, edges, totals, def, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
+  const assumptions = buildAssumptions({
+    input,
+    def,
+    A,
+    totals,
+    edges,
+    designs,
+    lowrise: low.envelope,
+    nearWater: water.near,
+    mix: unitMix,
+    rerunB: (off) => {
+      const hint = designBHint(designs[1]);
+      if (!hint) return null;
+      const c2 = { ...dctx, opts: { ...dctx.opts, disabledRules: [...dctx.opts.disabledRules, ...off] } };
+      const floors = designBFloors(c2, hint);
+      return { floors, ...parkingBalance(floors, c2) };
+    },
+  });
 
   return {
     ok: true,
@@ -180,15 +205,17 @@ function computeSiteInner(input: SiteInput): SiteResult {
     origin,
     plotLocal: ring,
     edges: outEdges,
-    rules: ruleEvals(input, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope, water.near),
+    rules: ruleEvals(input, def, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
+    assumptions,
   };
 }
 
 function ruleEvals(
   input: SiteInput,
+  def: BuildingTypeDef,
   edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null }[],
   widerRoad: string | null,
   multiRoad: boolean,
@@ -198,7 +225,6 @@ function ruleEvals(
   nearWater: LocalWaterway[] = [],
 ): RuleEval[] {
   const o = input.options;
-  const office = input.buildingType === 'office';
   const roadEdges = edges.filter((e) => e.roadId);
   const v: Record<string, [string, boolean]> = {
     R2: ['GFA ÷ plot area', true],
@@ -206,13 +232,15 @@ function ruleEvals(
     R4: ['Open land ÷ total floor area', true],
     R5: [`OSR ≥ ${RULES.R5.params.osrPct}% of GFA`, true],
     R6: [`≥ ${RULES.R6.params.plantedPct}% of OSR open space permeable`, true],
-    R8: ['Condominium allowed', !office],
-    R8a: [`Office > ${RULES.R8a.params.officeAreaM2.toLocaleString('en-US')} m² needs road ≥ ${RULES.R8a.params.roadMinM} m or station ≤ ${RULES.R8a.params.stationM} m`, office],
-    R10: [`Bonus ${Math.min(o.farBonusPct || 0, RULES.R10.params.capPct)}% (cap ${RULES.R10.params.capPct}%)`, (o.farBonusPct || 0) > 0],
+    R8: ['Condominium allowed', true],
+    R8a: [`Office > ${RULES.R8a.params.officeAreaM2.toLocaleString('en-US')} m² needs road ≥ ${RULES.R8a.params.roadMinM} m or station ≤ ${RULES.R8a.params.stationM} m`, true],
+    R8b: [`Hotel > ${RULES.R8b.params.rooms} rooms needs road ≥ ${RULES.R8b.params.roadMinM} m or station ≤ ${RULES.R8b.params.stationM} m`, true],
+    R10: [`Bonus ${Math.min(o.farBonusPct || 0, RULES.R10.params.capPct)}% (cap ${RULES.R10.params.capPct}%); a ${def.label.en.toLowerCase()} may use CP56 ข้อ ${def.farBonusClauses.join(', ')}`, (o.farBonusPct || 0) > 0],
     R13: ['Parking counted in GFA', true],
     R14: [roadEdges.map((e) => `${e.widthM} m road: ${roadSetbackText(e.widthM!)}`).join('; '), roadEdges.length > 0],
-    R15: [`Open space ≥ ${RULES.R15.params.pct}% of plot`, !office],
-    R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, office],
+    R15: [`Open space ≥ ${RULES.R15.params.pct}% of plot`, true],
+    R15a: [`Open space ≥ ${RULES.R15a.params.pct}% of plot`, true],
+    R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, true],
     R17: [`Height ≤ ${RULES.R17.params.slope} × distance to far road boundary`, true],
     R18: [widerRoad ? `Wider road (${widerRoad}) governs everywhere` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
     R19: [`High-rise if roof deck ≥ ${RULES.R19.params.highRiseM} m`, true],
@@ -225,14 +253,19 @@ function ruleEvals(
     R26: [`FAR ≤ ${RULES.R26.params.far} with a high-rise`, true],
     R27: [waterRuleText(nearWater), nearWater.length > 0],
     R28: ['Not checked', true],
-    R29: [office ? 'Office ratio not researched' : `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`, true],
-    R31: [`Units ≥ ${RULES.R31.params.unitMinM2} m²`, !office],
+    R29: [def.parking.ruleId === 'R29' ? parkingRuleText(def) : `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`, true],
+    R31: [`Units ≥ ${RULES.R31.params.unitMinM2} m²`, true],
     R32: [`Roof ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m clear`, true],
-    R33: ['Unverified flag only', !office],
+    R33: ['Unverified flag only', true],
     R34: ['Right-of-way width', true],
+    R35: [parkingText('rooms-or-area'), true],
   };
+  // a rule owned by some building type applies only to the types that own it
+  const typeRules = typeSpecificRuleIds();
+  const mine = new Set(ownRuleIds(def));
   return Object.values(RULES).map((r) => {
-    const [value, applies] = v[r.id] ?? ['', true];
+    const [value, base] = v[r.id] ?? ['', true];
+    const applies = base && (!typeRules.has(r.id) || mine.has(r.id));
     return { id: r.id, title: r.title, value, clause: r.clause, confidence: r.confidence, enabled: ruleEnabled(o, r.id), applies };
   });
 }
