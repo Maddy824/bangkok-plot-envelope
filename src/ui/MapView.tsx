@@ -19,6 +19,7 @@ import type * as LayerModule from './layers';
 import { cacheByKeys } from './layerCache';
 import { shadowLayerData, subscribeShadows } from './sun/bridge';
 import { bboxOf } from '../data/geo';
+import { contextOpacity, pixelRatioFor, RenderQuality, type Quality } from './renderQuality';
 
 setWorkerUrl(workerUrl);
 
@@ -92,6 +93,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
   useEffect(() => {
     if (!el.current) return;
     useApp.getState().setMapStatus('loading');
+    useApp.getState().setMapQuality(0);
     if (!webgl2Available()) {
       useApp.getState().setMapStatus('unavailable');
       setError('This browser or device has WebGL2 switched off, which the 3D map needs. Try a current Chrome, Edge, Firefox or Safari with hardware acceleration on.');
@@ -155,6 +157,31 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     let pendingEnvelope = false;
     let rendered = 0;
     let lastResult: unknown = null;
+    const quality = new RenderQuality();
+    const nativeRatio = map.getPixelRatio();
+    let appliedQuality: Quality = 0;
+    let qualityFrame = 0;
+    // Sample actual moving-map renders; idle gaps are not frame timings.
+    map.on('movestart', () => quality.reset());
+    map.on('moveend', () => quality.reset());
+    map.on('render', () => {
+      if (!loaded || !map.isMoving() || document.hidden) {
+        quality.reset();
+        return;
+      }
+      const next = quality.frame(performance.now());
+      if (next === appliedQuality || qualityFrame) return;
+      // Resize outside the render callback: deck.gl shares this canvas.
+      qualityFrame = requestAnimationFrame(() => {
+        qualityFrame = 0;
+        if (disposed) return;
+        appliedQuality = next;
+        map.setPixelRatio(pixelRatioFor(nativeRatio, next));
+        if (map.getLayer('ctx-buildings')) map.setPaintProperty('ctx-buildings', 'fill-extrusion-opacity', contextOpacity(next));
+        useApp.getState().setMapQuality(next);
+        quality.reset();
+      });
+    });
 
     const staticLayers = cacheByKeys(() => {
       const s = useApp.getState();
@@ -273,7 +300,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
             'fill-extrusion-color': ['match', ['get', 'src'], 'estimate', '#e3e8e9', '#c7cfd3'],
             'fill-extrusion-height': ['get', 'h'],
             'fill-extrusion-base': ['get', 'min_h'],
-            'fill-extrusion-opacity': 0.92,
+            'fill-extrusion-opacity': contextOpacity(appliedQuality),
             'fill-extrusion-vertical-gradient': true,
           },
         });
@@ -403,6 +430,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     mapCtl.startDraw = () => {
       if (!draw) return;
       useApp.getState().setDrawMessage(null);
+      void ensureOverlay();
       draw.setMode('polygon');
       mapCtl.setMode('draw');
     };
@@ -465,7 +493,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           },
         });
         map.addControl(overlay);
-
+        performance.mark('volume-renderer-ready');
         refresh();
       } catch {
         if (!disposed) useApp.getState().setDrawMessage('The 3D volume could not load. The study numbers still work; reload to retry the map.');
@@ -501,6 +529,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         document.body.dataset.mapReady = '1';
         performance.mark('map-ready');
       }
+      // Keep the initial entry lean, but overlap renderer loading with the user's first drawing.
+      void ensureOverlay();
     });
 
     const unsub = useApp.subscribe((s, prev) => {
@@ -515,6 +545,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
     return () => {
       disposed = true;
+      if (qualityFrame) cancelAnimationFrame(qualityFrame);
       layout.disconnect();
       unsub();
       unsubSun();

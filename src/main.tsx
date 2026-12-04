@@ -4,7 +4,7 @@ import './index.css';
 import { App } from './ui/App';
 import { useApp } from './store';
 import type { BuildingType, LngLat, SiteResult } from './engine';
-import { warmUp } from './worker/client';
+import { startSiteWorker } from './worker/client';
 
 declare global {
   interface Window {
@@ -33,8 +33,8 @@ window.__app = {
   setRoadWidth: (id, w) => useApp.getState().setRoadWidth(id, w),
 };
 
-// Warm the site worker; the analysis and shadow workers start on demand.
-warmUp();
+// Load the module while the map and data load; the store prepares it when data arrives.
+startSiteWorker();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

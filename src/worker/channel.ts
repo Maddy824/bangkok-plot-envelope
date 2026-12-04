@@ -54,6 +54,15 @@ export class LatestWinsChannel {
     return this.inFlight !== null;
   }
 
+  /** Fetch and evaluate the module in advance. A real request still owns the deadline and retry. */
+  start(): void {
+    try {
+      this.worker ??= this.attach(this.makeWorker());
+    } catch {
+      // Speculative start: the next request reports a failure if construction still fails.
+    }
+  }
+
   request<T>(slot: string, payload: unknown): Promise<Reply<T>> {
     return new Promise<Reply<T>>((resolve, reject) => {
       const job: Job = { id: this.nextId++, slot, payload, resolve: resolve as Job['resolve'], reject };

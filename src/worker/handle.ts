@@ -2,6 +2,7 @@
 // answer with plain data.
 import { computeLimits, computeSite, computeWidthSensitivity, type SiteInput } from '../engine';
 import { deriveSite, roadRows, buildInput, type StudyInputs, type Derived, type RoadRow } from '../data/derive';
+import { decodeSiteData, type SiteDataWire } from '../data/siteWire';
 import type { SiteData } from '../data/load';
 import type { SiteResult } from '../engine';
 import type { WireReply, WireRequest } from './channel';
@@ -11,18 +12,24 @@ export type EnginePayload =
   | { kind: 'limits'; input: SiteInput }
   | { kind: 'sensitivity'; input: SiteInput; roadId: string };
 
-export type StudyPayload = { kind: 'study'; inputs: StudyInputs; data?: SiteData };
+export type StudyPayload = { kind: 'study'; inputs: StudyInputs; data?: SiteDataWire };
+export type PreparePayload = { kind: 'prepare'; data?: SiteDataWire; input: SiteInput };
 export interface StudyReply { site: Derived; roadRows: RoadRow[]; input: SiteInput; result: SiteResult }
 let data: SiteData | undefined;
 let cache: { plot: string; site: Derived } | undefined;
 
-export function handle(req: WireRequest<EnginePayload | StudyPayload>): WireReply {
+export function handle(req: WireRequest<EnginePayload | StudyPayload | PreparePayload>): WireReply {
   const t0 = performance.now();
   try {
     const p = req.payload;
     let value: unknown;
-    if (p.kind === 'study') {
-      if (p.data) { data = p.data; cache = undefined; }
+    if (p.kind === 'prepare') {
+      if (p.data) { data = decodeSiteData(p.data); cache = undefined; }
+      computeSite(p.input);
+      value = null;
+    }
+    else if (p.kind === 'study') {
+      if (p.data) { data = decodeSiteData(p.data); cache = undefined; }
       if (!data) throw new Error('Site data is unavailable');
       const key = JSON.stringify(p.inputs.plot);
       if (!cache || cache.plot !== key) cache = { plot: key, site: deriveSite(p.inputs.plot, data) };

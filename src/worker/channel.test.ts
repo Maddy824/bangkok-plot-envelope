@@ -140,3 +140,21 @@ describe('LatestWinsChannel', () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+it('starts the module worker early, without sending a job or starting its deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const w = new FakeWorker();
+    const make = vi.fn(() => w);
+    const ch = new LatestWinsChannel(make, 100);
+    ch.start();
+    ch.start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(w.posted).toHaveLength(0);
+    expect(w.terminated).toBe(false);
+    const job = ch.request('site', 'actual plot');
+    w.reply(0, 1);
+    await expect(job).resolves.toMatchObject({ value: { value: 1 } });
+  } finally { vi.useRealTimers(); }
+});

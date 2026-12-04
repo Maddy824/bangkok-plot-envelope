@@ -5,7 +5,7 @@
 // and a result is applied only if it is newer than the one shown, so the plot never rolls back.
 import { create } from 'zustand';
 import type { BuildingType, LngLat, SiteInput, SiteResult, UnitMixEntry } from './engine';
-import { siteChannel, Superseded } from './worker/client';
+import { siteChannel, Superseded, warmUp } from './worker/client';
 import type { SiteData } from './data/load';
 import type { Derived, RoadRow, StudyInputs } from './data/derive';
 export type { RoadRow } from './data/derive';
@@ -18,6 +18,8 @@ export interface AppState {
   setBasemapDown(v: boolean): void;
   mapStatus: 'loading' | 'ready' | 'unavailable';
   setMapStatus(status: AppState['mapStatus']): void;
+  mapQuality: 0 | 1 | 2;
+  setMapQuality(quality: AppState['mapQuality']): void;
   plot: LngLat[] | null;
   buildingType: BuildingType;
   widthOverrides: Record<string, number>;
@@ -128,6 +130,8 @@ export const useApp = create<AppState>((set, get) => {
     setBasemapDown: (basemapDown) => set({ basemapDown }),
     mapStatus: 'loading',
     setMapStatus: (mapStatus) => set({ mapStatus }),
+    mapQuality: 0,
+    setMapQuality: (mapQuality) => set({ mapQuality }),
     plot: null,
     buildingType: 'condo',
     widthOverrides: {},
@@ -146,7 +150,11 @@ export const useApp = create<AppState>((set, get) => {
     resultVersion: 0,
     computeMs: 0,
 
-    setData: (data) => update({ data }),
+    setData: (data) => {
+      // If a saved plot is already present, send its real study instead of speculative work.
+      if (!get().plot && data.roads && data.zones) warmUp(data);
+      update({ data });
+    },
     retry: () => update({}),
     setPlot: (plot, opts) => update({ plot, drawMessage: null }, opts?.now),
     setBuildingType: (buildingType) => update({ buildingType }),

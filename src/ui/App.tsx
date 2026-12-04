@@ -360,9 +360,11 @@ function ResultNotice() {
 function MapCaption({ showMassing }: { showMassing: boolean }) {
   const design = useApp(s => s.result?.designs.find(d => d.id === s.design));
   const hasPlot = useApp(s => !!s.plot);
+  const quality = useApp(s => s.mapQuality);
   return <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
     {hasPlot && showMassing && design?.floors.length ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m (height plane, R17)</div> : null}
-    <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}</div>
+    <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
+      {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;
 }
 
