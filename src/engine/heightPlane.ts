@@ -82,7 +82,7 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
     return { roadId: r.id, widthM: r.widthM, nx, ny, s0: -(nx * q[0] + ny * q[1]), dirX, dirY, frontage };
   };
   for (const r of roads) {
-    if (r.line.length < 2) continue;
+    if (r.line.length < 2 || r.privateLane) continue;
     const fr = edges.filter((e) => e.roadId === r.id);
     if (fr.length) {
       const e = fr.reduce((a, b) => (b.lengthM > a.lengthM ? b : a));
@@ -91,7 +91,6 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
       out.push(make(r, nearestSegment([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], r.line).i, true));
       continue;
     }
-    if (r.privateLane) continue;
     const seg = segmentNearestRing(ring, r.line);
     if (seg.d > ASSUMPTIONS.planeRoadMaxM) continue;
     const pl = make(r, seg.i, false);

@@ -84,6 +84,7 @@ test('desktop: first screen, plot to volume, limits, schemes and type switch', a
   await page.getByTestId('limits').scrollIntoViewIfNeeded();
   await expect(page.getByTestId('limits-loading')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByTestId('limit-row').first()).toBeVisible();
+  await expect(page.getByTestId('limits')).toContainText('FAR-counted floor area each rule costs');
   await page.getByTestId('limits').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(400);
   await page.screenshot({ path: 'docs/screens/desktop-limits.png' });
@@ -134,9 +135,11 @@ test('exact road width and conditional setbacks are visible, and FAR labels foll
   await expect(r24).toContainText('9.999 m');
   await expect(r24).toContainText('under 10 m');
 
-  await width.fill('12');
+  // At the exact R24 minimum, even this small ROW overlap must remain conditional.
+  await width.fill('10');
   await width.blur();
   await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.designs[1]?.checks.some(c => c.ruleId === 'R23' && c.status === 'warn'));
+  await expect(r24).toHaveAttribute('data-status', 'pass');
   for (const rule of ['R23', 'R25']) {
     const row = page.getByTestId('check-row').filter({ hasText: '(' + rule + ')' });
     await expect(row).toHaveAttribute('data-status', 'warn');
@@ -149,6 +152,7 @@ test('exact road width and conditional setbacks are visible, and FAR labels foll
   expect(b.farAreaM2).toBeLessThan(b.gfaM2);
   await expect(page.getByTestId('scheme-B')).toContainText('parking excluded from FAR');
   await expect(page.getByTestId('scheme-B')).toContainText('FAR ' + b.far.toFixed(2));
+  await expect(page.getByTestId('limits')).toContainText('FAR-counted floor area each rule costs');
 });
 
 test('mobile: map and bottom sheet', async ({ page }) => {

@@ -97,6 +97,12 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
     await expect(s.getByTestId('report-gfa')).toHaveText(n0(d.gfaM2));
     await expect(s).toContainText('all floor area counted in FAR');
     await expect(s).toContainText('FAR ' + d.far.toFixed(2));
+    // The printed height caption follows the same millimetre comparison as the checklist.
+    const margin = d.heights!.heightPlaneMarginM;
+    if (Number.isFinite(margin)) {
+      const note = margin < -0.001 ? 'over it' : margin < 0.05 ? 'at the plane' : 'under it';
+      await expect(s).toContainText(note);
+    }
     await expect(page.getByTestId(`report-floors-total-${d.id}`)).toHaveText(n0(d.gfaM2));
     await expect(s.getByTestId('report-units')).toContainText(n0(d.units));
     await expect(s.getByTestId('report-parking')).toContainText(`${n0(d.parkingProvided)} spaces`);

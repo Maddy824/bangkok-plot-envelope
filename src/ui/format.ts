@@ -1,4 +1,5 @@
 import type { LngLat } from '../engine';
+import { ASSUMPTIONS } from '../engine/rules';
 
 const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -25,3 +26,13 @@ export const EXAMPLE_PLOT: LngLat[] = [
   [100.57072, 13.7375],
   [100.57064, 13.73733],
 ];
+
+/** The same vertical tolerance as the R17/R18 checklist; do not round a failure into a pass. */
+export function planeMarginNote(margin: number): string {
+  if (!Number.isFinite(margin)) return '';
+  if (margin < -ASSUMPTIONS.heightPlaneToleranceM) {
+    const excess = -margin;
+    return excess < 0.05 ? `, ${n2(excess * 1000)} mm over it` : `, ${n1(excess)} m over it`;
+  }
+  return margin < 0.05 ? ', at the plane' : `, ${n1(margin)} m under it`;
+}

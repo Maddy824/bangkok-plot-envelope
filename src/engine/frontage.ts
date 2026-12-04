@@ -1,5 +1,5 @@
 // Which plot edges front which road.
-import type { EdgeInfo, Ring, XY } from './types';
+import type { EdgeInfo, FrontageSpan, Ring, XY } from './types';
 import { ASSUMPTIONS } from './rules';
 import { distToSegment } from './polygon';
 
@@ -67,9 +67,46 @@ export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[],
   return out;
 }
 
+// Clip the projected road stretch to the edge and to the frontage distance band. The
+// midpoint heuristic still selects the edge's setback road, but cannot establish R24 length.
+function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], override: string | null | undefined): FrontageSpan[] {
+  if (override === null || length <= 0) return [];
+  const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+  const minCos = Math.cos(ASSUMPTIONS.frontageAngleDeg * Math.PI / 180);
+  const spans: FrontageSpan[] = [];
+  for (const r of roads) {
+    if (r.privateLane || (override !== undefined && r.id !== override)) continue;
+    const reach = r.widthM / 2 + ASSUMPTIONS.frontageExtraM;
+    for (let k = 1; k < r.line.length; k++) {
+      const p = r.line[k - 1], q = r.line[k];
+      const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy);
+      if (!L) continue;
+      const cos = (dx * ux + dy * uy) / L;
+      if (override === undefined && Math.abs(cos) < minCos) continue;
+      const t0 = (p[0] - a[0]) * ux + (p[1] - a[1]) * uy;
+      const t1 = t0 + L * cos;
+      let lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(length, Math.max(t0, t1));
+      if (override === undefined && hi > lo) {
+        // Signed distance from the side point a + t*u to the infinite road line.
+        const d = (dx * (a[1] - p[1]) - dy * (a[0] - p[0])) / L;
+        const slope = (dx * uy - dy * ux) / L;
+        if (Math.abs(slope) < 1e-12) {
+          if (Math.abs(d) > reach) continue;
+        } else {
+          const tA = (-reach - d) / slope, tB = (reach - d) / slope;
+          lo = Math.max(lo, Math.min(tA, tB));
+          hi = Math.min(hi, Math.max(tA, tB));
+        }
+      }
+      if (hi > lo) spans.push({ roadId: r.id, widthM: r.widthM, fromM: lo, toM: hi });
+    }
+  }
+  return spans;
+}
+
 /**
- * Edge i is a frontage of road r if its midpoint is within W/2 + 3 m of r's centreline and
- * its direction is within 20° of the nearest centreline segment. Overrides win.
+ * Edge i is a frontage of public road r if its midpoint is within W/2 + 3 m of r's centreline and
+ * its direction is within 20° of the nearest centreline segment. Public-road overrides win.
  * centerlineDistM is the smallest of the midpoint/endpoint distances (conservative for R14).
  */
 export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<number, string | null> | undefined): EdgeInfo[] {
@@ -84,7 +121,7 @@ export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<
     let roadId: string | null = null;
     let c: number | null = null;
     if (override && Object.prototype.hasOwnProperty.call(override, i)) {
-      const r = roads.find((x) => x.id === override[i]);
+      const r = roads.find((x) => x.id === override[i] && !x.privateLane && x.line.length >= 2);
       if (r) {
         roadId = r.id;
         c = cOf(r);
@@ -92,7 +129,7 @@ export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<
     } else {
       let best = Infinity;
       for (const r of roads) {
-        if (r.line.length < 2) continue;
+        if (r.line.length < 2 || r.privateLane) continue;
         const ns = nearestSegment(mid, r.line);
         if (ns.d > r.widthM / 2 + ASSUMPTIONS.frontageExtraM) continue;
         if (angleBetween(a, b, r.line[ns.i], r.line[ns.i + 1]) > ASSUMPTIONS.frontageAngleDeg) continue;
@@ -103,7 +140,8 @@ export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<
         }
       }
     }
-    out.push({ index: i, lengthM, roadId, centerlineDistM: c });
+    const marked = override && Object.prototype.hasOwnProperty.call(override, i) ? override[i] : undefined;
+    out.push({ index: i, lengthM, roadId, centerlineDistM: c, frontageSpans: adjoiningSpans(a, b, lengthM, roads, marked) });
   }
   return out;
 }

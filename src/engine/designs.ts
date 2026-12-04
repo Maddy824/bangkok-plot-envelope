@@ -1,7 +1,7 @@
 // Two concept designs, discrete floors (ASSUMPTIONS), each checked against the rules.
 // A: mid-rise, roof deck under 23 m (low-rise regime). B: tower on podium (high-rise regime).
 // Plates are cut from the envelope region at each floor (massing.ts); several variants are tried per design.
-import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, Ring, RoadInput, RoadNetwork, SiteOptions, Totals, UnitMixEntry, XY } from './types';
+import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, FrontageSpan, Ring, RoadInput, RoadNetwork, SiteOptions, Totals, UnitMixEntry, XY } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
@@ -13,7 +13,7 @@ import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
 import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
 import { pieceAt, planeHeight, type Governance } from './heightPlane';
-import { connectingRoad, isPrivateLane } from './roadNetwork';
+import { connectingRoad } from './roadNetwork';
 import { formatRoadWidth } from './roadWidth';
 
 export function regimeOf(roofDeckM: number, gfaM2: number): Regime {
@@ -38,6 +38,14 @@ export interface DesignContext {
 }
 
 const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Use the check itself, including the shared numeric tolerance, rather than guessing
+ * from the rounded top height. R18 can be the governing height-plane check. */
+function planeSummary(d: Design): string {
+  const check = d.checks.find(c => c.ruleId === 'R17' || c.ruleId === 'R18');
+  return check?.status === 'pass' ? (d.heights!.heightPlaneMarginM < 0 ? `at the height plane (${check.ruleId}, within 1 mm tolerance)` : `under the height plane (${check.ruleId})`)
+    : check?.status === 'fail' ? `exceeds the height plane (${check.ruleId})` : 'height plane not checked';
+}
 
 const sumArea = (floors: Floor[]) => floors.reduce((s, f) => s + f.areaM2, 0);
 
@@ -321,7 +329,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
     else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
     const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : `plates limited by the setbacks and height plane`;
-    d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, under the height plane (R17); ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
+    d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
     d.binding = binding;
     d.variant = c.m.label;
     return d;
@@ -415,7 +423,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     B_HINTS.set(d, { mask: c.m, pods });
     const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
     d.summary = tower.length
-      ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
+      ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m, ${planeSummary(d)}; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
       : `No tower: ${stopTxt}. Podium only.${r24Note(d)}`;
     built.set(c, d);
     return d;
@@ -483,19 +491,68 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   return d;
 }
 
-/** R24 checks one contiguous plot side, not a sum of disconnected frontages.
- * Unknown continuity is a warning, never a verified pass. */
-export function r24Check(edges: (EdgeInfo & { widthM: number | null })[], roads: RoadInput[], network: RoadNetwork, gfa: number, opts: { disabledRules: string[] }): Check | null {
+/** Merge only adjoining intervals from the same mapped road (same ID or connected, same-name
+ * segments); each segment must meet the selected width. Separate plot sides never merge. */
+function frontageRuns(spans: FrontageSpan[], network: RoadNetwork): { lengthM: number; widthM: number; roadIds: string[] }[] {
+  const byId = new Map<string, FrontageSpan[]>();
+  for (const s of spans) {
+    const group = byId.get(s.roadId) ?? [];
+    group.push(s);
+    byId.set(s.roadId, group);
+  }
+  const runs: { lengthM: number; widthM: number; roadIds: string[] }[] = [];
+  for (const [id, first] of byId) {
+    const group = [...first];
+    byId.delete(id);
+    const name = network[id]?.name;
+    const queue = [id];
+    for (let k = 0; k < queue.length; k++) {
+      for (const next of network[queue[k]]?.neighbours ?? []) {
+        const spans = byId.get(next);
+        if (spans && name && network[next]?.name === name) {
+          group.push(...spans);
+          byId.delete(next);
+          queue.push(next);
+        }
+      }
+    }
+    group.sort((a, b) => a.fromM - b.fromM);
+    let lo = group[0].fromM, hi = group[0].toM, width = group[0].widthM;
+    let ids = new Set([group[0].roadId]);
+    for (const span of group.slice(1)) {
+      if (span.fromM <= hi + 0.001) {
+        hi = Math.max(hi, span.toM);
+        width = Math.min(width, span.widthM);
+        ids.add(span.roadId);
+      } else {
+        runs.push({ lengthM: hi - lo, widthM: width, roadIds: [...ids] });
+        lo = span.fromM; hi = span.toM; width = span.widthM;
+        ids = new Set([span.roadId]);
+      }
+    }
+    runs.push({ lengthM: hi - lo, widthM: width, roadIds: [...ids] });
+  }
+  return runs;
+}
+
+/** R24 checks one contiguous qualifying stretch on a plot side, not the length of an
+ * entire midpoint-tagged side. Unknown continuity is a warning, never a verified pass. */
+export function r24Check(edges: EdgeInfo[], roads: RoadInput[], network: RoadNetwork, gfa: number, opts: { disabledRules: string[] }): Check | null {
   if (!ruleEnabled(opts, 'R24')) return null;
   const p = RULES.R24.params;
   const need = gfa > p.largeGfaM2 ? p.roadMinLargeM : p.roadMinM;
-  const byId = new Map(roads.map(r => [r.id, r]));
-  const sides = edges.filter(e => e.roadId && e.widthM !== null && byId.has(e.roadId) && !isPrivateLane(byId.get(e.roadId)!));
+  const eligible = edges.flatMap(e => frontageRuns((e.frontageSpans ?? []).filter(s => s.widthM >= need), network));
+  eligible.sort((a, b) => b.lengthM - a.lengthM);
   // Coordinate round trips through makeFrame and the mm geometry kernel introduce sub-mm error.
-  const qualifying = sides.filter(e => e.widthM! >= need && e.lengthM >= p.frontageM - 0.001);
-  const connected = qualifying.map(e => ({ e, to: connectingRoad(network, roads, e.roadId!, need) })).find(x => x.to);
-  const best = connected?.e ?? qualifying[0] ?? [...sides].sort((a, b) => b.widthM! - a.widthM! || b.lengthM - a.lengthM)[0];
-  const actual = best ? `${fmt(best.lengthM, 1)} m on a ${formatRoadWidth(best.widthM!)} m road${best.widthM! < need ? ` (under ${need} m)` : ''}` : 'no public frontage';
+  const qualifying = eligible.filter(e => e.lengthM >= p.frontageM - 0.001);
+  const connected = qualifying.map(e => ({ e, to: e.roadIds.map(id => connectingRoad(network, roads, id, need)).find(Boolean) })).find(x => x.to);
+  const widest = () => {
+    const width = Math.max(0, ...edges.flatMap(e => (e.frontageSpans ?? []).map(s => s.widthM)));
+    return edges.flatMap(e => frontageRuns((e.frontageSpans ?? []).filter(s => s.widthM === width), network))
+      .sort((a, b) => b.lengthM - a.lengthM)[0];
+  };
+  const best = connected?.e ?? eligible[0] ?? widest();
+  const actual = best ? `${fmt(best.lengthM, 1)} m on a ${formatRoadWidth(best.widthM)} m road${best.widthM < need ? ` (under ${need} m)` : best.lengthM < p.frontageM - 0.001 ? ` (under ${p.frontageM} m frontage)` : ''}` : 'no public frontage';
   return {
     ruleId: 'R24',
     label: 'High-rise frontage and road width',
@@ -607,7 +664,7 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   // height plane at every plate vertex: highest point above that vertex
   if (on('R17') && ctx.gov.pieces.length) {
     const { margin, at, lim, ruleId } = plane;
-    out.push({ ruleId, label: 'Height plane (2 × distance to far road boundary)', required: `Top (incl. parapet) ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m`, status: st(margin >= -1e-3) });
+    out.push({ ruleId, label: 'Height plane (2 × distance to far road boundary)', required: `Top (incl. parapet) ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m${margin < -ASSUMPTIONS.heightPlaneToleranceM ? ` (${-margin < 0.05 ? `${fmt(-margin * 1000, 2)} mm` : `${fmt(-margin, 2)} m`} over the plane)` : ''}`, status: st(margin >= -ASSUMPTIONS.heightPlaneToleranceM) });
   }
   if (on('R19')) out.push(regime === 'lowrise'
     ? { ruleId: 'R19', label: 'Roof deck below 23 m (stays low-rise)', required: '< 23.00 m', actual: `${fmt(d.roofDeckM, 2)} m`, status: st(d.roofDeckM < RULES.R19.params.highRiseM) }

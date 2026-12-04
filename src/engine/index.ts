@@ -10,7 +10,7 @@ import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMi
 import { makeFrame } from './geo';
 import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
-import { cleanRing, ensureCCW, polylineCrossesInterior, ringArea, validateRing } from './polygon';
+import { cleanRing, ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
 import { detectFrontage, frontageHints, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
@@ -19,7 +19,7 @@ import { designA, designB, designBFloors, designBHint, parkingBalance } from './
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
 import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
-import { formatRoadWidth } from './roadWidth';
+import { formatRoadWidth, formatWidthThreshold } from './roadWidth';
 export { isPrivateLane } from './roadNetwork';
 
 export * from './types';
@@ -149,7 +149,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     issues.push({
       code: 'frontage-width-dependent',
       severity: 'warning',
-      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${formatRoadWidth(h.widthM)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
+      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${formatRoadWidth(Number(h.centerlineDistM.toFixed(3)))} m away) but is not counted as a frontage at its current width of ${formatRoadWidth(h.widthM)} m; at about ${formatWidthThreshold(h.widthNeededM, h.widthM)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
       edgeIndices: [h.edge],
     });
   }
@@ -160,10 +160,13 @@ function computeSiteInner(input: SiteInput): SiteResult {
     ]);
   }
   const edges = edgesRaw.map((e, i) => ({ ...e, sourceIndex: sourceEdge[i], widthM: e.roadId ? width.get(e.roadId)! : null }));
-  for (const e of edges) {
-    if (e.roadId && e.centerlineDistM !== null && e.centerlineDistM < e.widthM! / 2 - RULES.R14.params.inRoadToleranceM) {
-      issues.push({ code: 'plot-in-road', severity: 'warning', message: `Edge ${e.index + 1} lies inside the right-of-way of road ${input.roads.find((r) => r.id === e.roadId)?.name ?? e.roadId} (${e.centerlineDistM.toFixed(1)} m from its centreline, half-width ${(e.widthM! / 2).toFixed(1)} m). Check the plot or the road width.`, edgeIndices: [e.index] });
-    }
+  // A ROW can intersect the plot at a road end or corner without being a frontage.
+  // Detect all public-road overlaps, independently of the setback toggle.
+  for (const r of roads) {
+    if (r.privateLane) continue;
+    const overlap = roadOverlapEdges(r.line, ring, r.widthM / 2);
+    if (overlap === null) continue;
+    issues.push({ code: 'plot-in-road', severity: 'warning', message: `The drawn plot overlaps the right-of-way of road ${input.roads.find(x => x.id === r.id)?.name || r.id}. Check the plot boundary or the road width.`, edgeIndices: overlap });
   }
 
   const roadForbidden = ruleEnabled(opts, 'R23') ? intersect(union(roads.filter(r => !r.privateLane && r.line.length >= 2).flatMap(r =>
@@ -194,6 +197,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     roadId: e.roadId,
     centerlineDistM: e.centerlineDistM,
     sourceIndex: e.sourceIndex,
+    frontageSpans: e.frontageSpans,
     setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
   }));
 

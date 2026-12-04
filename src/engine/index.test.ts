@@ -355,14 +355,14 @@ describe('performance', () => {
   // are searched); shared CI runners are 2-3x slower and noisy, so CI gets 100 ms.
   // Median of 5 warmed-up runs, so one GC pause or cold JIT doesn't fail the build.
   const budgetMs = process.env.CI ? 200 : 40; // local 40 ms is the real guard (live editing); CI runners measured ~3x slower
-  it(`40-vertex plot: median of 5 runs < ${budgetMs} ms`, () => {
+  for (const twoRoads of [false, true]) it(`40-vertex plot${twoRoads ? ', two roads' : ''}: median of 5 runs < ${budgetMs} ms`, () => {
     const pts: XY[] = [];
     for (let k = 0; k < 40; k++) {
       const a = (-k / 40) * Math.PI * 2 - Math.PI / 2; // start at the bottom, CCW order reversed is fine
       const r = 40 + 6 * Math.sin(k * 1.7);
       pts.push([50 + r * Math.cos(-a), 45 + r * Math.sin(-a)]);
     }
-    const inp = input(pts, [roadEW('r', 20, -10)]);
+    const inp = input(pts, [roadEW('r', 20, -10), ...(twoRoads ? [roadEW('north', 18, 100)] : [])]);
     computeSite(inp); // warm-up
     computeSite(inp);
     const times: number[] = [];
@@ -374,6 +374,10 @@ describe('performance', () => {
     }
     times.sort((a, b) => a - b);
     expect(res.ok).toBe(true);
+    if (twoRoads) {
+      expect(res.envelopes!.highrise.maxHeightM).toBeCloseTo(131, 1); // both roads really govern
+      console.log(`40-corner two-road engine median: ${times[2].toFixed(2)} ms`);
+    }
     expect(times[2]).toBeLessThan(budgetMs);
   });
 });

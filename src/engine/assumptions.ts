@@ -48,7 +48,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     const flips: string[] = [];
     let high = false;
     if (on('R24') && frontM >= r24.frontageM) {
-      if (w < towerNeed && hi >= towerNeed) { flips.push(`at ${fmt(towerNeed, 1)} m or more this frontage meets the width minimum (R24, MR33 ข้อ 2; continuity and scheme fit still need checking)`); high = true; }
+      if (w < towerNeed && hi >= towerNeed) { flips.push(`at ${fmt(towerNeed, 1)} m or more this frontage meets the width minimum (R24, MR33 ข้อ 2; adjoining length, continuity and scheme fit still need checking)`); high = true; }
       if (w >= towerNeed && lo < towerNeed) { flips.push(`below ${fmt(towerNeed, 1)} m this frontage falls below the width minimum (R24, MR33 ข้อ 2)`); high = true; }
     }
     if (on('R14')) {

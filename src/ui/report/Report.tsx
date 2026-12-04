@@ -7,7 +7,7 @@ import { useApp } from '../../store';
 import { STATUS_COLOUR, STATUS_LABEL } from '../bits';
 import { heightsOf } from '../sections';
 import { formatRoadWidth } from '../../engine/roadWidth';
-import { m, m2, n0, n1, n2 } from '../format';
+import { m, m2, n0, n1, n2, planeMarginNote } from '../format';
 import { captureViews, PERSPECTIVE_ASPECT, PLAN_ASPECT, type Captured } from './capture';
 import { useAssumptions } from '../assumptions/useAssumptions';
 import { buildingTypeLabel, roundedGroupAreas, printScale, checkCounts, CONFIDENCE_WORD, floorName, groundFootprint, groupFloors, rulesToPrint, USE_LABEL } from './model';
@@ -393,8 +393,7 @@ function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: n
   const warns = d.checks.filter((x) => x.status === 'warn');
   const passes = d.checks.filter((x) => x.status === 'pass');
   const notPass = [...fails, ...warns];
-  const margin = h.heightPlaneMarginM;
-  const planeNote = !Number.isFinite(margin) ? '' : margin >= 0.05 ? `, ${n1(margin)} m under it` : margin > -0.05 ? ', at the plane' : `, ${n1(-margin)} m over it`;
+  const planeNote = planeMarginNote(h.heightPlaneMarginM);
   const mix = d.unitBreakdown?.filter((u) => u.count > 0);
   return (
     <article className="rp-scheme" data-testid={`report-scheme-${d.id}`}>

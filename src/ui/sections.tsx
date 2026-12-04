@@ -6,7 +6,7 @@ import { WATERWAY_SEARCH_M } from '../data/constants';
 import { ROAD_WIDTH_MAX, ROAD_WIDTH_MIN, useApp, type RoadRow } from '../store';
 import { Empty, Meter, STATUS_COLOUR, STATUS_LABEL, Section, Skeleton, StatusIcon, SubHead } from './bits';
 import { formatRoadWidth } from '../engine/roadWidth';
-import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2 } from './format';
+import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2, planeMarginNote } from './format';
 import { USE_COLOURS, rgb } from './mapPalette';
 import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
@@ -53,7 +53,7 @@ function Heights({ d, compact }: { d: Design; compact?: boolean }) {
       <dd className="num">
         <span className="font-semibold">{m(h.topM)}</span>{' '}
         <span className="text-[var(--c-muted)]">
-          (height plane, R17{Number.isFinite(h.heightPlaneMarginM) ? (h.heightPlaneMarginM > -0.05 ? `, ${n1(Math.max(0, h.heightPlaneMarginM))} m under it` : `, ${n1(-h.heightPlaneMarginM)} m over it`) : ''})
+          (height plane, R17{planeMarginNote(h.heightPlaneMarginM)})
         </span>
       </dd>
     </dl>
@@ -712,7 +712,7 @@ function Limits() {
     const rows = res.rows.filter((r) => r.gfaGainM2 > 0.5 || r.volumeGainM3 > 100).slice(0, 6);
     const maxGain = Math.max(1, ...rows.map((r) => r.gfaGainM2));
     if (res.rows.length === 0 && res.baselineBestGfaM2 === 0) body = <p className="text-[13px] text-[var(--c-muted)]">The ranking isn't available in this build yet.</p>;
-    else if (!rows.length) body = <p className="text-[13px] text-[var(--c-muted)]">No single rule costs floor area here: switching any one off leaves the best scheme the same.</p>;
+    else if (!rows.length) body = <p className="text-[13px] text-[var(--c-muted)]">No single rule releases additional FAR-counted floor area or envelope volume here.</p>;
     else
       body = (
         <ol className="space-y-1.5" data-testid="limits-list" data-baseline={Math.round(res.baselineBestGfaM2)}>
@@ -737,7 +737,7 @@ function Limits() {
                     </span>
                     {r.note && <span className="mt-0.5 block text-[12.5px] leading-snug text-[var(--c-ink-2)]">{r.note}</span>}
                     <span className="mt-1.5 block">
-                      <Meter value={r.gfaGainM2} max={maxGain} colour="var(--c-accent)" label={`${r.title}: floor area it costs`} />
+                      <Meter value={r.gfaGainM2} max={maxGain} colour="var(--c-accent)" label={`${r.title}: FAR-counted floor area it costs`} />
                     </span>
                   </span>
                   <span className="num text-right">
@@ -754,7 +754,7 @@ function Limits() {
   return (
     <div data-testid="limits" className="scroll-mt-12">
       <SubHead>What limits this plot</SubHead>
-      <p className="-mt-1 mb-2 text-[12.5px] text-[var(--c-muted)]">Floor area each rule costs the best scheme, largest first. Select one to switch it off and see the difference.</p>
+      <p className="-mt-1 mb-2 text-[12.5px] text-[var(--c-muted)]">FAR-counted floor area each rule costs the best scheme, largest first. Select one to switch it off and see the difference.</p>
       {body}
     </div>
   );

@@ -40,20 +40,18 @@ describe('width sensitivity: Soi Phrom Chit (9.5 m, BMA register)', () => {
     for (let k = 1; k < w.length; k++) expect(w[k]).toBeGreaterThan(w[k - 1]);
   });
 
-  it('a tower is allowed from 10 m (R24), not below', () => {
+  it('10 m meets R24 but the overlapping ROW keeps tower permission unconfirmed', () => {
     const at = (x: number) => ws.samples.find((s) => s.widthM === x)!;
     expect(at(9.5).towerAllowed).toBe(false);
     expect(at(9.5).highriseGfaM2).toBe(0);
-    expect(at(10).towerAllowed).toBe(true);
+    expect(at(10).towerAllowed).toBe(false);
     expect(at(10).highriseGfaM2).toBeGreaterThan(at(10).lowriseGfaM2);
     expect(at(10).bestGfaM2).toBe(Math.max(at(10).lowriseGfaM2, at(10).highriseGfaM2));
     expect(at(10).bestFar).toBeGreaterThan(at(9.5).bestFar);
   });
 
-  it('flips: tower at 10.0 m and the R14 bracket at 10.0 m, as sentences', () => {
-    const tower = ws.flips.find((f) => /tower becomes possible/i.test(f.what))!;
-    expect(tower.atWidthM).toBe(10);
-    expect(tower.what).toMatch(/10\.0 m.*MR33 ข้อ 2.*≥ 10 m/);
+  it('flips: R14 bracket at 10.0 m, no verified tower flip on this overlapping plot', () => {
+    expect(ws.flips.some((f) => /tower becomes possible/i.test(f.what))).toBe(false);
     const r14 = ws.flips.find((f) => /R14/.test(f.what))!;
     expect(r14.atWidthM).toBe(10);
     expect(r14.what).toMatch(/R14/);

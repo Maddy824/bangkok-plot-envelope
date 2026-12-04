@@ -171,6 +171,8 @@ export const ASSUMPTIONS = {
   frontageHintM: 15,
   /** R17 uses non-frontage public roads whose centreline is within this distance of the plot (the UI's road search radius). */
   planeRoadMaxM: 40,
+  /** Allow 1 mm vertical numerical slack in R17/R18 comparisons, not a legal allowance. */
+  heightPlaneToleranceM: 0.001,
   // validation
   minPlotM2: 100,
   maxPlotM2: 50000,

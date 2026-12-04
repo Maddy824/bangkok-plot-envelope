@@ -18,7 +18,9 @@ it('shipped road network establishes the Phrom Chit junction beyond local road r
   const b = computeSite(changed).designs[1];
   expect(b.checks.find(c=>c.ruleId==='R24')).toMatchObject({status:'pass',actual:expect.stringContaining('Soi Sukhumvit 39')});
   const sensitivity = computeWidthSensitivity(i,i.roads[0].id);
-  expect(sensitivity.samples.find(s=>s.widthM===10)?.towerAllowed).toBe(true);
+  expect(b.checks.find(c=>c.ruleId==='R23')?.status).toBe('warn');
+  expect(b.checks.find(c=>c.ruleId==='R25')?.status).toBe('warn');
+  expect(sensitivity.samples.find(s=>s.widthM===10)?.towerAllowed).toBe(false); // even a small ROW overlap needs verification
   expect(sensitivity.samples.find(s=>s.widthM===11)?.towerAllowed).toBe(false); // overlapping ROW
 });
 
