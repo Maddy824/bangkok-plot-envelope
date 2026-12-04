@@ -41,3 +41,15 @@ it('recognises the alternating 33 and 50 ms cadence of a 24 fps map', () => {
   for (let i = 0; i < 9; i++) q.frame(t += i % 2 ? 50 : 33.3);
   expect(q.frame(t += 33.3)).toBe(1);
 });
+
+it('discards an unapplied resize proposal when movement ends or a plot fit interrupts it', () => {
+  const q = new RenderQuality();
+  let t = 0;
+  for (let i = 0; i < 8; i++) expect(q.frame(t += 42)).toBe(0);
+  expect(q.frame(t += 42)).toBe(1);
+  q.reset(0);
+  for (let i = 0; i < 8; i++) expect(q.frame(t += 42)).toBe(0);
+  expect(q.frame(t += 42)).toBe(1);
+  q.reset(1);
+  expect(q.frame(t += 42)).toBe(1);
+});
