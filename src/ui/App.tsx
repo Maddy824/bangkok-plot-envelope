@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../store';
 import { loadSiteData } from '../data/load';
-import { decodeHash, encodeHash } from './hash';
+import { encodeHash, readHash } from './hash';
 import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT } from './format';
@@ -36,8 +36,9 @@ export function App() {
 
   // Boot: restore the hash, load site data.
   useEffect(() => {
-    const saved = decodeHash(window.location.hash);
+    const { saved, problem } = readHash(window.location.hash);
     if (Object.keys(saved).length) useApp.getState().hydrate(saved);
+    if (problem) useApp.getState().setDrawMessage(problem);
     let alive = true;
     loadSiteData().then((d) => {
       if (!alive) return;
