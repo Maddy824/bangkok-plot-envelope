@@ -151,8 +151,11 @@ export function stretchStrip(ring: Ring, i: number, fromM: number, toM: number, 
   const length = Math.hypot(b[0]-a[0], b[1]-a[1]);
   const u: XY = [(b[0]-a[0])/length,(b[1]-a[1])/length];
   const normal: XY = [-u[1],u[0]];
-  const p = add(a,mul(u,fromM < 1e-6 ? -d : fromM)), q = add(a,mul(u,toM > length-1e-6 ? length+d : toM));
-  return [p,q,add(q,mul(normal,d)),add(p,mul(normal,d))];
+  // Square caps at every interval endpoint, as for whole-edge setbacks.
+  // An unfronted endpoint is still neighbouring land, even on the road side
+  // of the perpendicular strip.
+  const p = add(a,mul(u,fromM-d)), q = add(a,mul(u,toM+d));
+  return [add(p,mul(normal,-d)),add(q,mul(normal,-d)),add(q,mul(normal,d)),add(p,mul(normal,d))];
 }
 
 export function setbackFootprintByStretch(ring: Ring, edges: EdgeRoad[], d: number[], regime: Regime, opts: SetbackOpts, tall: boolean, zTop: number): Ring[][] {

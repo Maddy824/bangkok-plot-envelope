@@ -887,3 +887,111 @@ describe('fourth review', () => {
     expect(restoredDesign(one.designs,'C')).toBe('A');
   });
 });
+
+describe('fifth review', () => {
+  // Centre the fixture in the metric frame, so reprojection does not distort
+  // its dimensions when comparing axes or rotating a near-threshold neck.
+  const centred = (plot: XY[], roads: RoadInput[], disabled: string[] = []) => {
+    const x = plot.reduce((sum,p)=>sum+p[0],0)/plot.length;
+    const y = plot.reduce((sum,p)=>sum+p[1],0)/plot.length;
+    const shift = ([a,b]:XY):XY => [a-x,b-y];
+    return input(plot.map(shift),roads.map(r=>({...r,centerline:ll(r.centerline.map(frame.toLocal).map(shift))})),disabled);
+  };
+  const partial = (disabled: string[] = []) => centred(rect(40.02,40.03),[
+    road(12,-6,'south',[[-200,-6],[12.11,-6]]),
+  ],disabled);
+  const bend = road(12,-6.2,'bend',[[-6.2,100],[-6.2,-6.2],[100,-6.2]]);
+  it.each([{disabled:[]},{disabled:['R14']}])('R21 clears the endpoint of the unfronted interval ($disabled)', async ({disabled}) => {
+    const {distToSegment} = await import('./polygon');
+    const r = computeSite(partial(disabled));
+    const a = scheme(r,'A');
+    expect(a.feasible).toBe(true);
+    expect(check(r,'R21','A').status).toBe('pass');
+    const x0 = Math.min(...r.plotLocal.map(p=>p[0])), y0 = Math.min(...r.plotLocal.map(p=>p[1]));
+    for (const f of a.floors) {
+      const need = f.index >= 2 || f.zTop > 9 ? 3 : 2;
+      for (const poly of f.polygons) for (const p of poly[0]) {
+        expect(distToSegment(p,[x0+12.11,y0],[x0+40.02,y0])).toBeGreaterThanOrEqual(need-0.001);
+      }
+    }
+  });
+  it('R17 bent frontage geometry is invariant under diagonal reflection', async () => {
+    const i = centred([[0,0],[40.01,0],[75,10],[75,22],[10,40.01],[0,40.01]],[bend]);
+    const reflected = {...i,plot:i.plot.map(p=>frame.toLngLat(frame.toLocal(p).reverse() as XY)),
+      roads:i.roads.map(r=>({...r,centerline:r.centerline.map(p=>frame.toLngLat(frame.toLocal(p).reverse() as XY))}))};
+    const a = computeSite(i), b = computeSite(reflected);
+    expect(a.envelopes!.highrise.volumeM3).toBeCloseTo(b.envelopes!.highrise.volumeM3,0);
+    expect(a.envelopes!.highrise.maxHeightM).toBeCloseTo(b.envelopes!.highrise.maxHeightM,3);
+    const {buildPlanes,governing,ceilingAt} = await import('./heightPlane');
+    const {detectFrontage} = await import('./frontage');
+    const plot:XY[] = [[0,0],[40.01,0],[75,10],[75,22],[10,40.01],[0,40.01]];
+    const roads = [{id:'bend',widthM:12,line:bend.centerline.map(frame.toLocal)}];
+    const planes = buildPlanes(plot,detectFrontage(plot,roads,undefined),roads);
+    expect(planes).toHaveLength(2);
+    const gov = governing(plot,planes,{disabledRules:[]});
+    expect(gov.widerRoadId).toBeNull();
+    expect(ceilingAt(gov,[6,20],Infinity)).toBeCloseTo(36.4,5);
+    expect(ceilingAt(gov,[20,6],Infinity)).toBeCloseTo(36.4,5);
+  });
+  it('R17/R18 count a connected same-name bend as one physical road', () => {
+    const plot:XY[] = [[0,0],[40.003,0],[40.003,28],[25,40.003],[0,40.003]];
+    const north = road(8,44.2,'north');
+    const split = [{...bend,id:'west',centerline:bend.centerline.slice(0,2)},
+      {...bend,id:'south',centerline:bend.centerline.slice(1)}];
+    const a = computeSite(centred(plot,[bend,north])), b = computeSite(centred(plot,[...split,north]));
+    expect(a.rules.find(r=>r.id==='R18')!.value).toContain('Wider road');
+    expect(b.rules.find(r=>r.id==='R18')!.value).toBe(a.rules.find(r=>r.id==='R18')!.value);
+    expect(a.envelopes!.highrise.volumeM3).toBeCloseTo(b.envelopes!.highrise.volumeM3,0);
+    expect(scheme(a,'B').gfaM2).toBeCloseTo(scheme(b,'B').gfaM2,0);
+    // A same-name label alone does not prove a physical connection.
+    const detached = {...split[0],centerline:ll([[-6.2,100],[-6.2,-6.1]])};
+    const disconnected = computeSite(centred(plot,[detached,split[1],north]));
+    expect(disconnected.rules.find(r=>r.id==='R18')!.value).toBe('Nearest road governs per point');
+    const unsplit = computeSite(centred(plot,[bend,north],['R18']));
+    const subdivided = computeSite(centred(plot,[...split,north],['R18']));
+    expect(unsplit.envelopes!.highrise.volumeM3).toBeCloseTo(subdivided.envelopes!.highrise.volumeM3,0);
+    expect(scheme(unsplit,'B').gfaM2).toBeCloseTo(scheme(subdivided,'B').gfaM2,0);
+  });
+  it('R25 passes an inclusive six-metre access width independent of rotation', () => {
+    const roads = [road(12,-6.2,'south'),road(12,-6.2,'junction',[[300,-6.2],[300,-100]])];
+    for (const width of [6.001,5.999,6]) {
+      const left=20-width/2, right=20+width/2;
+      const i = (width===6?centred:input)([[12,0],[28,0],[28,8],[right,8],[right,25],[40,25],[40,65],[0,65],[0,25],[left,25],[left,8],[12,8]],roads);
+      const rotated = {...i,plot:i.plot.map(turn),roads:i.roads.map(r=>({...r,centerline:r.centerline.map(turn)}))};
+      function turn(p:SiteInput['plot'][number]) {
+        const [x,y]=frame.toLocal(p), c=Math.cos(0.37), s=Math.sin(0.37);
+        return frame.toLngLat([x*c-y*s,x*s+y*c]);
+      }
+      for (const v of [i,rotated]) {
+        expect(check(computeSite(v),'R25').status).toBe(width>=6?'pass':'warn');
+        expect(computeWidthSensitivity(v,'south').samples.find(s=>s.widthM===12)?.towerAllowed).toBe(width>=6);
+      }
+    }
+  });
+  it('R32 accepts a 10 m square in a 10.001 m wide concave roof', async () => {
+    const {roofSquareFits} = await import('./rect');
+    const wing = (w:number):XY[] => [[0,0],[25,0],[25,w],[w,w],[w,25],[0,25]];
+    expect(roofSquareFits([[wing(10.001)]],10)).toBe(true);
+    expect(roofSquareFits([[wing(9.999)]],10)).toBe(false);
+    for (const w of [9.999,10,10.001]) {
+      for (const angle of [0,0.37]) {
+        const c=Math.cos(angle), s=Math.sin(angle);
+        const rotated:XY[]=wing(w).map(([x,y])=>[x*c-y*s,x*s+y*c]);
+        expect(roofSquareFits([[rotated]],10), `${w} m roof, angle ${angle}`).toBe(w>=10);
+        const convex:XY[]=rect(w,25).map(([x,y])=>[x*c-y*s,x*s+y*c]);
+        expect(roofSquareFits([[convex]],10), `${w} m convex roof, angle ${angle}`).toBe(w>=10);
+      }
+    }
+  });
+  it('accounts for uncovered frontage in neighbouring boundary length', () => {
+    const r = computeSite(partial());
+    expect(r.assumptions!.find(a=>a.id==='walls-with-openings')!.ifWrong).toContain('(148 m long)');
+  });
+  it('daylight advice describes an empty B as a rejected attempt', () => {
+    const r = computeSite(centred(rect(30.01,25.02),[road(8)]));
+    expect(scheme(r,'B').floors).toHaveLength(0);
+    const advice = r.assumptions!.find(a=>a.id==='daylight-depth')!.ifWrong;
+    expect(advice).not.toContain('tower plates');
+    expect(advice).toMatch(/scheme B.*no podium.*R23/i);
+  });
+});

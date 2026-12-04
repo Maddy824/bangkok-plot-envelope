@@ -12,7 +12,7 @@ import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
 import { cleanRing, ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
 import { detectFrontage, frontageHints, straightRoadLine, type LocalRoad } from './frontage';
-import { buildPlanes, governing } from './heightPlane';
+import { buildPlanes, governing, planeRoad } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
 import { designA, designB, designC, designBFloors, designBHint, parkingBalance, frontageRuns } from './designs';
@@ -175,7 +175,8 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
   const totals = computeTotals(A, def, opts);
   const unitMix = resolveUnitMix(opts.unitMix);
   if (def.units.kind === 'unit-mix') issues.push(...unitMix.issues);
-  const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads) : [];
+  const roadNetwork = input.roadNetwork ?? buildRoadNetwork(input.roads);
+  const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads, roadNetwork) : [];
   const gov = governing(ring, planes, opts);
   const sOpts = { disabledRules: opts.disabledRules, blankWallEdges: opts.blankWallEdges ?? [] };
   const ctx: EnvContext = {
@@ -201,7 +202,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
     setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
   }));
 
-  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork: input.roadNetwork ?? buildRoadNetwork(input.roads), roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork, roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
   if (!designs[1].feasible) {
     const alternative = designC(dctx, designs[0]);
@@ -259,7 +260,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
     origin,
     plotLocal: ring,
     edges: outEdges,
-    rules: ruleEvals(input, def, edges, gov.widerRoadId, planes.filter((p) => p.frontage).length > 1, gov.pieces.some((p) => p.ruleId === 'R17'), designs[1].gfaM2, low.envelope, high.envelope, water.near),
+    rules: ruleEvals(input, def, edges, gov.widerRoadId, new Set(planes.filter(p=>p.frontage).map(planeRoad)).size > 1, gov.pieces.some((p) => p.ruleId === 'R17'), designs[1].gfaM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
@@ -284,6 +285,7 @@ function ruleEvals(
 ): RuleEval[] {
   const o = input.options;
   const roadEdges = edges.filter((e) => e.roadId);
+  const widerName = input.roads.find(r=>r.id===widerRoad)?.name.trim() || widerRoad;
   const v: Record<string, [string, boolean]> = {
     R2: ['GFA ÷ plot area', true],
     R3: [`FAR ${RULES.R3.params.far} : 1`, true],
@@ -300,7 +302,7 @@ function ruleEvals(
     R15a: [`Open space ≥ ${RULES.R15a.params.pct}% of plot`, true],
     R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, true],
     R17: [`Height ≤ ${RULES.R17.params.slope} × distance to the far boundary of the nearest public road (frontage or not, centreline within ${ASSUMPTIONS.planeRoadMaxM} m)`, true],
-    R18: [widerRoad ? `Wider road (${widerRoad}) governs ${mixed ? 'next to the roads the plot fronts' : 'everywhere'}` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
+    R18: [widerRoad ? `Wider road (${widerName}) governs ${mixed ? 'next to the roads the plot fronts' : 'everywhere'}` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
     R19: [`High-rise if roof deck ≥ ${RULES.R19.params.highRiseM} m`, true],
     R20: [`Extra-large if GFA ≥ ${RULES.R20.params.extraLargeM2.toLocaleString('en-US')} m²`, true],
     R21: [`${RULES.R21.params.lowSetback} m up to ${RULES.R21.params.lowM} m, ${RULES.R21.params.midSetback} m above (low-rise)`, true],

@@ -195,6 +195,12 @@ test('fourth review: zero or one fitting option stays clear in the study, report
     } else {
       await expect(page.getByTestId('design-tab-A')).toHaveAttribute('aria-pressed','true');
     }
+    // The Assumptions panel must describe B's failed podium fit, not suggest
+    // enlarging tower plates that were never generated.
+    await page.getByTestId('part-assumptions').click();
+    const daylight = page.locator('[data-testid="assumption-item"][data-id="daylight-depth"]').getByTestId('assumption-if-wrong');
+    await expect(daylight).toContainText(/Scheme B.*no podium fits under R23/i);
+    await expect(daylight).not.toContainText('tower plates');
     await page.getByTestId('share-study').click();
     await expect(page.getByTestId('report-fitting-options')).toContainText(expected);
     await expect(page.getByTestId('report-scheme-A')).toHaveCount(count);

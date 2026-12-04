@@ -1,9 +1,9 @@
 // Largest axis-aligned rectangle (in a rotated frame) fully inside a region, on a raster.
 import type { Ring, XY } from './types';
 import { ASSUMPTIONS } from './rules';
-import { clipHalf } from './heightPlane';
+import { clipHalf, type Lin } from './heightPlane';
 import { Clipper } from 'clipper2-ts';
-import { difference, toPath, union } from './clip';
+import { difference, FIT_SCALE, pathAtScale, union } from './clip';
 
 export interface RectFit {
   ring: Ring; // CCW, original frame
@@ -171,6 +171,82 @@ export function largestRect(region: Ring[][], angles: number[], o: RectOpts): Re
 }
 
 
+/** The original roof (in the candidate square's frame) must contain the
+ * square's centre, and no boundary segment may enter its OPEN interior.
+ * Boundary contact is legal. Slack here is floating-point roundoff only,
+ * not the integer clipping grid or a reduced roof-square requirement. */
+function containsSquare(rings: Ring[], centre: XY, half: number): boolean {
+  const [x,y]=centre;
+  const eps=32*Number.EPSILON*Math.max(1,Math.abs(x),Math.abs(y),half);
+  let inside=false;
+  for (const ring of rings) for (let i=0;i<ring.length;i++) {
+    const a=ring[i], b=ring[(i+1)%ring.length];
+    if ((a[1]>y)!==(b[1]>y) && x<a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1])) inside=!inside;
+    // Slab intersection with the open square.
+    let lo=0, hi=1;
+    for (const k of [0,1] as const) {
+      const min=centre[k]-half+eps, max=centre[k]+half-eps;
+      const d=b[k]-a[k];
+      if (Math.abs(d)<=eps) {
+        if (a[k]<=min || a[k]>=max) {lo=1;hi=0;break;}
+      } else {
+        const s=(min-a[k])/d, t=(max-a[k])/d;
+        lo=Math.max(lo,Math.min(s,t));
+        hi=Math.min(hi,Math.max(s,t));
+      }
+    }
+    if (lo<hi) return false;
+  }
+  return inside;
+}
+
+/** Exact witness for the (possibly zero-area) feasible-centre set of a
+ * concave or holed roof. The integer Minkowski cut is only a broad phase;
+ * it keeps zero-area contacts representable on the fine grid. Every accepted
+ * centre is then checked against the actual square and original boundaries.
+ */
+function concaveSquareFits(rings: Ring[], half: number): boolean {
+  const h=half-2/FIT_SCALE; // broad phase only; never used in the final fit test
+  const pattern=pathAtScale([[-h,-h],[h,-h],[h,h],[-h,h]],FIT_SCALE);
+  const paths=rings.map(r=>pathAtScale(r,FIT_SCALE));
+  const forbidden=paths.flatMap(r=>[
+    ...Clipper.minkowskiSum(pattern,r,true),
+    // Include vertices in the sweep, including those of very small holes.
+    ...r.map(p=>pattern.map(q=>({x:p.x+q.x,y:p.y+q.y}))),
+  ]);
+  const centres=difference(paths,union(forbidden));
+  if (!centres.length) return false;
+  // Ordinary positive-area fits have a simple interior witness.
+  for (const path of centres) {
+    const centre:XY=[path.reduce((sum,p)=>sum+p.x,0)/path.length/FIT_SCALE,
+      path.reduce((sum,p)=>sum+p.y,0)/path.length/FIT_SCALE];
+    if (containsSquare(rings,centre,half)) return true;
+  }
+  // A feasible centre set is bounded by square/edge and square/vertex
+  // contacts. Even a segment or singleton has an arrangement vertex;
+  // solve the contact lines, rather than asking a raster for positive area.
+  // Only reached if the broad phase found a possible fit but its interior
+  // witness did not fit. No additional orientations or massing variants.
+  const lines: Lin[]=[];
+  for (const ring of rings) for (let i=0;i<ring.length;i++) {
+    const p=ring[i], q=ring[(i+1)%ring.length];
+    for (const sign of [-1,1]) {
+      lines.push({a:1,b:0,c:-p[0]+sign*half},{a:0,b:1,c:-p[1]+sign*half});
+    }
+    const dx=q[0]-p[0],dy=q[1]-p[1], length=Math.hypot(dx,dy);
+    if (!length) continue;
+    const a=-dy/length,b=dx/length;
+    lines.push({a,b,c:-a*p[0]-b*p[1]-half*(Math.abs(a)+Math.abs(b))});
+  }
+  for (let i=0;i<lines.length;i++) for (let j=0;j<i;j++) {
+    const a=lines[i],b=lines[j], det=a.a*b.b-b.a*a.b;
+    if (Math.abs(det)<=Number.EPSILON*16) continue;
+    const p:XY=[(a.b*b.c-b.b*a.c)/det,(b.a*a.c-a.a*b.c)/det];
+    if (containsSquare(rings,p,half)) return true;
+  }
+  return false;
+}
+
 /** Check for a clear square at one of the candidate edge orientations. Unlike
  * a raster anchored at the bounding box, this does not miss a square just
  * because it sits between two grid rows after rotation.
@@ -199,18 +275,7 @@ export function roofSquareFits(region: Ring[][], side: number): boolean {
         }
         if (centres.length) return true;
       } else {
-        // Use an enlarged pattern to keep the centre search conservative
-        // after converting to the mm clipping grid.
-        const h=half+0.002;
-        const pattern=toPath([[-h,-h],[h,-h],[h,h],[-h,h]]);
-        const rings=poly.map(r=>toPath(r.map(p=>rot(p,c,s))));
-        const forbidden=rings.flatMap(r=>[
-          ...Clipper.minkowskiSum(pattern,r,true),
-          // Include the complete square at each vertex, not just its swept
-          // boundary (important for small holes and very short segments).
-          ...r.map(p=>pattern.map(q=>({x:p.x+q.x,y:p.y+q.y}))),
-        ]);
-        if (difference(rings,union(forbidden)).length) return true;
+        if (concaveSquareFits(poly.map(r=>r.map(p=>rot(p,c,s))),half)) return true;
       }
     }
   }

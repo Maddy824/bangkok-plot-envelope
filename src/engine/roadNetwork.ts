@@ -73,3 +73,22 @@ export function connectingRoad(network: RoadNetwork, roads: RoadInput[], id: str
   }
   return null;
 }
+
+/** Connected, named public ways describe one physical road, even at bends.
+ * The representative ID is only a grouping label, never a geometric choice.
+ * Anonymous ways stay distinct unless their planes coincide geometrically. */
+export function physicalRoadIds(network: RoadNetwork): Map<string, string> {
+  const groups = new Map<string, string>();
+  for (const [id, start] of Object.entries(network)) {
+    if (groups.has(id)) continue;
+    groups.set(id,id);
+    if (!start.name) continue;
+    const queue = [id];
+    for (let i=0; i<queue.length; i++) for (const next of network[queue[i]].neighbours) {
+      if (groups.has(next) || network[next]?.name !== start.name) continue;
+      groups.set(next,id);
+      queue.push(next);
+    }
+  }
+  return groups;
+}

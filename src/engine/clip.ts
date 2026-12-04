@@ -5,9 +5,15 @@ import { ASSUMPTIONS } from './rules';
 import { ringArea } from './polygon';
 
 export const SCALE = 1000; // 1 unit = 1 mm
+// Topology/fit predicates must resolve sub-mm clearances without moving the legal boundary.
+export const FIT_SCALE = 1_000_000; // 1 unit = 1 µm
 
 export function toPath(r: Ring): Path64 {
-  return r.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }));
+  return pathAtScale(r, SCALE);
+}
+
+export function pathAtScale(r: Ring, scale: number): Path64 {
+  return r.map(([x, y]) => ({ x: Math.round(x * scale), y: Math.round(y * scale) }));
 }
 export function fromPath(p: Path64): Ring {
   return p.map((q) => [q.x / SCALE, q.y / SCALE] as XY);
@@ -29,8 +35,8 @@ function pointInRing(p: XY, r: Ring): boolean {
 }
 
 /** Clipper output paths (outers CCW / holes CW) -> multipolygon, dropping pieces < minPieceM2. */
-export function pathsToMulti(paths: Paths64, minAreaM2: number = ASSUMPTIONS.minPieceM2): Ring[][] {
-  const rings = paths.map(fromPath).filter((r) => r.length >= 3);
+export function pathsToMulti(paths: Paths64, minAreaM2: number = ASSUMPTIONS.minPieceM2, scale = SCALE): Ring[][] {
+  const rings = paths.map(p => p.map(q => [q.x / scale, q.y / scale] as XY)).filter((r) => r.length >= 3);
   const outers = rings.filter((r) => ringArea(r) > 0).map((r) => ({ r, a: ringArea(r), holes: [] as Ring[] }));
   const holes = rings.filter((r) => ringArea(r) < 0);
   outers.sort((a, b) => a.a - b.a);

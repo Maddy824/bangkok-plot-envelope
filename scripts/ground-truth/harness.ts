@@ -8,6 +8,8 @@ import { ASSUMPTIONS, computeSite, isPrivateLane, type LngLat, type Ring, type S
 import { findRoads, roadNetworkFor, nearWaterways, nearestStation, zoneShares } from '../../src/data/site';
 import type { BuildingFC, RoadFC, StationFC, WaterwayFC, ZoneFC } from '../../src/data/load';
 import { makeFrame } from '../../src/engine/geo';
+import { detectFrontage, straightRoadLine } from '../../src/engine/frontage';
+import { buildRoadNetwork } from '../../src/engine/roadNetwork';
 import { buildPlanes, ceilingAt, governing } from '../../src/engine/heightPlane';
 import { difference, intersect, multiArea, multiToPaths, pathsToMulti } from '../../src/engine/clip';
 import { planeExtrema } from '../../src/engine/envelope';
@@ -234,8 +236,8 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
   const footprintInside = footprintOutsideM2 < 1 && maxIntrusion < 0.5;
 
   // exact extrema at vertices of clipped governing cells, including interior road-plane boundaries
-  const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) }));
-  const planes = buildPlanes(ring, result.edges, localRoads);
+  const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: straightRoadLine(r.centerline.map((p) => frame.toLocal(p))), privateLane: isPrivateLane(r) }));
+  const planes = buildPlanes(ring, detectFrontage(ring, localRoads, input.frontageOverride), localRoads, input.roadNetwork ?? buildRoadNetwork(input.roads));
   const gov = governing(ring, planes, input.options);
   const { min: pMin, max: pMax } = planeExtrema(gov, fpUnion);
   const hasPlane = gov.pieces.length > 0 && isFinite(pMin);
