@@ -120,17 +120,47 @@ test('sun study: shadows and numbers in December, south-falling shadow at June n
   await expect.poll(async () => (await deckShadowCounts(page)).scheme).toBe(-1);
 });
 
-test('sun study on a phone', async ({ page }) => {
+test('sun study on a phone leaves the map visible', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openWithPlot(page);
   await page.getByTestId('sun-toggle').click();
+  const slider = page.getByTestId('sun-slider');
+  await expect(slider).toBeVisible();
+  await expect(page.getByTestId('sun-details-toggle')).toHaveAttribute('aria-expanded', 'false');
+  const mapBox = (await page.getByTestId('map').boundingBox())!;
+  const sunBox = (await page.getByTestId('sun-panel').boundingBox())!;
+  const toolsBox = (await page.getByTestId('map-tools').boundingBox())!;
+  expect(mapBox.height).toBeGreaterThan(180);
+  expect(sunBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
+  expect(toolsBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
+  await page.getByTestId('sun-details-toggle').click();
   await setMoment(page, 'dec', '09:00');
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  expect(overflow).toBe(false);
-  // Numbers start folded on a phone so the shadows stay in view.
-  await expect(page.getByTestId('sun-numbers')).toHaveCount(0);
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: 'docs/screens/sun-mobile.png' });
+  const detailBox = (await page.locator('#sun-details').boundingBox())!;
+  expect(detailBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
   await page.getByTestId('sun-numbers-toggle').click();
   await expect(page.getByTestId('sun-openland')).toHaveText(/^\d+ %$/);
+  await page.getByTestId('sun-details-toggle').click();
+  await expect(page.locator('#sun-details')).toHaveCount(0);
+  await slider.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await summary(page)).time).toBe('09:05');
+  await expect.poll(async () => (await summary(page)).current).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  await page.screenshot({ path: 'docs/screens/sun-mobile.png' });
+});
+
+test('desktop scheme label stays fully visible when the sun study opens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWithPlot(page);
+  await page.getByTestId('sun-toggle').click();
+  const label = page.getByTestId('scheme-map-label');
+  await expect(label).toContainText(/Scheme A.*Roof deck.*R19.*Top.*R17/);
+  const l = (await label.boundingBox())!;
+  const sun = (await page.getByTestId('sun-panel').boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(l.x).toBeGreaterThanOrEqual(0);
+  expect(l.x + l.width).toBeLessThanOrEqual(viewport.width);
+  expect(l.y).toBeGreaterThanOrEqual(sun.y + sun.height - 1);
+  expect(l.y + l.height).toBeLessThanOrEqual(viewport.height);
+  expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });

@@ -103,6 +103,7 @@ test.describe('plots the rules do not cover', () => {
     // the example plot moved 60 m north, off the soi
     await setPlot(page, EXAMPLE.map(([x, y]) => [x, y + 0.00055] as [number, number]));
     await expect(page.getByTestId('issues')).toContainText(/No plot edge faces a public road|runs through/);
+    await expect(page.getByTestId('issues')).toContainText(/redraw/i);
   });
 });
 

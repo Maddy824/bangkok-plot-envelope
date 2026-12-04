@@ -1,11 +1,12 @@
+import { parseCoordinates } from './coordinates';
 import { useMemo, useState, type ReactNode } from 'react';
 import { type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
 import { formatRaiNganWa, ringAreaM2 } from '../data/geo';
-import { WATERWAY_SEARCH_M } from '../data/site';
+import { WATERWAY_SEARCH_M } from '../data/constants';
 import { ROAD_WIDTH_MAX, ROAD_WIDTH_MIN, useApp, type RoadRow } from '../store';
 import { Empty, Meter, STATUS_COLOUR, STATUS_LABEL, Section, Skeleton, StatusIcon, SubHead } from './bits';
 import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2 } from './format';
-import { USE_COLOURS, rgb } from './layers';
+import { USE_COLOURS, rgb } from './mapPalette';
 import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
 import { BonusCaption, BuildingTypePicker, typeDef } from './assumptions/TypePicker';
@@ -71,7 +72,7 @@ export function Issues() {
   if (plot && data?.zones && (!zone || zone.zone !== 'ย.10') && !result?.issues.some((i) => i.code === 'outside-zone' || i.code === 'straddles-zones')) {
     items.push({
       sev: 'warning',
-      text: zone ? `This plot is in zone ${zone.code}, outside ย.10. The tool only checks ย.10 rules.` : 'This plot is outside the mapped zones. The tool only checks ย.10 rules.',
+      text: zone ? `This plot is in zone ${zone.code}, outside ย.10. Draw a plot fully inside the dashed ย.10 boundary.` : 'This plot is outside the mapped zones. Draw a plot fully inside the dashed ย.10 boundary.',
       key: 'zone',
     });
   }
@@ -95,6 +96,7 @@ export function Issues() {
           <span>{it.text}</span>
         </p>
       ))}
+      {result?.issues.some(i => i.code === 'engine-error') && <button className="btn" onClick={() => useApp.getState().retry()}>Retry calculation</button>}
     </div>
   );
 }
@@ -105,31 +107,31 @@ export function Welcome() {
   const data = useApp((s) => s.data);
   const mode = useDrawMode();
   const drawing = mode === 'draw';
-  const coreMissing = data ? data.missing.filter((x) => x !== 'stations') : [];
+  const ready = useApp(s => s.mapStatus);
   const message = useApp((s) => s.drawMessage);
   return (
-    <div className="px-5 pb-10 pt-9 md:px-7" data-testid="welcome">
+    <div className="px-5 pb-10 pt-4 md:px-7 md:pt-9" data-testid="welcome">
       {message && (
         <p role="alert" data-testid="welcome-message" className="mb-6 flex gap-2.5 rounded-md bg-[var(--c-fail-soft)] px-3 py-2 text-[13px] leading-snug">
           <span className="flex-none font-semibold text-[var(--c-fail)]">Problem</span>
           <span>{message}</span>
         </p>
       )}
-      <h1 className="cond max-w-[22ch] text-[32px] font-semibold leading-[1.08] tracking-[-0.01em] md:text-[36px]">Find out how much you can build on a Bangkok plot</h1>
+      <h1 className="cond max-w-[22ch] text-[27px] font-semibold leading-[1.08] tracking-[-0.01em] md:text-[36px]">Find out how much you can build on a Bangkok plot</h1>
       <p className="mt-3 max-w-[48ch] text-[15px] leading-relaxed text-[var(--c-ink-2)]">
         Outline the land on the map. You get the ย.10 rules that apply to it, the volume they leave you in 3D, and two schemes that fill it.
       </p>
-      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3">
         {drawing ? (
           <button className="btn btn-lg" onClick={mapCtl.cancelDraw}>
             Stop drawing
           </button>
         ) : (
-          <button className="btn btn-primary btn-lg" onClick={mapCtl.startDraw} disabled={!data} data-testid="cta-draw">
+          <button className="btn btn-primary btn-lg" onClick={mapCtl.startDraw} disabled={!data?.roads || !data?.zones || ready !== 'ready'} data-testid="cta-draw">
             Draw your plot
           </button>
         )}
-        <button className="link text-[14px]" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data} data-testid="cta-example">
+        <button className="link text-[14px]" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data?.roads || !data?.zones} data-testid="cta-example">
           or try an example plot on Soi Phrom Chit
         </button>
       </div>
@@ -137,12 +139,13 @@ export function Welcome() {
         {!data
           ? 'Loading buildings, roads and zones for central Sukhumvit…'
           : drawing
-            ? 'Click each corner of the land on the map. Click the first corner again to finish.'
-            : coreMissing.length
-              ? `Some site data did not load (${coreMissing.join(', ')}). You can still draw; those checks are skipped.`
-              : 'Covers zone ย.10 in central Sukhumvit, outlined with a dashed line on the map.'}
+            ? 'Tap or click each corner of the land on the map. Tap the first corner again to finish.'
+            : ready === 'unavailable'
+              ? 'The 3D map is unavailable. Try the example plot to start a study without it.'
+              : ready === 'loading' ? 'Loading the map. You can try the example plot while you wait.' : 'Covers zone ย.10 in central Sukhumvit, outlined with a dashed line on the map.'}
       </p>
 
+      <CoordinatesInput />
       <ol className="mt-9 space-y-4 border-t border-[var(--c-line)] pt-6">
         {[
           ['Outline the plot', 'Click its corners on the map. Drag them later to adjust; everything updates as you move.'],
@@ -171,6 +174,7 @@ export function SiteSection() {
   const bonus = useApp((s) => s.farBonusPct);
   const setFarBonus = useApp((s) => s.setFarBonus);
   const area = usePlotArea();
+  const pending = useApp(s => s.inputVersion !== s.resultVersion);
   const heightNote = useMemo(() => {
     const b = data?.buildings;
     if (!b) return null;
@@ -192,6 +196,7 @@ export function SiteSection() {
           />
         </div>
 
+        <CoordinatesInput />
         <BuildingTypePicker />
 
         <UnitMixInput />
@@ -200,7 +205,7 @@ export function SiteSection() {
           <SubHead>Roads beside the plot</SubHead>
           <p className="-mt-1 mb-3 text-[12.5px] text-[var(--c-muted)]">Right-of-way (เขตทาง), boundary to boundary. Type the surveyed figure if you have it.</p>
           {rows.length === 0 ? (
-            <Empty>{data?.roads ? 'No mapped road within 40 m. Without a road the frontage rules cannot be met.' : 'Road data is missing, so frontage cannot be checked.'}</Empty>
+            <Empty>{pending ? 'Finding roads beside the plot…' : data?.roads ? 'No mapped road within 40 m. Redraw the plot alongside a public road.' : 'Road data is missing. Retry loading the site data.'}</Empty>
           ) : (
             <RoadList rows={rows} />
           )}
@@ -215,7 +220,7 @@ export function SiteSection() {
             </label>
             <span className="num text-[13px] font-medium">+{bonus} %</span>
           </div>
-          <input id="bonus" type="range" min={0} max={20} step={1} value={bonus} onChange={(e) => setFarBonus(Number(e.target.value))} className="w-full" />
+          <input id="bonus" aria-label="FAR bonus percentage" type="range" min={0} max={20} step={1} value={bonus} onChange={(e) => setFarBonus(Number(e.target.value))} className="w-full" />
           <BonusCaption />
         </div>
         {heightNote && <p className="text-[12.5px] text-[var(--c-muted)]">{heightNote}</p>}
@@ -428,7 +433,7 @@ function WidthSensitivityView({ roadId, name }: { roadId: string; name: string }
         <div className="skel h-[96px]" />
       </div>
     );
-  if (lazy.status === 'error') return <p className="text-[12.5px] text-[var(--c-fail)]">This analysis stopped on this plot ({lazy.message}).</p>;
+  if (lazy.status === 'error') return <p className="text-[12.5px] text-[var(--c-fail)]">This analysis stopped ({lazy.message}). Close and reopen it to retry.</p>;
   return <WidthChart s={lazy.value} name={name} />;
 }
 
@@ -700,7 +705,7 @@ function Limits() {
       </div>
     );
   } else if (lazy.status === 'error') {
-    body = <p className="text-[13px] text-[var(--c-fail)]">The ranking stopped on this plot ({lazy.message}).</p>;
+    body = <p className="text-[13px] text-[var(--c-fail)]">The ranking stopped ({lazy.message}). Change an input or reload to retry.</p>;
   } else {
     const res = lazy.value;
     const rows = res.rows.filter((r) => r.gfaGainM2 > 0.5 || r.volumeGainM3 > 100).slice(0, 6);
@@ -1133,4 +1138,23 @@ function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
       </div>
     </div>
   );
+}
+
+function CoordinatesInput() {
+  const plot = useApp(s => s.plot);
+  const data = useApp(s => s.data);
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  return <details className="mt-2 text-sm">
+    <summary className="link cursor-pointer" onClick={() => { setText(null); setError(false); }}>{plot ? 'Edit plot coordinates' : 'Enter plot coordinates instead'}</summary>
+    <label className="mt-2 block">Longitude, latitude (one corner per line)
+      <textarea rows={4} value={text ?? plot?.map(p => p.join(', ')).join('\n') ?? ''} onChange={e => setText(e.target.value)} className="mt-1 block w-full rounded border border-[var(--c-line-strong)] bg-white p-2" />
+    </label>
+    {error && <p role="alert">Coordinates could not be read. Enter 3–200 valid longitude, latitude pairs, one per line.</p>}
+    <button className="btn mt-2" disabled={!data?.zones || !data?.roads} onClick={() => {
+      const parsed = parseCoordinates(text ?? plot?.map(p => p.join(', ')).join('\n') ?? '');
+      setError(!parsed);
+      if (parsed) useApp.getState().setPlot(parsed);
+    }}>Use coordinates</button>
+  </details>;
 }

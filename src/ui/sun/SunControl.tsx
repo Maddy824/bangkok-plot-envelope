@@ -1,6 +1,7 @@
 // The Sun control on the map: date presets, a time-of-day slider (Bangkok time) with play, a small
 // sky dial of the day's sun path, a legend, and the numbers a developer asks for at that moment.
-import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../../store';
 import { sunPosition, MIN_SHADOW_ALTITUDE_DEG } from '../../engine/sun';
 import { css, SHADOW_NEIGHBOUR, SHADOW_SCHEME } from './palette';
@@ -100,13 +101,19 @@ export function SunControl({ showMassing, compact }: { showMassing: boolean; com
   useEffect(() => {
     installHook();
     startSunController();
+    useSun.getState().setOn(true);
+    return () => useSun.getState().setOn(false);
   }, []);
   useEffect(() => useSun.getState().setSchemeShown(showMassing), [showMassing]);
+  useEffect(() => {
+    const f = requestAnimationFrame(() => document.querySelector<HTMLElement>(on ? '[data-testid="sun-slider"]' : '[data-testid="sun-toggle"]')?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(f);
+  }, [on]);
   if (!plot) return null;
-  const place = compact ? 'right-2 top-2' : 'right-3 top-[62px]';
+  const place = compact ? 'relative flex-none px-2 py-1' : 'absolute right-3 top-[62px]';
   if (!on)
     return (
-      <div className={`pointer-events-none absolute ${place} flex justify-end`}>
+      <div className={`pointer-events-none ${place} flex justify-end`}>
         <button className="btn pointer-events-auto shadow-[0_2px_8px_rgba(20,32,41,.12)]" aria-expanded={false} onClick={() => useSun.getState().setOn(true)} data-testid="sun-toggle">
           <SunGlyph />
           Sun and shadow
@@ -124,6 +131,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
   const sun = currentSun(s, origin);
   const tooLow = sun.altitudeDeg < MIN_SHADOW_ALTITUDE_DEG;
   const [open, setOpen] = useState(!compact);
+  const [details, setDetails] = useState(false);
   const [timeText, setTimeText] = useState(fmtHM(s.minutes));
   useEffect(() => setTimeText(fmtHM(s.minutes)), [s.minutes]);
 
@@ -149,8 +157,18 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
     <section
       aria-label="Sun and shadow study"
       data-testid="sun-panel"
-      className={`pointer-events-auto absolute ${place} z-10 ${compact ? 'left-2 max-h-[calc(100%-112px)]' : 'w-[288px] max-h-[calc(100%-120px)]'} overflow-y-auto rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/97 text-[13px] shadow-[0_2px_10px_rgba(20,32,41,.16)]`}
+      className={`pointer-events-auto ${compact ? 'relative flex-none z-20 border-t border-[var(--c-line)]' : `${place} z-10 w-[288px] max-h-[calc(100%-120px)] overflow-y-auto rounded-lg border border-[var(--c-line-strong)] shadow-[0_2px_10px_rgba(20,32,41,.16)]`} bg-[var(--c-surface)] text-[13px]`}
     >
+      {compact && <div className="flex items-center gap-2 px-2 py-1">
+        <button className="btn !px-2" aria-label="Sun and shadow details" aria-expanded={details} aria-controls="sun-mobile-details" data-testid="sun-details-toggle" onClick={() => setDetails(!details)}><SunGlyph /> Sun {details ? '▾' : '▴'}</button>
+        <input type="range" min={TIME_MIN} max={TIME_MAX} step={STEP_MIN} value={s.minutes} onChange={e => s.setMinutes(Number(e.target.value))} aria-label="Time of day, Bangkok" aria-valuetext={at} className="min-w-0 flex-1" data-testid="sun-slider" />
+        <span className="num">{at}</span>
+        <button className="btn !px-2" aria-label="Turn the sun study off" onClick={() => s.setOn(false)} data-testid="sun-off">×</button>
+      </div>}
+      <span role="status" className="sr-only">{s.playing ? 'Sun study playing' : current ? `Shade results updated for ${at} Bangkok time.` : s.error ? 'Sun study unavailable' : 'Updating shade results…'}</span>
+      {compact && !details && <p className="px-2 pb-1 text-[11px] leading-tight text-[var(--c-ink-2)]">{tooLow ? 'Sun too low for shadows. Choose a different time.' : 'Magenta: scheme / volume shadow · Slate: neighbour shadow'}</p>}
+      {s.error && <p role="status" className="px-2 py-1 text-xs text-[var(--c-fail)]">Shadows did not finish. Turn the sun study off and on again to retry.</p>}
+      <SunDetails compact={compact} open={details}>
       <div className="flex items-center gap-2 border-b border-[var(--c-line)] px-3 py-2">
         <SunGlyph />
         <div className="min-w-0 flex-1 leading-tight">
@@ -159,11 +177,11 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
             {sun.altitudeDeg > 0 ? `Azimuth ${Math.round(sun.azimuthDeg)}°, altitude ${Math.round(sun.altitudeDeg)}°` : 'Sun below the horizon'}
           </p>
         </div>
-        <button className="-mr-1 rounded p-1 text-[var(--c-muted)] hover:bg-[var(--c-ground)]" aria-label="Turn the sun study off" onClick={() => s.setOn(false)} data-testid="sun-off">
+        {!compact && <button className="-mr-1 rounded p-1 text-[var(--c-muted)] hover:bg-[var(--c-ground)]" aria-label="Turn the sun study off" onClick={() => s.setOn(false)} data-testid="sun-off">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
             <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
-        </button>
+        </button>}
       </div>
 
       <div className="space-y-2 px-3 py-2.5">
@@ -193,7 +211,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
               {s.playing ? <path d="M3 2v8M9 2v8" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /> : <path d="M3 1.5v9l7.5-4.5z" fill="currentColor" />}
             </svg>
           </button>
-          <input
+          {!compact && <input
             type="range"
             min={TIME_MIN}
             max={TIME_MAX}
@@ -204,7 +222,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
             aria-valuetext={fmtHM(s.minutes)}
             className="min-w-0 flex-1 accent-[var(--c-volume-ink)]"
             data-testid="sun-slider"
-          />
+          />}
           <input
             type="time"
             min="06:30"
@@ -256,7 +274,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
       <div className="border-t border-[var(--c-line)]">
         <button className="flex w-full items-center justify-between px-3 py-2 text-left text-[12.5px] font-medium hover:bg-[var(--c-ground)]" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="sun-numbers-toggle">
           <span>Shade at {at} on {fmtDate(s.dateISO)}</span>
-          <span className="num text-[11.5px] font-normal text-[var(--c-muted)]">{current ? (open ? 'Hide' : 'Show') : 'Updating…'}</span>
+          <span className="num text-[11.5px] font-normal text-[var(--c-muted)]">{s.error ? 'Unavailable' : current ? (open ? 'Hide' : 'Show') : 'Updating…'}</span>
         </button>
         {open && (
           <div className="space-y-2.5 px-3 pb-3" data-testid="sun-numbers" aria-busy={!current}>
@@ -297,6 +315,15 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
           </div>
         )}
       </div>
+      </SunDetails>
     </section>
   );
+}
+
+
+// Keep expanded controls in the study panel on phones, not over the map.
+function SunDetails({ compact, open, children }: { compact?: boolean; open: boolean; children: ReactNode }) {
+  if (!compact) return <div id="sun-details">{children}</div>;
+  const host = document.getElementById('sun-mobile-details');
+  return open && host ? createPortal(<div id="sun-details" className="border-b border-[var(--c-line)] bg-[var(--c-surface)] text-[13px]">{children}</div>, host) : null;
 }

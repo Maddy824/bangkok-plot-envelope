@@ -3,9 +3,7 @@
 // - While the worker is busy, each slot (e.g. 'site', 'limits', 'sens:<road>') keeps only its latest
 //   input; an older pending input is dropped (its promise rejects with Superseded), never queued.
 // - Request ids increase, so callers can tell which input version a reply belongs to.
-// - If the worker cannot be built, or fails before its first reply (e.g. the script did not load),
-//   the channel switches to the fallback backend (main-thread compute). Once a worker has answered,
-//   a crash restarts a fresh worker instead: nothing runs on the main thread while workers work.
+// - A failed or timed-out worker is terminated; the next job starts a fresh worker. No inline computation.
 
 export interface WorkerLike {
   postMessage(msg: unknown): void;
@@ -45,26 +43,12 @@ interface Job {
 }
 
 export class LatestWinsChannel {
-  private worker: WorkerLike;
-  private answered = false;
+  private worker: WorkerLike | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
   private nextId = 1;
   private inFlight: Job | null = null;
   private pending = new Map<string, Job>();
-  backend: 'worker' | 'main-thread' = 'worker';
-
-  constructor(
-    private makeWorker: () => WorkerLike,
-    private makeFallback: () => WorkerLike,
-  ) {
-    let w: WorkerLike;
-    try {
-      w = makeWorker();
-    } catch {
-      w = makeFallback();
-      this.backend = 'main-thread';
-    }
-    this.worker = this.attach(w);
-  }
+  constructor(private makeWorker: () => WorkerLike, private timeoutMs = 15000) {}
 
   get busy(): boolean {
     return this.inFlight !== null;
@@ -83,15 +67,29 @@ export class LatestWinsChannel {
   private post(job: Job) {
     this.inFlight = job;
     const msg: WireRequest = { id: job.id, slot: job.slot, payload: job.payload };
-    this.worker.postMessage(msg);
+    try {
+      this.worker ??= this.attach(this.makeWorker());
+      this.timer = setTimeout(() => this.fail('The calculation timed out. Try again or simplify the plot.'), this.timeoutMs);
+      this.worker.postMessage(msg);
+    } catch {
+      this.fail('The calculation worker could not start. Try again or reload the page.');
+    }
   }
 
   private next() {
+    clearTimeout(this.timer);
     this.inFlight = null;
     const first = this.pending.values().next();
     if (first.done) return;
     this.pending.delete(first.value.slot);
     this.post(first.value);
+  }
+
+  private fail(message: string) {
+    this.worker?.terminate?.();
+    this.worker = null;
+    this.inFlight?.reject(new Error(message));
+    this.next();
   }
 
   private attach(w: WorkerLike): WorkerLike {
@@ -100,25 +98,12 @@ export class LatestWinsChannel {
       const r = e.data as WireReply;
       const job = this.inFlight;
       if (!job || r?.id !== job.id) return;
-      this.answered = true;
       if (r.ok) job.resolve({ id: r.id, value: r.value, ms: r.ms });
       else job.reject(new Error(r.error));
       this.next();
     };
     w.onerror = () => {
-      if (w !== this.worker) return;
-      w.terminate?.();
-      if (!this.answered && this.backend === 'worker') {
-        // The worker never worked here: compute on the main thread instead, starting with the job in flight.
-        this.backend = 'main-thread';
-        this.worker = this.attach(this.makeFallback());
-        if (this.inFlight) this.post(this.inFlight);
-        return;
-      }
-      const job = this.inFlight;
-      this.worker = this.attach(this.backend === 'worker' ? this.makeWorker() : this.makeFallback());
-      job?.reject(new Error('The calculation stopped unexpectedly; it will retry on the next change.'));
-      this.next();
+      if (w === this.worker) this.fail('The calculation stopped unexpectedly. Try again or reload the page.');
     };
     return w;
   }

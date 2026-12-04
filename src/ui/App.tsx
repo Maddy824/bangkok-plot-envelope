@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../store';
 import { loadSiteData } from '../data/load';
 import { encodeHash, readHash } from './hash';
@@ -6,8 +6,9 @@ import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT } from './format';
 import { AssumptionsSection } from './assumptions/AssumptionsSection';
-import { SunControl } from './sun/SunControl';
+const SunControl = lazy(() => import('./sun/SunControl').then(m => ({ default: m.SunControl })));
 import { ShareStudyButton } from './report';
+import { LoadBoundary } from './LoadBoundary';
 
 // The panel follows the order a developer works in: the land, the law, the volume, the schemes.
 const PARTS = [
@@ -125,15 +126,19 @@ export function App() {
   );
 
   const panelBody = !plot ? (
-    <Welcome />
+    <><DataNotice showLoading={false} /><Welcome /></>
   ) : mobile ? (
     <>
+      <DataNotice />
       <Issues />
+      <ResultNotice />
       {sections[part]}
     </>
   ) : (
     <>
+      <DataNotice />
       <Issues />
+      <ResultNotice />
       {PARTS.map((s) => (
         <div key={s.id}>{sections[s.id]}</div>
       ))}
@@ -142,10 +147,14 @@ export function App() {
   );
 
   const map = (
-    <div className="relative min-h-0 flex-1">
-      <MapView showMassing={showMassing} />
-      <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact={mobile} />
-      <SunControl showMassing={showMassing} compact={mobile} />
+    <div className="relative min-h-0 flex flex-1 flex-col">
+      <div className="relative min-h-0 flex-1"><MapView showMassing={showMassing} />
+        {!mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact={false} />}
+        {!mobile && <OptionalSun showMassing={showMassing} compact={false} />}
+      </div>
+      {mobile && <OptionalSun showMassing={showMassing} compact />}
+      {mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact />}
+      <MapCaption showMassing={showMassing} />
     </div>
   );
 
@@ -158,7 +167,8 @@ export function App() {
       {mobile ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="relative flex h-[52%] flex-none flex-col">{map}</div>
-          <div id="panel" className="flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
+          <div id="panel" tabIndex={-1} aria-label="Study panel" className="flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
+            <div id="sun-mobile-details" className="max-h-[55%] flex-none overflow-y-auto" />
             {plot && <div className="flex-none">{tabs}</div>}
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto">
               {panelBody}
@@ -169,6 +179,7 @@ export function App() {
         <div className="flex min-h-0 flex-1">
           <aside
             id="panel"
+            tabIndex={-1}
             ref={panelRef}
             data-testid="panel"
             aria-label="Study panel"
@@ -195,7 +206,7 @@ function Disclaimer() {
 
 function TopBar({ plotSet, showMassing }: { plotSet: boolean; showMassing: boolean }) {
   const area = useApp((s) => s.result?.totals?.plotAreaM2);
-  const settled = useApp((s) => s.resultVersion === s.inputVersion && !!s.result);
+  const settled = useApp((s) => s.resultVersion === s.inputVersion && !!s.result?.ok);
   const zone = useApp((s) => s.site.zone);
   const road = useApp((s) => s.roadRows[0]);
   const [copied, setCopied] = useState(false);
@@ -232,6 +243,7 @@ function TopBar({ plotSet, showMassing }: { plotSet: boolean; showMassing: boole
         <button className="btn !px-2 sm:!px-3" onClick={copy} disabled={!plotSet}>
           {copied ? 'Link copied' : 'Copy link'}
         </button>
+        <span role="status" className="sr-only">{copied ? 'Link copied' : ''}</span>
         <ShareStudyButton disabled={!plotSet || !settled} showMassing={showMassing} />
       </div>
     </header>
@@ -245,11 +257,13 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
   const data = useApp((s) => s.data);
   const regime = useApp((s) => s.regime);
   const setRegime = useApp((s) => s.setRegime);
+  const ready = useApp((s) => s.mapStatus === 'ready');
+  const unavailable = useApp(s => s.mapStatus === 'unavailable');
   const hasEnv = useApp((s) => !!s.result?.envelopes);
   const ms = useApp((s) => s.computeMs);
   const hint =
     mode === 'draw'
-      ? 'Click each corner of the plot. Click the first corner again to finish.'
+      ? 'Tap or click each corner, then the first corner again to finish.'
       : mode === 'edit'
         ? 'Drag a corner to move it, or a midpoint to add one. Results follow as you drag.'
         : plot
@@ -257,28 +271,29 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
           : data
             ? 'Zone ย.10 is outlined with a dashed line.'
             : 'Loading buildings, roads and zones…';
+  if (unavailable && !plot) return null;
   return (
     <>
       {/* On phones the tools sit at the bottom of the map, clear of the scheme label and the zoom controls. */}
-      <div className={`pointer-events-none absolute flex flex-wrap justify-between gap-2 ${compact ? 'bottom-3 left-3 right-14 items-end' : 'inset-x-3 top-3 items-start'}`}>
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]" role="toolbar" aria-label="Plot drawing">
-          <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data}>
+      <div data-testid="map-tools" className={`pointer-events-none absolute flex flex-wrap justify-between gap-2 ${compact ? '!relative flex-none gap-1 border-t border-[var(--c-line)] bg-[var(--c-surface)] px-2 py-1' : 'inset-x-3 top-3 items-start'}`}>
+        <div className={`pointer-events-auto flex flex-wrap items-center gap-1.5 ${compact ? '' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`} role="group" aria-label="Plot drawing">
+          <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data?.roads || !data?.zones || !ready}>
             {mode === 'draw' ? 'Cancel' : plot ? 'Redraw' : 'Draw plot'}
           </button>
-          <button className="btn" aria-pressed={mode === 'edit'} onClick={mapCtl.startEdit} disabled={!plot}>
+          <button className="btn" aria-pressed={mode === 'edit'} onClick={mapCtl.startEdit} disabled={!plot || !ready}>
             Edit corners
           </button>
-          <button className="btn" onClick={mapCtl.clear} disabled={!plot}>
+          <button className="btn" onClick={() => ready ? mapCtl.clear() : useApp.getState().setPlot(null)} disabled={!plot}>
             Clear
           </button>
           {!compact && (
-            <button className="btn" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data}>
+            <button className="btn" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data?.roads || !data?.zones}>
               Example plot
             </button>
           )}
         </div>
         {plot && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]">
+          <div className={`pointer-events-auto flex items-center gap-2 ${compact ? '' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`}>
             <div className="seg" role="group" aria-label="Volume shown">
               <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')} disabled={!hasEnv}>
                 Under 23 m
@@ -294,12 +309,68 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
           </div>
         )}
       </div>
+      {compact && mode === 'draw' && <p role="status" className="bg-[var(--c-surface)] px-3 py-1 text-xs">{hint}</p>}
       {!compact && (
         <p className="pointer-events-none absolute bottom-10 left-3 flex max-w-[calc(100%-80px)] gap-3 rounded-md bg-[var(--c-ink)]/85 px-2.5 py-1.5 text-[12px] text-white" aria-live="polite">
           <span>{hint}</span>
-          {plot && ms > 0 && <span className="num flex-none opacity-70">{ms < 1 ? '<1' : Math.round(ms)} ms</span>}
+          {plot && ms > 0 && <span className="num flex-none opacity-100">{ms < 1 ? '<1' : Math.round(ms)} ms</span>}
         </p>
       )}
     </>
   );
+}
+
+function DataNotice({ showLoading = true }: { showLoading?: boolean }) {
+  const data = useApp(s => s.data);
+  const [retrying, setRetrying] = useState(false);
+  const basemapDown = useApp(s => s.basemapDown);
+  if (!data) return showLoading ? <p role="status" className="px-5 py-2 text-sm">Loading buildings, roads and zones for central Sukhumvit…</p> : null;
+  const missing = [...data.missing, ...(!data.waterways ? ['waterways'] : [])];
+  if (!missing.length && !basemapDown) return null;
+  const required = !data.zones || !data.roads;
+  return <div className="border-b border-[var(--c-line)] bg-[var(--c-check-soft)] px-5 py-2 text-sm">
+    {basemapDown && <p role="status" data-testid="basemap-notice">Street map tiles did not load. Use the mapped roads and buildings, or reload to try the street map again.</p>}
+    {missing.length > 0 && <><p role="status" data-testid="data-notice">Site data did not load: {missing.join(', ')}. {required ? 'The zoning or road checks cannot run yet.' : 'Context and checks for missing layers are incomplete.'} Retry loading the data.</p>
+    <button className="btn mt-2" disabled={retrying} onClick={async () => {
+      setRetrying(true);
+      const fresh = await loadSiteData();
+      // Keep already loaded layers if a different file fails on retry.
+      const merged = { ...fresh, buildings: fresh.buildings ?? data.buildings, roads: fresh.roads ?? data.roads, zones: fresh.zones ?? data.zones, stations: fresh.stations ?? data.stations, waterways: fresh.waterways ?? data.waterways };
+      merged.missing = ['buildings', 'roads', 'zones', 'stations'].filter(k => !merged[k as 'buildings' | 'roads' | 'zones' | 'stations']);
+      useApp.getState().setData(merged);
+      document.body.dataset.siteData = merged.missing.length ? 'partial' : '1';
+      setRetrying(false);
+    }}>{retrying ? 'Loading data…' : 'Retry site data'}</button></>}
+  </div>;
+}
+
+function ResultNotice() {
+  const pending = useApp(s => s.inputVersion !== s.resultVersion);
+  const version = useApp(s => s.resultVersion);
+  const result = useApp(s => s.result);
+  const data = useApp(s => s.data);
+  const design = useApp(s => s.design);
+  const regime = useApp(s => s.regime);
+  const d = result?.designs.find(x => x.id === design);
+  return <div role="status" aria-live="polite" aria-atomic="true" data-testid="result-status" className={pending || !result ? 'px-5 py-2 text-sm text-[var(--c-muted)]' : 'sr-only'}>
+    {!data || !data.roads || !data.zones ? 'Waiting for site data. Retry loading if it fails.' : pending ? 'Updating the study. Previous results may still be shown.' : result?.ok ? `Study updated. ${regime === 'lowrise' ? 'Under 23 m' : 'High-rise'} volume. Scheme ${design}${d ? ', ' + Math.round(d.gfaM2).toLocaleString('en-US') + ' square metres' : ''}. Revision ${version}.` : result ? 'Calculation could not complete. Read the problem above for next steps.' : 'Preparing the plot study…'}
+  </div>;
+}
+
+function MapCaption({ showMassing }: { showMassing: boolean }) {
+  const design = useApp(s => s.result?.designs.find(d => d.id === s.design));
+  const hasPlot = useApp(s => !!s.plot);
+  return <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
+    {hasPlot && showMassing && design?.floors.length ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m (height plane, R17)</div> : null}
+    <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}</div>
+  </div>;
+}
+
+function OptionalSun({ compact, showMassing }: { compact: boolean; showMassing: boolean }) {
+  const [loaded, setLoaded] = useState(false);
+  const ok = useApp(s => !!s.result?.ok);
+  const placement = compact ? 'flex-none bg-[var(--c-surface)] px-2 py-1' : 'absolute right-3 top-[62px]';
+  if (!ok) return null;
+  if (!loaded) return <div className={placement}><button className="btn" data-testid="sun-toggle" aria-expanded={false} onClick={() => setLoaded(true)}>Sun and shadow</button></div>;
+  return <LoadBoundary fallback={<p role="status" className={`${placement} max-w-xs bg-[var(--c-surface)] p-2 text-sm`}>Sun study could not load. Reload the page to retry.</p>}><Suspense fallback={<div role="status" className={placement}>Loading sun study…</div>}><SunControl compact={compact} showMassing={showMassing} /></Suspense></LoadBoundary>;
 }

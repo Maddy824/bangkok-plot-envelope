@@ -77,7 +77,7 @@ export function analyseWaterways(ring: Ring, waterways: WaterwayInput[] | undefi
     const name = w.name || w.id;
     const inWater = multiArea(pathsToMulti(intersect(lw.region, plot), 0.5));
     if (inWater > 0) {
-      out.issues.push({ code: 'plot-in-water', severity: 'warning', message: `About ${Math.round(inWater)} m² of the plot lies in ${name} (${kindWord(lw)}). Check the plot outline; nothing can be built on the water.` });
+      out.issues.push({ code: 'plot-in-water', severity: inWater >= Math.abs(ringArea(ring)) * 0.99 ? 'error' : 'warning', message: `About ${Math.round(inWater)} m² of the plot lies in ${name} (${kindWord(lw)}). Redraw the plot to exclude the water; nothing can be built on the water.` });
     }
     const zone = bufferPaths(lw.region, lw.requiredM);
     const lost = multiArea(pathsToMulti(intersect(zone, plot), 0.5));

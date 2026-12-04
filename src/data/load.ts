@@ -1,5 +1,5 @@
-// Loads the static site data shipped with the app. Every file is optional:
-// a missing or broken file leaves that layer empty and the tool still runs.
+// Loads static site data. Missing road or zone data blocks calculation; optional context
+// files can be absent with a visible warning and retry.
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 
 export interface BuildingProps {
@@ -49,27 +49,33 @@ export interface SiteData {
   missing: string[];
 }
 
-async function getJSON<T>(file: string): Promise<T | null> {
+async function getJSON<T>(file: string, geometries: string[]): Promise<T | null> {
+  const ctl = new AbortController();
+  const timeout = setTimeout(() => ctl.abort(), 15000);
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}data/${file}`);
+    const res = await fetch(`${import.meta.env.BASE_URL}data/${file}`, { signal: ctl.signal });
     if (!res.ok) return null;
     const type = res.headers.get('content-type') ?? '';
     // The dev server answers unknown paths with index.html; treat that as missing.
     if (type.includes('text/html')) return null;
-    const json = (await res.json()) as T & { features?: unknown };
-    return Array.isArray(json.features) ? json : null;
+    const json = (await res.json()) as T & { type?: unknown; features?: unknown };
+    if (json?.type !== 'FeatureCollection' || !Array.isArray(json.features)) return null;
+    const valid = json.features.every(f => f?.type === 'Feature' && f.properties && f.geometry && geometries.includes(f.geometry.type) && Array.isArray(f.geometry.coordinates));
+    return valid ? json : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 export async function loadSiteData(): Promise<SiteData> {
   const [buildings, roads, zones, stations, waterways] = await Promise.all([
-    getJSON<BuildingFC>('buildings.geojson'),
-    getJSON<RoadFC>('roads.geojson'),
-    getJSON<ZoneFC>('zones.geojson'),
-    getJSON<StationFC>('stations.geojson'),
-    getJSON<WaterwayFC>('waterways.geojson'),
+    getJSON<BuildingFC>('buildings.geojson', ['Polygon', 'MultiPolygon']),
+    getJSON<RoadFC>('roads.geojson', ['LineString']),
+    getJSON<ZoneFC>('zones.geojson', ['Polygon', 'MultiPolygon']),
+    getJSON<StationFC>('stations.geojson', ['Point']),
+    getJSON<WaterwayFC>('waterways.geojson', ['LineString', 'Polygon', 'MultiPolygon']),
   ]);
   if (buildings) buildings.features.forEach((f: Feature, i) => (f.id = i + 1));
   if (roads) roads.features.forEach((f: Feature, i) => (f.id = i + 1));

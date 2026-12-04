@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-04T13:29:15.146Z",
+  "base": "https://maddy824.github.io/bangkok-plot-envelope/",
+  "gpu": "real",
+  "cpuThrottle": 4,
+  "chromeArgs": [],
+  "results": [
+    {
+      "run": 1,
+      "mapMs": 1281,
+      "envelopeMs": 406,
+      "orbitP95Ms": 16.8,
+      "orbitMeanMs": 16.8,
+      "frames": 357,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 169,
+      "hugeLongestTaskMs": 61,
+      "hugeLongTasks": 2,
+      "hugeLongTaskTotalMs": 122,
+      "hugeWindowMs": 1811,
+      "hugeFrames": 64,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 2,
+      "mapMs": 1763,
+      "envelopeMs": 394,
+      "orbitP95Ms": 16.8,
+      "orbitMeanMs": 16.7,
+      "frames": 360,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 136,
+      "hugeLongestTaskMs": 55,
+      "hugeLongTasks": 1,
+      "hugeLongTaskTotalMs": 55,
+      "hugeWindowMs": 1815,
+      "hugeFrames": 64,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 3,
+      "mapMs": 1220,
+      "envelopeMs": 403,
+      "orbitP95Ms": 16.7,
+      "orbitMeanMs": 16.7,
+      "frames": 360,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 153,
+      "hugeLongestTaskMs": 57,
+      "hugeLongTasks": 2,
+      "hugeLongTaskTotalMs": 108,
+      "hugeWindowMs": 1816,
+      "hugeFrames": 68,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    }
+  ]
+}
