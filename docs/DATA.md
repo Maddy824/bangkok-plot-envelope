@@ -6,7 +6,8 @@ Nothing is fetched from OSM or BMA at runtime.
 - **Area:** S 13.715, W 100.550, N 13.750, E 100.600, about 5.4 × 3.9 km of central Sukhumvit
   (Asok, Phrom Phong, Thong Lo, Ekkamai, Sukhumvit 22–24, Khlong Toei, Rama IV). Features crossing the
   edge are kept whole, so geometry extends a little past the box.
-- **Retrieved:** 2026-12-04. OSM came from Overpass (whole box in one query).
+- **Retrieved:** 2026-12-04. OSM came from Overpass (whole box in one query; waterways in a second
+  query with the same endpoints, retries and fallbacks).
 - **Coordinates:** WGS84 lon/lat, rounded to 6 decimals (about 0.1 m). Polygon outer rings are
   counter-clockwise and holes clockwise (RFC 7946).
 - **Metric work** (areas, distances) uses a local equirectangular projection centred on the box. The
@@ -48,7 +49,8 @@ The script also writes `public/data/stats.json`, which holds all counts and matc
 | `roads.geojson` | 4,097 | 1.22 MB | 172 KB |
 | `zones.geojson` | 33 | 126 KB | 30 KB |
 | `stations.geojson` | 24 | 3 KB | 0.5 KB |
-| **Total** | | **6.31 MB** | **796 KB** |
+| `waterways.geojson` | 109 | 178 KB | 37 KB |
+| **Total** | | **6.49 MB** | **833 KB** |
 
 The total is well under the 4 MB gzipped budget, so no buildings were dropped for size.
 
@@ -329,6 +331,84 @@ Only points inside the box are kept.
 - **Platforms carry no name and no line.**
 - **Not all platforms are in OSM.** Elevated BTS platforms are mapped as areas or lines only in
   places.
+
+---
+
+## `waterways.geojson`
+
+For the waterway setback of MR55 ข้อ 42 (3 m from a public waterway under 10 m wide, 6 m from one
+10 m or wider, 12 m from a lake or the sea, measured from the waterway boundary). FeatureCollection of
+`LineString` (centrelines) and `Polygon` (water areas) features.
+
+```ts
+{ id: string      // 'osm-<wayid>', or 'osm-r<relid>' for a multipolygon relation
+                  // ('osm-r<relid>-<i>' if it has several outer rings)
+  name: string    // OSM name, else name:th, else name:en, else ''
+  kind: 'river' | 'canal' | 'stream' | 'drain' | 'ditch'   // LineString: OSM waterway tag
+      | 'water'                                           // Polygon: water area
+  width: number   // m. LineString: OSM width or the default below. Polygon: 0 (the area is the boundary)
+  wsrc: 'osm' | 'default'   // Polygons are always 'osm'
+  covered: boolean }        // LineString: culverted / covered / underground. Polygon: false
+```
+
+**Lines:** OSM ways with `waterway` = river, canal, stream, drain or ditch, kept whole (not clipped).
+- **Width:** OSM `width` ("12", "12 m", "12,5"); feet, ranges and junk fall back to the default.
+- **`covered`** is true when `tunnel=culvert`, `tunnel=yes`, `covered=yes` or `layer < 0`. Covered
+  ways are kept so the UI can show them; whether ข้อ 42 applies to a culverted khlong is a legal
+  question the engine has to decide (and flag).
+
+Default widths when OSM has no `width` (**assumptions, not measurements**):
+
+| kind | Default | ข้อ 42 setback that follows |
+|---|---:|---:|
+| river | 50 m | 6 m |
+| canal | 10 m | 6 m |
+| stream | 5 m | 3 m |
+| drain | 3 m | 3 m |
+| ditch | 2 m | 3 m |
+
+**Polygons:** closed ways and `type=multipolygon` relations with `natural=water`,
+`waterway=riverbank`, or `water` = river, canal, pond, lake or reservoir. Outer ways of a relation are
+not emitted twice. Skipped: polygons under 50 m² (net of holes; 2 dropped), swimming pools
+(`leisure=swimming_pool`, `water=swimming_pool|pool`; 0 found) and fountains / reflecting pools (0 found).
+
+**Licence:** ODbL 1.0, © OpenStreetMap contributors.
+
+**Contents** (109 features, from `stats.json` → `waterways`):
+
+| kind | Features |
+|---|---:|
+| canal | 39 |
+| ditch | 21 |
+| drain | 13 |
+| river | 1 |
+| stream | 0 |
+| water (polygons) | 35 |
+
+- **Width source:** 0 of 74 lines have an OSM `width`; all 74 use the default.
+- **Covered:** 20 of 74 lines (8 canal, 10 ditch, 1 drain, 1 river).
+- **Named lines:** 32 of 74. Khlongs found: คลองแสนแสบ (Khlong Saen Saep, 6 ways along the north
+  edge, plus a 57,000 m² water polygon for its channel), คลองไผ่สิงโต (Khlong Phai Singto, 6 ways, 3
+  covered), คลองตัน (Khlong Tan), คลองบางกะปิ (Khlong Bang Kapi), คลองสามเสน (Khlong Sam Sen), คลองหัวลำโพง
+  (Khlong Hua Lamphong), คลองบางมะเขือ, คลองคู่ข้างโรงพยาบาลรถไฟมักกะสัน, ลำรางเลียบทางรถไฟสายช่องนนทรี and
+  คูน้ำซอยสวัสดี (Soi Sawatdi ditch, 10 ways). **No way named คลองเตย (Khlong Toei)** is in the box; the
+  canal of that name runs south of 13.715 N.
+- **Named water areas:** บึงยาสูบ (Benjakitti park lake, ~125,000 m²), บึงรับน้ำหลัก and บึงรับน้ำที่ 2
+  (retention ponds), and two small treatment ponds.
+
+**Known weaknesses:**
+- **Widths are all assumed.** No line in the box has an OSM `width`, so every centreline width is the
+  kind default. The 10 m canal default sits exactly on the ข้อ 42 threshold, so it always gives the
+  stricter 6 m. Where a water polygon exists (Saen Saep, Benjakitti) its edge is the better boundary.
+- **Mis-tagged kinds.** คลองบางมะเขือ has one way tagged `waterway=river`, so it gets the 50 m river
+  default (and it is covered). Khlongs tagged `ditch` or `drain` get 2–3 m.
+- **The boundary is approximate.** For lines, the boundary is centreline ± width/2, which depends on the
+  assumed width. OSM centrelines can be a few metres off.
+- **"Public" is not in OSM.** Private drains and estate ponds are included; the user must confirm that a
+  waterway is public before the setback applies.
+- **Lake vs. pond is lost.** All polygons are `kind: 'water'`; the 12 m lake rule needs a judgement
+  (the box has no sea and no lake in the legal sense beyond the Benjakitti ponds).
+- **Covered khlongs are mapped unevenly.** Some culverts are tagged, others are simply missing.
 
 ---
 
