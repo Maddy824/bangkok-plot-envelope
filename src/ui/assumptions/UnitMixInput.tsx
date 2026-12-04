@@ -1,3 +1,4 @@
+import { selectableConcept } from '../schemeOptions';
 // Unit mix (residential types that count units from a mix): rows of name, size and share, presets, a live
 // share total, and the units and parking each scheme gets from it. Each valid edit is applied at once;
 // an invalid one is refused with a reason and the last valid mix stays in use.
@@ -186,7 +187,7 @@ function MixEditor({ noun }: { noun: string }) {
 
 /** Units and required parking per scheme, from the latest result (so it follows the mix live). */
 function SchemeOutcome({ noun, rooms }: { noun: string; rooms?: boolean }) {
-  const designs = useApp((s) => s.result?.designs) ?? [];
+  const designs = (useApp((s) => s.result?.designs) ?? []).filter(selectableConcept);
   const busy = useApp((s) => s.resultVersion < s.inputVersion);
   if (!designs.length) return null;
   return (
@@ -225,7 +226,7 @@ function OutcomeRow({ d, rooms }: { d: Design; rooms?: boolean }) {
     <tr data-testid={`mix-outcome-${d.id}`} data-parking={d.parkingRequired} data-units={d.units}>
       <td>
         <span className="font-medium">{d.id}</span>
-        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.id === 'C' ? 'Garden low-rise' : d.id === 'B' ? (d.feasible ? 'Tower' : 'Conditional tower') : 'Mid-rise'}</span>
+        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.id === 'C' ? 'Garden low-rise' : d.id === 'B' ? (d.feasible ? 'Tower' : 'Conditional tower') : d.feasible ? 'Mid-rise' : 'Mid-rise (does not fit)'}</span>
       </td>
       <td className="r">{n0(d.units)}</td>
       {!rooms && <td className="r">{n0(big)}</td>}

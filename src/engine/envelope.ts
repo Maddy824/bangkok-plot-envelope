@@ -20,7 +20,7 @@ import earcut from 'earcut';
 import type { Binding, EdgeInfo, Envelope, Face, Ring, Tier, XY, XYZ } from './types';
 import { ringArea } from './polygon';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
-import { edgeDistances, roadSetbackStretches, setbackFootprintByStretch, type Regime, type SetbackOpts } from './setbacks';
+import { edgeDistances, roadSetbackStretches, setbackStretches, setbackFootprintByStretch, type Regime, type SetbackOpts } from './setbacks';
 import { type Governance, type Lin, planeLin, ceilingAt, clipHalf, bigBox } from './heightPlane';
 import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea } from './clip';
 import type { Paths64 } from 'clipper2-ts';
@@ -184,14 +184,14 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   let levels = tierLevels(regime, provisionalCap, opts, roadStep);
   // A tall building must obey R14 at its ground plate too, not just above 8 m.
   const roadOnly = {...opts, disabledRules: [...opts.disabledRules,'R21','R22','R23']};
-  const tallRoadMask = roadStep ? multiToPaths(setbackFootprintByStretch(ring,ctx.edges,edgeDistances(ctx.edges,'lowrise',9,roadOnly,true),'lowrise',roadOnly,true)) : null;
+  const tallRoadMask = roadStep ? multiToPaths(setbackFootprintByStretch(ring,ctx.edges,edgeDistances(ctx.edges,'lowrise',9,roadOnly,true),'lowrise',roadOnly,true,9)) : null;
   const footprints: Ring[][][] = [];
   const tierDistances: number[][] = [];
   let waterLossM2 = 0;
   for (let k = 0; k < levels.length; k++) {
     const d = edgeDistances(ctx.edges, regime, levels[k], opts);
     tierDistances.push(d);
-    let F = setbackFootprintByStretch(ring,ctx.edges,d,regime,opts,regime === 'highrise' || levels[k] > RULES.R14.params.smallHeightM);
+    let F = setbackFootprintByStretch(ring,ctx.edges,d,regime,opts,regime === 'highrise' || levels[k] > RULES.R14.params.smallHeightM,levels[k]);
     if (ctx.water?.length) {
       const before = multiArea(F);
       F = pathsToMulti(difference(multiToPaths(F), ctx.water));
@@ -265,9 +265,12 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   // edge -> rule for walls on the setback line
   const edgeRule = ctx.edges.map((e, i) => {
     if (regime === 'highrise' && ruleEnabled(opts, 'R23')) return 'R23';
-    if (e.roadId) return 'R14';
+    if (roadSetbackStretches(e,true).some(s=>s.road)) return 'R14';
     return opts.blankWallEdges.includes(i) ? 'R22' : 'R21';
   });
+  const variableEdges = ctx.edges.map(e=>roadSetbackStretches(e,true).length>1);
+  const wallStretches = tiers.map(t=>ctx.edges.map((e,i)=>variableEdges[i]
+    ? setbackStretches(e,i,regime,t.zTo,opts,regime==='highrise'||t.zTo>RULES.R14.params.smallHeightM) : []));
   const wallRule = (a: XY, b: XY, top: number): string | null => {
     const m: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const n = ring.length;
@@ -278,6 +281,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
     for (let i = 0; i < n; i++) {
       const p = ring[i];
       const q = ring[(i + 1) % n];
+      if (variableEdges[i]) continue;
       const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
       const off = ((q[0] - p[0]) * (m[1] - p[1]) - (q[1] - p[1]) * (m[0] - p[0])) / L;
       if (Math.abs(off - d[i]) < bd) {
@@ -285,15 +289,18 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         best = edgeRule[i];
       }
     }
-    if (!best && ruleEnabled(opts,'R14')) {
+    if (!best) {
       for (let i=0;i<ctx.edges.length;i++) {
         const e=ctx.edges[i];
-        if ((e.frontageSpans?.length ?? 0)<2) continue;
-        const ss=roadSetbackStretches(e,regime==='highrise'||top>RULES.R14.params.smallHeightM);
+        const ss=wallStretches[Math.max(0,k)][i];
+        if (ss.length<2) continue;
         const p=ring[i], q=ring[(i+1)%n], ux=(q[0]-p[0])/e.lengthM, uy=(q[1]-p[1])/e.lengthM;
         const along=(m[0]-p[0])*ux+(m[1]-p[1])*uy, off=(m[1]-p[1])*ux-(m[0]-p[0])*uy;
-        if (ss.some(s=>along>=s.fromM-0.05&&along<=s.toM+0.05&&Math.abs(off-s.requiredM)<0.05)) return 'R14';
-        if (ss.some((s,j)=>j>0 && Math.abs(along-s.fromM)<0.05 && off>=Math.min(s.requiredM,ss[j-1].requiredM)-0.05 && off<=Math.max(s.requiredM,ss[j-1].requiredM)+0.05)) return 'R14';
+        const hit=ss.find(s=>along>=s.fromM-0.05&&along<=s.toM+0.05&&Math.abs(off-s.requiredM)<0.05);
+        const rule = (s: typeof ss[number]) => edgeRule[i]==='R23' ? 'R23' : s.road ? 'R14' : opts.blankWallEdges.includes(i) ? 'R22' : 'R21';
+        if (hit) return rule(hit);
+        const step=ss.findIndex((s,j)=>j>0 && Math.abs(along-s.fromM)<0.05 && off>=Math.min(s.requiredM,ss[j-1].requiredM)-0.05 && off<=Math.max(s.requiredM,ss[j-1].requiredM)+0.05);
+        if (step>0) return rule(ss[step].requiredM>=ss[step-1].requiredM ? ss[step] : ss[step-1]);
       }
     }
     if (!best && regime === 'highrise' && ctx.roadForbidden?.length && ruleEnabled(opts, 'R23') && distToPaths(m, ctx.roadForbidden) < 0.05) return 'R23';

@@ -4,13 +4,14 @@ import type { Design, LimitRow, LimitsResult, SiteInput, SiteResult } from './ty
 import { RULES } from './rules';
 import { buildingTypeOf } from './buildingType';
 import { computeSite } from './index';
+import { hasUsableMassing } from './designStatus';
 
 const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
-/** Best feasible design, else best design overall. */
+/** Best feasible design, else best usable conditional massing. */
 export function bestDesign(designs: Design[], metric: 'gfaM2' | 'farAreaM2' = 'gfaM2'): { design: Design | null; feasible: boolean } {
   const f = designs.filter((d) => d.feasible);
-  const pool = f.length ? f : designs;
+  const pool = f.length ? f : designs.filter(hasUsableMassing);
   const design = pool.reduce<Design | null>((a, b) => (!a || b[metric] > a[metric] ? b : a), null);
   return { design, feasible: f.length > 0 };
 }
@@ -50,7 +51,7 @@ export function computeLimits(input: SiteInput): LimitsResult {
   const baseArea = b.design?.farAreaM2 ?? 0;
   const regime: 'lowrise' | 'highrise' = b.design?.isHighRise ? 'highrise' : 'lowrise';
   const baseVol = base.envelopes[regime].volumeM3;
-  const which = b.feasible ? 'best feasible design' : 'best design (none is feasible as drawn)';
+  const which = b.feasible ? 'best feasible design' : 'best usable design (none is feasible as drawn)';
   const regimeWord = regime === 'highrise' ? 'high-rise' : 'low-rise';
 
   const rows: LimitRow[] = candidates(input, base).map((id) => {

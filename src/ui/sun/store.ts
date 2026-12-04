@@ -1,3 +1,4 @@
+import { selectableConcept } from '../schemeOptions';
 // Sun study state, kept apart from the main store. The controller watches both stores and sends the
 // study to the sun worker: 'now' (shadows and numbers at the chosen moment) on any change, 'day'
 // (sun hours over the date) only when the date, plot or scheme changes. Latest wins; stale replies
@@ -133,7 +134,7 @@ export function startSunController(): void {
       lastResult = r;
       resultId += 1;
     }
-    const design = r.designs.find((d) => d.id === a.design) ?? null;
+    const design = r.designs.find(d=>d.id===a.design && selectableConcept(d)) ?? null;
     const env = r.envelopes ? r.envelopes[a.regime] : null;
     const useEnvelope = !s.schemeShown || !design;
     const envelopeFaces = useEnvelope && env && !env.empty ? env.faces : useEnvelope ? [] : null;

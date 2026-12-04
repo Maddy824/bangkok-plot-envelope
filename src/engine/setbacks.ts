@@ -31,21 +31,27 @@ export interface EdgeRoad {
   frontageSpans?: FrontageSpan[];
 }
 
-/** Distance brackets for each measured stretch. A single mapped stretch retains
- * the existing whole-edge interpretation; adjoining width changes are local. */
-export function roadSetbackStretches(e: EdgeRoad, tall: boolean): { fromM: number; toM: number; requiredM: number }[] {
+/** Partition a road-labelled edge into measured road stretches and uncovered
+ * neighbouring land. A manual override changes detection, not the measured
+ * extent. Legacy callers without span data supply a whole-edge frontage. */
+export interface SetbackStretch {
+  fromM: number;
+  toM: number;
+  requiredM: number;
+  road: boolean;
+}
+export function roadSetbackStretches(e: EdgeRoad, tall: boolean): SetbackStretch[] {
   if (e.widthM === null || e.centerlineDistM === null) return [];
-  const fallback = roadSetback(e.widthM, e.centerlineDistM, tall);
   const length = e.lengthM ?? 0;
   const spans = e.frontageSpans ?? [];
-  if (spans.length < 2) return [{ fromM: 0, toM: length, requiredM: fallback }];
+  if (!spans.length) return [{ fromM: 0, toM: length, requiredM: e.frontageSpans === undefined ? roadSetback(e.widthM,e.centerlineDistM,tall) : 0, road:e.frontageSpans === undefined }];
   const points = [...new Set([0, length, ...spans.flatMap(s => [s.fromM, s.toM])])].sort((a,b)=>a-b);
   return points.slice(1).flatMap((toM,i) => {
     const fromM = points[i];
     if (toM - fromM < 1e-6) return [];
     const mid = (fromM + toM) / 2;
     const covering = spans.filter(s => s.fromM <= mid && s.toM >= mid);
-    return [{ fromM, toM, requiredM: covering.length ? Math.max(...covering.map(s => roadSetback(s.widthM, s.distanceM ?? e.centerlineDistM!, tall))) : fallback }];
+    return [{ fromM, toM, requiredM: covering.length ? Math.max(...covering.map(s => roadSetback(s.widthM, s.distanceM ?? e.centerlineDistM!, tall))) : 0, road: covering.length > 0 }];
   });
 }
 
@@ -54,32 +60,26 @@ export interface SetbackOpts {
   blankWallEdges: number[];
 }
 
-/**
- * Required distance for each edge, for the part of the building whose top is at zTop.
- * Low-rise: R14 on road edges; R21 (2 m ≤ 9 m, 3 m above) or R22 blank walls (1 m ≤ 15 m, 2 m above).
- * High-rise: ≥6 m from the actual road boundary and drawn plot boundary (R23), at all heights.
- */
+function neighbourDistance(i: number, zTop: number, opts: SetbackOpts): number {
+  const r21 = RULES.R21.params, r22 = RULES.R22.params;
+  return opts.blankWallEdges.includes(i)
+    ? ruleEnabled(opts,'R22') ? (zTop <= r22.lowM ? r22.lowSetback : r22.highSetback) : 0
+    : ruleEnabled(opts,'R21') ? (zTop <= r21.lowM ? r21.lowSetback : r21.midSetback) : 0;
+}
+
+/** Actual per-stretch distances, including unfronted land and the R23 minimum. */
+export function setbackStretches(e: EdgeRoad, i: number, regime: Regime, zTop: number, opts: SetbackOpts, tall: boolean): SetbackStretch[] {
+  const s = roadSetbackStretches(e,tall);
+  const highMin = regime === 'highrise' && ruleEnabled(opts,'R23')
+    ? RULES.R23.params.setbackM + Math.max(0,(e.widthM ?? 0)/2-(e.centerlineDistM ?? 0)) : 0;
+  const side = neighbourDistance(i,zTop,opts);
+  if (!s.length) return [{fromM:0,toM:e.lengthM ?? 0,road:false,requiredM:Math.max(highMin,side)}];
+  return s.map(st=>({...st,requiredM:Math.max(highMin,st.road ? ruleEnabled(opts,'R14') ? st.requiredM : 0 : side)}));
+}
+
+/** Maximum required distance on each edge, for summary and uniform base. */
 export function edgeDistances(edges: EdgeRoad[], regime: Regime, zTop: number, opts: SetbackOpts, tallBuilding = regime === 'highrise' || zTop > RULES.R14.params.smallHeightM): number[] {
-  const r21 = RULES.R21.params;
-  const r22 = RULES.R22.params;
-  return edges.map((e, i) => {
-    let d: number;
-    if (e.roadId !== null && e.widthM !== null && e.centerlineDistM !== null) {
-      d = !ruleEnabled(opts, 'R14') ? 0 : (e.frontageSpans?.length ?? 0) > 1
-        ? Math.max(...roadSetbackStretches(e, tallBuilding).map(s=>s.requiredM))
-        : roadSetback(e.widthM,e.centerlineDistM,tallBuilding);
-    } else if (opts.blankWallEdges.includes(i)) {
-      d = ruleEnabled(opts, 'R22') ? (zTop <= r22.lowM ? r22.lowSetback : r22.highSetback) : 0;
-    } else {
-      d = ruleEnabled(opts, 'R21') ? (zTop <= r21.lowM ? r21.lowSetback : r21.midSetback) : 0;
-    }
-    if (regime === 'highrise' && ruleEnabled(opts, 'R23')) {
-      const overlap = e.roadId !== null && e.widthM !== null && e.centerlineDistM !== null
-        ? Math.max(0, e.widthM / 2 - e.centerlineDistM) : 0;
-      d = Math.max(d, RULES.R23.params.setbackM + overlap);
-    }
-    return d;
-  });
+  return edges.map((e,i)=>Math.max(...setbackStretches(e,i,regime,zTop,opts,tallBuilding).map(s=>s.requiredM)));
 }
 
 const sub = (a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]];
@@ -144,9 +144,8 @@ export function setbackFootprint(ring: Ring, d: number[]): Ring[][] {
   return pathsToMulti(difference([toPath(ring)], union(zones)));
 }
 
-/** R14 variable-width edges keep their uniform minimum setback (mitred at plot
- * corners) plus the extra inset on each measured interval, without extending
- * the wide-road bracket along the neighbouring narrow stretch. */
+/** Variable setbacks keep the uniform minimum (mitred at plot corners) plus
+ * the extra inset on each measured road or neighbouring-land interval. */
 export function stretchStrip(ring: Ring, i: number, fromM: number, toM: number, d: number): Ring {
   const a = ring[i], b = ring[(i + 1) % ring.length];
   const length = Math.hypot(b[0]-a[0], b[1]-a[1]);
@@ -156,16 +155,14 @@ export function stretchStrip(ring: Ring, i: number, fromM: number, toM: number, 
   return [p,q,add(q,mul(normal,d)),add(p,mul(normal,d))];
 }
 
-export function setbackFootprintByStretch(ring: Ring, edges: EdgeRoad[], d: number[], regime: Regime, opts: SetbackOpts, tall: boolean): Ring[][] {
-  if (!ruleEnabled(opts,'R14')) return setbackFootprint(ring,d);
+export function setbackFootprintByStretch(ring: Ring, edges: EdgeRoad[], d: number[], regime: Regime, opts: SetbackOpts, tall: boolean, zTop: number): Ring[][] {
   const base = [...d];
   const extra: Paths64 = [];
   for (let i=0;i<edges.length;i++) {
-    const e = edges[i], stretches = roadSetbackStretches(e,tall);
+    const stretches = setbackStretches(edges[i],i,regime,zTop,opts,tall);
     if (stretches.length < 2) continue;
-    const highMin = regime === 'highrise' && ruleEnabled(opts,'R23') ? RULES.R23.params.setbackM + Math.max(0,e.widthM!/2-e.centerlineDistM!) : 0;
-    const min = Math.max(highMin, Math.min(...stretches.map(s=>s.requiredM)));
-    if (min >= d[i] - 1e-9) continue;
+    const min = Math.min(...stretches.map(s=>s.requiredM));
+    if (min >= d[i]-1e-9) continue;
     base[i] = min;
     for (const s of stretches) if (s.requiredM > min) extra.push(toPath(stretchStrip(ring,i,s.fromM,s.toM,s.requiredM)));
   }

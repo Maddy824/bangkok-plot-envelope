@@ -4,6 +4,7 @@
 // in a worker (src/worker): at most one request in flight, only the latest waiting input is kept,
 // and a result is applied only if it is newer than the one shown, so the plot never rolls back.
 import { create } from 'zustand';
+import { restoredDesign } from './ui/schemeOptions';
 import type { BuildingType, LngLat, SiteInput, SiteResult, UnitMixEntry } from './engine';
 import { siteChannel, Superseded, warmUp } from './worker/client';
 import type { SiteData } from './data/load';
@@ -110,8 +111,8 @@ export const useApp = create<AppState>((set, get) => {
         if (v <= get().resultVersion) return;
         const result = import.meta.env.DEV && devMock && value.result.issues.some(i => i.code === 'engine-pending') ? devMock(value.input) : value.result;
         const selected = get().design;
-        const design = result.designs.length && !result.designs.some(d=>d.id===selected) ? 'A' : selected;
-        set({ ...value, result, design, ...(design !== selected ? {regime:'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
+        const design = restoredDesign(result.designs,selected);
+        set({ ...value, result, design, ...(design !== selected ? {regime:result.designs.find(d=>d.id===design)?.isHighRise ? 'highrise' as const : 'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
       },
       (err) => {
         if (err instanceof Superseded || v <= get().resultVersion) return;

@@ -85,7 +85,13 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
     if (r.line.length < 2 || r.privateLane) continue;
     const fr = edges.filter((e) => e.roadId === r.id || e.frontageSpans?.some(s => s.roadId === r.id));
     if (fr.length) {
-      const e = fr.reduce((a, b) => (b.lengthM > a.lengthM ? b : a));
+      // A bend can front two equally long sides. Anchor ties by geometry,
+      // not the first edge in the ring's winding/start order.
+      const e = fr.reduce((a,b) => {
+        if (Math.abs(b.lengthM-a.lengthM)>1e-6) return b.lengthM>a.lengthM ? b : a;
+        const p=ring[a.index], q=ring[b.index];
+        return q[0]<p[0] || (q[0]===p[0] && q[1]<p[1]) ? b : a;
+      });
       const a = ring[e.index];
       const b = ring[(e.index + 1) % n];
       out.push(make(r, nearestSegment([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], r.line).i, true));
@@ -220,8 +226,14 @@ export function governing(ring: Ring, planes: Plane[], opts: { disabledRules: st
       const f: Lin = { a: b.nx - a.nx, b: b.ny - a.ny, c: b.s0 - b.widthM / 2 - (a.s0 - a.widthM / 2) };
       if (Math.abs(f.a) < 1e-8 && Math.abs(f.b) < 1e-8 && Math.abs(f.c) < 1e-6) {
         // Equal near-boundary fields: ties take the lower height; equal heights take one ID.
-        const ha = planeHeight(gov(a), ring[0]), hb = planeHeight(gov(b), ring[0]);
-        if (ha > hb + 1e-6 || (Math.abs(ha - hb) <= 1e-6 && a.roadId > b.roadId)) { region = []; break; }
+        const ha = planeLin(gov(a)), hb = planeLin(gov(b));
+        const lower = { a: hb.a - ha.a, b: hb.b - ha.b, c: hb.c - ha.c };
+        if (Math.abs(lower.a) < 1e-8 && Math.abs(lower.b) < 1e-8 && Math.abs(lower.c) < 1e-6) {
+          if (a.roadId > b.roadId) { region = []; break; }
+        } else {
+          region = clipHalf(region, lower);
+          if (a.roadId < b.roadId) lines.push(lower);
+        }
         continue;
       }
       region = clipHalf(region, f);
