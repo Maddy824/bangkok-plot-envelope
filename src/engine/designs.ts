@@ -1,13 +1,15 @@
 // Two concept designs, discrete floors (ASSUMPTIONS), each checked against the rules.
-// A: mid-rise below 23 m (low-rise regime). B: tower on podium (high-rise regime).
-import type { BuildingType, Check, Design, EdgeInfo, Floor, FloorUse, Ring, SiteOptions, Totals, XY } from './types';
+// A: mid-rise, roof deck under 23 m (low-rise regime). B: tower on podium (high-rise regime).
+// Plates are cut from the envelope region at each floor (massing.ts); several variants are tried per design.
+import type { Binding, BuildingType, Check, Design, EdgeInfo, Floor, FloorUse, Ring, SiteOptions, Totals, XY } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
 import type { EnvModel } from './envelope';
 import { edgeDistances, type Regime } from './setbacks';
-import { largestRect, trimRect, candidateAngles, makeRect, type RectFit } from './rect';
+import { candidateAngles, largestRect } from './rect';
 import { distToSegment } from './polygon';
-import { multiToPaths, difference, intersect, pathsToMulti, toPath, multiArea } from './clip';
-import { planeAt, planeHeight, type Plane } from './heightPlane';
+import { multiToPaths, multiArea } from './clip';
+import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
+import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
 import type { Governance } from './heightPlane';
 
@@ -28,32 +30,6 @@ export interface DesignContext {
 }
 
 const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-
-interface Plate {
-  use: FloorUse;
-  height: number;
-  rect: RectFit;
-}
-
-function stack(plates: Plate[]): Floor[] {
-  let z = 0;
-  return plates.map((p, i) => {
-    const f: Floor = { index: i, use: p.use, zBottom: z, zTop: z + p.height, polygons: [[p.rect.ring]], areaM2: p.rect.area };
-    z += p.height;
-    return f;
-  });
-}
-
-function rectInside(r: RectFit, region: Ring[][]): boolean {
-  if (!region.length) return false;
-  const out = pathsToMulti(difference([toPath(r.ring)], multiToPaths(region)), 0);
-  let a = 0;
-  for (const poly of out) for (const ring of poly) for (let i = 0; i < ring.length; i++) {
-    const p = ring[i], q = ring[(i + 1) % ring.length];
-    a += (p[0] * q[1] - q[0] * p[1]) / 2;
-  }
-  return a < 1e-3;
-}
 
 function parkingRequired(gfa: number, ctx: DesignContext): number {
   if (ctx.type !== 'condo' || !ruleEnabled(ctx.opts, 'R29')) return 0;
@@ -92,6 +68,14 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
     checks: [],
     feasible: false,
   };
+  d.heights = {
+    roofDeckM: roofDeck,
+    topM: height,
+    highRiseLineM: RULES.R19.params.highRiseM,
+    isHighRise: d.isHighRise,
+    heightPlaneMarginM: planeMargin(floors, ctx).margin,
+  };
+  d.farShareOfCap = d.far / ctx.totals.farCap;
   d.checks = [...extraChecks, ...checksFor(d, id === 'A' ? 'lowrise' : 'highrise', ctx)];
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
@@ -108,192 +92,315 @@ function assignParking(floors: Floor[], ctx: DesignContext, from: number) {
   }
 }
 
+type Paths = Paths64;
+
+interface Mask {
+  label: string;
+  /** null = the whole region; else plate = region ∩ keep − sub */
+  keep: Paths | null;
+  sub: Paths | null;
+  trimDir: XY;
+}
+
+const applyMask = (m: Mask, region: Paths): Paths => {
+  let p = m.keep ? inter(region, m.keep) : region;
+  if (m.sub) p = minus(p, m.sub);
+  return p;
+};
+
+function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor {
+  const polygons = pathsToMulti(p);
+  return { index, use, zBottom, zTop, polygons, areaM2: multiArea(polygons) };
+}
+
+/** Inward unit normal of the longest road edge (points from the road into the plot: "back"). */
+function inwardNormal(ctx: DesignContext): XY {
+  const n = ctx.ring.length;
+  let best: XY = [0, 1], L = -1;
+  for (const e of ctx.edges) {
+    if (!e.roadId) continue;
+    const p = ctx.ring[e.index], q = ctx.ring[(e.index + 1) % n];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (l > L) { L = l; best = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l]; }
+  }
+  return best;
+}
+
+function orientLabel(u: XY, back: XY): string {
+  const c = Math.abs(u[0] * back[0] + u[1] * back[1]);
+  if (c < Math.sin((10 * Math.PI) / 180)) return 'along the road';
+  if (c > Math.cos((10 * Math.PI) / 180)) return 'end-on to the road';
+  return `at ${fmt((Math.acos(c) * 180) / Math.PI)}° to the road normal`;
+}
+
+/** Plate masks for one region: whole region (if daylit), perimeter rings round a courtyard, bars and twin bars. */
+function masks(ctx: DesignContext, R0: Paths, depths: readonly number[], habitable: boolean, maxLen = Infinity): Mask[] {
+  const back = inwardNormal(ctx);
+  const out: Mask[] = [];
+  if (!R0.length) return out;
+  if (!habitable || daylightOK(R0)) out.push({ label: 'plate fills the allowed region', keep: null, sub: null, trimDir: back });
+  if (habitable) {
+    for (const w of [2 * MASSING.maxFacadeDistM, 1.5 * MASSING.maxFacadeDistM, MASSING.maxFacadeDistM]) {
+      const core = offsetPaths(R0, -w);
+      if (pathsArea(core) < 1) continue;
+      const court = opening(offsetPaths(R0, -w), MASSING.minCourtM / 2);
+      if (pathsArea(court) < 1) continue;
+      const plate = minus(R0, court);
+      if (daylightOK(plate)) { out.push({ label: `perimeter block ${fmt(w)} m deep round a courtyard`, keep: null, sub: court, trimDir: back }); break; }
+    }
+  }
+  const angs = candidateAngles(ctx.ring).slice(0, MASSING.maxAngles).flatMap((a) => [a, a + Math.PI / 2]);
+  for (const a of angs) {
+    const f = frameOf(a);
+    const [v0, v1] = extent(R0, f.v);
+    const backHigh = f.v[0] * back[0] + f.v[1] * back[1] > 0;
+    let lenWin: Paths | null = null;
+    if (isFinite(maxLen)) {
+      const [u0, u1] = extent(R0, f.u);
+      if (u1 - u0 > maxLen) { const m = (u0 + u1) / 2; lenWin = strip(ctx.ring, f.u, m - maxLen / 2, m + maxLen / 2); }
+    }
+    const o = orientLabel(f.u, back);
+    const bar = (s: Paths, label: string): Mask => ({ label, keep: lenWin ? inter(s, lenWin) : s, sub: null, trimDir: f.u });
+    for (const d of depths) {
+      if (v1 - v0 <= d + 0.5) {
+        out.push(bar(strip(ctx.ring, f.v, v0 - 1, v1 + 1), `bar ${fmt(v1 - v0, 1)} m deep ${o}`));
+        break;
+      }
+      const lo = strip(ctx.ring, f.v, v0, v0 + d);
+      const hi = strip(ctx.ring, f.v, v1 - d, v1);
+      out.push(bar(hi, `bar ${fmt(d)} m deep ${o}, ${backHigh ? 'at the back' : 'at the front'}`));
+      out.push(bar(lo, `bar ${fmt(d)} m deep ${o}, ${backHigh ? 'at the front' : 'at the back'}`));
+      out.push(bar(strip(ctx.ring, f.v, (v0 + v1 - d) / 2, (v0 + v1 + d) / 2), `bar ${fmt(d)} m deep ${o}, centred`));
+      if (habitable && v1 - v0 >= 2 * d + MASSING.minCourtM) out.push(bar(Clipper.union([...lo, ...hi], FillRule.NonZero), `twin bars ${fmt(d)} m deep ${o}, ${fmt(v1 - v0 - 2 * d)} m apart`));
+    }
+  }
+  return out;
+}
+
+const regionCache = (model: EnvModel) => {
+  const memo = new Map<number, Paths>();
+  return (z: number): Paths => {
+    const k = Math.round(z * 1000);
+    let r = memo.get(k);
+    if (!r) { r = multiToPaths(model.regionAt(z, z + ASSUMPTIONS.parapetM)); memo.set(k, r); }
+    return r;
+  };
+};
+
+/** No 'fail' check that the massing could change (R24 depends only on the road). */
+const massingOK = (d: Design) => d.floors.length > 0 && !d.checks.some((c) => c.status === 'fail' && c.ruleId !== 'R24');
+
+function pick(cands: (() => Design)[], tried: number): { d: Design; why: string | null } {
+  let first: Design | null = null;
+  for (const c of cands) {
+    const d = c();
+    if (!first) first = d;
+    if (massingOK(d)) { d.variantsTried = tried; return { d, why: null }; }
+  }
+  const d = first!;
+  d.variantsTried = tried;
+  const fails = d.checks.filter((c) => c.status === 'fail').map((c) => c.ruleId);
+  return { d, why: fails.length ? `no variant passes ${fails.join(', ')}` : null };
+}
+
+const osId = (ctx: DesignContext) => (ctx.type === 'office' ? 'R16' : 'R15');
+
 export function designA(ctx: DesignContext): Design {
-  const name = 'Mid-rise below 23 m';
+  const name = 'Mid-rise: roof deck under 23 m';
   const typ = ctx.type === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM;
   const resUse: FloorUse = ctx.type === 'office' ? 'office' : 'residential';
-  const angles = candidateAngles(ctx.ring);
-  const [minD, maxD] = ASSUMPTIONS.slabDepthM;
-  const hrLimit = ruleEnabled(ctx.opts, 'R19') ? RULES.R19.params.highRiseM : ctx.low.cap;
+  const hrOn = ruleEnabled(ctx.opts, 'R19');
+  const hrLimit = hrOn ? RULES.R19.params.highRiseM : ctx.low.cap;
   const xlLimit = ruleEnabled(ctx.opts, 'R20') ? RULES.R20.params.extraLargeM2 - 1 : Infinity;
   const osPct = ctx.totals.openSpacePctOfPlot / 100;
   const osr = ctx.totals.osrPct / 100;
-  let best: { n: number; rect: RectFit; gfa: number; limit: string } | null = null;
   let nMax = 0;
   while (ASSUMPTIONS.groundFloorM + (nMax + 1) * typ < hrLimit - 1e-9 && ASSUMPTIONS.groundFloorM + (nMax + 1) * typ <= ctx.low.cap + 1e-9) nMax++;
-  if (ASSUMPTIONS.groundFloorM >= hrLimit - 1e-9) nMax = -1;
-  const cache = new Map<string, RectFit | null>();
-  // tallest first; prune when even a plate filling the whole region could not beat the best
-  for (let n = nMax; n >= 0; n--) {
-    const deck = ASSUMPTIONS.groundFloorM + n * typ;
-    const region = ctx.low.regionAt(deck, deck + ASSUMPTIONS.parapetM);
-    const N = n + 1;
-    const lim: [number, string][] = [
-      [ctx.A * (1 - osPct), `open space (${ctx.type === 'office' ? 'R16' : 'R15'})`],
-      [ctx.A / (1 + osr * N), 'the OSR (R4–R5)'],
-      [ctx.totals.gfaCapM2 / N, 'the FAR cap (R3)'],
-      [xlLimit / N, 'the 10,000 m² extra-large threshold (R20)'],
-    ];
-    const regionA = multiArea(region);
-    const ub = N * Math.min(regionA, ...lim.map((l) => l[0]));
-    if (best && ub <= best.gfa + 1e-6) continue;
-    const key = `${ctx.low.tierAt(deck)}:${regionA.toFixed(3)}`;
-    let r = cache.get(key);
-    if (r === undefined) {
-      r = largestRect(region, angles, { minDepth: minD, maxDepth: maxD, maxLength: Infinity });
-      cache.set(key, r);
+  const R = regionCache(ctx.low);
+  const R0 = ASSUMPTIONS.groundFloorM < hrLimit - 1e-9 ? R(ASSUMPTIONS.groundFloorM) : [];
+  if (!R0.length) {
+    const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : 'No floor fits inside the low-rise setbacks and height plane.';
+    const d = finish('A', name, [], ctx, `No fit: ${why}`);
+    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: why };
+    d.variant = 'none';
+    d.variantsTried = 0;
+    return d;
+  }
+  const N = nMax + 1;
+  const lim: [number, string, string][] = [
+    [ctx.A * (1 - osPct), osId(ctx), `open space ≥ ${ctx.totals.openSpacePctOfPlot}% of the plot`],
+    [ctx.A / (1 + osr * N), 'R5', `OSR ≥ ${ctx.totals.osrPct}% of floor area`],
+    [ctx.totals.gfaCapM2 / N, 'R3', `the FAR cap`],
+    [xlLimit / N, 'R20', `the 10,000 m² extra-large threshold`],
+  ];
+  const [gMax, gRule, gText] = lim.reduce((a, b) => (b[0] < a[0] - 1e-9 ? b : a));
+  const ms = masks(ctx, R0, MASSING.barDepthsM, true);
+  type Cand = { m: Mask; g0: number; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number };
+  const cands: Cand[] = ms.map((m) => ({ m, g0: pathsArea(applyMask(m, R0)) }));
+  cands.sort((a, b) => b.g0 - a.g0);
+  let best = 0;
+  const done: Cand[] = [];
+  for (const c of cands) {
+    if (N * Math.min(c.g0, gMax) <= best + 1e-6 || done.length >= 10) continue;
+    const g = trimToArea(ctx.ring, applyMask(c.m, R0), c.m.trimDir, gMax, true);
+    const floors: Floor[] = [];
+    let z = 0;
+    for (let i = 0; i < N; i++) {
+      const h = i === 0 ? ASSUMPTIONS.groundFloorM : typ;
+      const p = i === 0 ? g : inter(g, R(z + h));
+      const f = toFloor(i, i === 0 ? 'lobby' : resUse, z, z + h, p);
+      if (i > 0 && f.areaM2 < MASSING.minPlateM2) { c.dropped = N - i; break; }
+      if (i === 0 && f.areaM2 <= 0) break;
+      floors.push(f);
+      z += h;
     }
-    if (!r) continue;
-    lim.unshift([r.area, 'the largest slab that fits the setbacks and height plane']);
-    const [maxF, limit] = lim.reduce((a, b) => (b[0] < a[0] - 1e-9 ? b : a));
-    const rr = trimRect(r, maxF);
-    const gfa = N * rr.area;
-    if (rr.area > 0 && (!best || gfa > best.gfa + 1e-6 || (Math.abs(gfa - best.gfa) <= 1e-6 && n < best.n))) best = { n, rect: rr, gfa, limit };
+    c.floors = floors;
+    c.gfa = floors.reduce((s, f) => s + f.areaM2, 0);
+    c.trimmed = pathsArea(applyMask(c.m, R0)) > gMax + 1;
+    best = Math.max(best, c.gfa);
+    done.push(c);
   }
-  if (!best) {
-    const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : `No ${minD}–${maxD} m deep slab fits inside the low-rise setbacks and height plane.`;
-    return finish('A', name, [], ctx, `No fit: ${why}`);
+  done.sort((a, b) => b.gfa! - a.gfa!);
+  const build = (c: Cand) => () => {
+    const floors = c.floors!.map((f) => ({ ...f }));
+    if (ctx.type === 'condo') assignParking(floors, ctx, 1);
+    const n = floors.length;
+    const deck = floors[n - 1].zTop;
+    const gfa = c.gfa!;
+    const d = finish('A', name, floors, ctx, '');
+    let binding: Binding;
+    if (gfa >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `Floor area ${fmt(gfa)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
+    else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys; more storeys would cross the 23.00 m roof-deck line (R19).` };
+    else if (c.dropped) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
+    else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
+    else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
+    const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : `plates limited by the setbacks and height plane`;
+    d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, under the height plane (R17); ${plateNote}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
+    d.binding = binding;
+    d.variant = c.m.label;
+    return d;
+  };
+  if (!done.length || !done[0].floors!.length) {
+    const d = finish('A', name, [], ctx, 'No fit: no plate fits inside the low-rise setbacks and height plane.');
+    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate of ${fmt(MASSING.minPlateM2)} m² fits.` };
+    d.variant = 'none';
+    d.variantsTried = ms.length;
+    return d;
   }
-  const plates: Plate[] = [{ use: 'lobby', height: ASSUMPTIONS.groundFloorM, rect: best.rect }];
-  for (let i = 0; i < best.n; i++) plates.push({ use: resUse, height: typ, rect: best.rect });
-  const floors = stack(plates);
-  if (ctx.type === 'condo') assignParking(floors, ctx, 1);
-  const N = floors.length;
-  const deck = floors[N - 1].zTop;
-  const summary = `${N} storeys of a ${fmt(best.rect.depth, 1)} × ${fmt(best.rect.length, 1)} m slab, roof deck ${fmt(deck, 1)} m (below the 23 m high-rise line, R19); plate limited by ${best.limit}; reaches FAR ${fmt(best.gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
-  return finish('A', name, floors, ctx, summary);
+  const { d, why } = pick(done.filter((c) => c.floors!.length).map(build), ms.length);
+  if (why) d.summary += ` Best variant shown; ${why}.`;
+  return d;
 }
 
 export function designB(ctx: DesignContext): Design {
   const name = 'Tower on podium';
   const typ = ctx.type === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM;
   const resUse: FloorUse = ctx.type === 'office' ? 'office' : 'residential';
-  const angles = candidateAngles(ctx.ring);
   const frontCheck = r24Check(ctx, ctx.totals.gfaCapM2);
-  if (ctx.high.envelope.empty) {
-    return finish('B', name, [], ctx, `No fit: ${ctx.high.envelope.emptyReason}`, frontCheck ? [frontCheck] : []);
-  }
+  const extra = frontCheck ? [frontCheck] : [];
+  const r24Note = frontCheck?.status === 'fail' ? ` Not buildable here: R24 needs ${frontCheck.required}; this plot has ${frontCheck.actual}.` : '';
+  const none = (why: string, b: Binding, tried = 0) => {
+    const d = finish('B', name, [], ctx, `No fit: ${why}${r24Note}`, extra);
+    d.binding = b;
+    d.variant = 'none';
+    d.variantsTried = tried;
+    return d;
+  };
+  if (ctx.high.envelope.empty) return none(ctx.high.envelope.emptyReason!, { ruleId: 'R23', label: '6 m from every boundary', detail: `${ctx.high.envelope.emptyReason}` });
   const cap = ctx.totals.gfaCapM2;
   const coverage = Math.max(0, ctx.totals.coverageMaxAtCapM2);
-  const [tMin, tMax] = ASSUMPTIONS.towerDepthM;
-  let result: { floors: Floor[]; stop: string } | null = null;
-  const cache = new Map<string, RectFit | null>();
-  const search = (tag: string, region: Ring[][], o: { minDepth: number; maxDepth: number; maxLength: number }, angs: number[]) => {
-    const key = `${tag}:${multiArea(region).toFixed(3)}`;
-    if (!cache.has(key)) cache.set(key, largestRect(region, angs, o));
-    return cache.get(key)!;
-  };
-  const towerOpts = { minDepth: tMin, maxDepth: tMax, maxLength: ASSUMPTIONS.towerMaxLengthM };
-  // podium floors: enough parking for GFA at the cap (actual GFA ≤ cap, so this never under-provides);
-  // the loop only advances if the podium plate shrinks with height
+  const R = regionCache(ctx.high);
+  const back = inwardNormal(ctx);
+  const g0 = R(ASSUMPTIONS.groundFloorM);
+  const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
+  const podA = pathsArea(pod0);
+  if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `The 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
   let pStart = 1;
   {
-    const pod0 = search('pod', ctx.high.regionAt(ASSUMPTIONS.groundFloorM, ASSUMPTIONS.groundFloorM + ASSUMPTIONS.parapetM), { minDepth: ASSUMPTIONS.rasterM, maxDepth: Infinity, maxLength: Infinity }, angles);
-    if (pod0) {
-      const a = trimRect(pod0, coverage).area;
-      const need = parkingRequired(cap, ctx);
-      const ground = Math.floor(Math.max(0, a - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace);
-      const per = Math.floor(a / ASSUMPTIONS.parkingM2PerSpace);
-      if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
-    }
+    const need = parkingRequired(cap, ctx);
+    const ground = Math.floor(Math.max(0, podA - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace);
+    const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
+    if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
+  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; nextA?: number; nextZ?: number };
+  let tried = 0;
+  let last: { done: Cand[]; p: number } | null = null;
   for (let p = pStart; p <= ASSUMPTIONS.maxPodiumFloors; p++) {
-    const zPod = ASSUMPTIONS.groundFloorM + (p - 1) * ASSUMPTIONS.parkingFloorM;
-    if (zPod > ctx.high.cap) break;
-    const podReg = ctx.high.regionAt(zPod, zPod + ASSUMPTIONS.parapetM);
-    const pod0 = search('pod', podReg, { minDepth: ASSUMPTIONS.rasterM, maxDepth: Infinity, maxLength: Infinity }, angles);
-    if (!pod0) break;
-    const pod = trimRect(pod0, coverage);
-    if (pod.area <= 0) break;
-    const plates: Plate[] = [{ use: 'lobby', height: ASSUMPTIONS.groundFloorM, rect: pod }];
-    for (let i = 1; i < p; i++) plates.push({ use: 'parking', height: ASSUMPTIONS.parkingFloorM, rect: pod });
-    const P = p * pod.area;
-    // uniform tower of k floors: plate = best rectangle in the region allowed at its top (∩ podium)
-    const plateFor = (k: number): RectFit | null => {
-      const zt = zPod + k * typ;
-      if (zt > ctx.high.cap + 1e-9) return null;
-      const reg = pathsToMulti(intersect(multiToPaths(ctx.high.regionAt(zt, zt + ASSUMPTIONS.parapetM)), [toPath(pod.ring)]));
-      const r = search('tower', reg, towerOpts, [pod.angle]);
-      return r && r.area >= ASSUMPTIONS.minTowerPlateM2 ? r : null;
-    };
-    let stop: string;
-    let k = 0;
-    let plate: RectFit | null = null;
-    if (cap - P < ASSUMPTIONS.minTowerPlateM2) stop = 'the FAR cap (R3)';
-    else if (!plateFor(1)) stop = `no ${tMin}–${tMax} m deep tower plate of ${ASSUMPTIONS.minTowerPlateM2} m² fits`;
-    else {
-      // kMax: tallest feasible tower (feasibility is monotone: the region shrinks with height)
-      let lo = 1;
-      let hi = 2;
-      while (plateFor(hi) && hi < 400) { lo = hi; hi *= 2; }
-      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (plateFor(m)) lo = m; else hi = m; }
-      const kMax = lo;
-      const gfaOf = (kk: number) => Math.min(cap, P + kk * plateFor(kk)!.area);
-      // best k on a geometric grid (k × plate(k) is a step function of the plane cuts)
-      let kBest = kMax;
-      for (let kk = 1; ; kk *= 2) {
-        const kc = Math.min(kk, kMax);
-        const g = gfaOf(kc);
-        const gb = gfaOf(kBest);
-        if (g > gb + 1e-6 || (g >= gb - 1e-6 && kc < kBest)) kBest = kc;
-        if (kc === kMax) break;
-      }
-      if (gfaOf(kBest) >= cap - 1e-6) {
-        const a0 = plateFor(kBest)!.area;
-        k = Math.min(kBest, Math.max(1, Math.ceil((cap - P) / a0 - 1e-9)));
-        stop = 'the FAR cap (R3)';
-      } else {
-        k = kBest;
-        stop = 'the height plane (R17)';
-      }
-      plate = plateFor(k)!;
+    const pods: Floor[] = [toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0)];
+    let z: number = ASSUMPTIONS.groundFloorM;
+    let top = pod0;
+    for (let i = 1; i < p; i++) {
+      const pl = inter(pod0, R(z + ASSUMPTIONS.parkingFloorM));
+      const f = toFloor(i, 'parking', z, z + ASSUMPTIONS.parkingFloorM, pl);
+      if (f.areaM2 < MASSING.minPlateM2) break;
+      pods.push(f);
+      top = pl;
+      z += ASSUMPTIONS.parkingFloorM;
     }
-    let gfa = P;
-    let z = zPod;
-    for (let i = 0; i < k && plate; i++) {
-      const rem = cap - gfa;
-      if (rem < ASSUMPTIONS.minTowerPlateM2) break;
-      const r = plate.area > rem ? trimRect(plate, rem) : plate;
-      plates.push({ use: resUse, height: typ, rect: r });
-      gfa += r.area;
-      z += typ;
-    }
-    // keep stacking above, stepping back where the height plane cuts
-    let cur = plate;
-    while (cur && cap - gfa >= ASSUMPTIONS.minTowerPlateM2 && z + typ <= ctx.high.cap + 1e-9) {
-      const zt = z + typ;
-      let next: RectFit | null =
-        ctx.high.tierAt(zt) === ctx.high.tierAt(z) && underPlane(cur.ring, zt + ASSUMPTIONS.parapetM, ctx.gov) ? cur : null;
-      if (!next && ctx.gov.pieces.length === 1 && ctx.high.tierAt(zt) === ctx.high.tierAt(z)) {
-        next = stepBack(cur, ctx.gov.pieces[0].plane, zt + ASSUMPTIONS.parapetM, tMin);
-      } else if (!next) {
-        const reg = pathsToMulti(intersect(multiToPaths(ctx.high.regionAt(zt, zt + ASSUMPTIONS.parapetM)), [toPath(cur.ring)]));
-        next = rectInside(cur, reg) ? cur : largestRect(reg, [cur.angle], towerOpts);
+    const zPod = z;
+    const P = pods.reduce((s, f) => s + f.areaM2, 0);
+    const R1 = inter(top, R(zPod + typ));
+    const ms = masks(ctx, R1, ASSUMPTIONS.towerDepthM.slice().reverse(), true, ASSUMPTIONS.towerMaxLengthM);
+    tried = ms.length;
+    const cands: Cand[] = ms.map((m) => ({ m, a1: pathsArea(applyMask(m, R1)) }));
+    cands.sort((a, b) => b.a1 - a.a1);
+    const done: Cand[] = [];
+    for (const c of cands.slice(0, 8)) {
+      const base = applyMask(c.m, top);
+      const floors = pods.map((f) => ({ ...f }));
+      let gfa = P;
+      let zz = zPod;
+      c.stop = 'plane';
+      while (true) {
+        const zt = zz + typ;
+        const rem = cap - gfa;
+        if (rem < MASSING.minPlateM2) { c.stop = 'cap'; break; }
+        if (zt > ctx.high.cap + 1e-9) { c.nextZ = zt; c.nextA = 0; break; }
+        let pl = inter(base, R(zt));
+        let a = pathsArea(pl);
+        if (a < MASSING.minPlateM2) { c.nextZ = zt; c.nextA = a; if (floors.length === pods.length) c.stop = 'none'; break; }
+        if (a > rem) pl = trimToArea(ctx.ring, pl, c.m.trimDir, rem, true);
+        const f = toFloor(floors.length, resUse, zz, zt, pl);
+        floors.push(f);
+        gfa += f.areaM2;
+        zz = zt;
       }
-      if (!next || next.area < ASSUMPTIONS.minTowerPlateM2) break;
-      const rem = cap - gfa;
-      const r = next.area > rem ? trimRect(next, rem) : next;
-      plates.push({ use: resUse, height: typ, rect: r });
-      gfa += r.area;
-      cur = next;
-      z = zt;
-      stop = cap - gfa < ASSUMPTIONS.minTowerPlateM2 ? 'the FAR cap (R3)' : 'the height plane (R17)';
+      c.floors = floors;
+      c.gfa = gfa;
+      done.push(c);
+      if (gfa >= cap - MASSING.minPlateM2) break;
     }
-    const floors = stack(plates);
-    result = { floors, stop };
-    const req = parkingRequired(gfa, ctx);
-    const prov = floors.reduce((s, f) => s + spacesOn(f), 0);
-    if (prov >= req) break;
+    done.sort((a, b) => b.gfa! - a.gfa!);
+    last = { done, p };
+    const bestC = done[0];
+    if (!bestC) break;
+    const prov = bestC.floors!.reduce((s, f) => s + spacesOn(f), 0);
+    if (prov >= parkingRequired(bestC.gfa!, ctx) || pods.length < p) break;
   }
-  if (!result) return finish('B', name, [], ctx, 'No fit: no podium fits inside the 6 m high-rise setbacks (R23).', frontCheck ? [frontCheck] : []);
-  const fl = result.floors;
-  const tower = fl.filter((f) => f.use === resUse);
-  const gfa = fl.reduce((s, f) => s + f.areaM2, 0);
-  const pods = fl.length - tower.length;
-  const summary = tower.length
-    ? `${pods}-storey podium and ${tower.length}-storey tower (roof deck ${fmt(fl[fl.length - 1].zTop, 1)} m); stops at ${result.stop}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.`
-    : `No tower: ${result.stop}. Podium only.`;
-  return finish('B', name, fl, ctx, summary, frontCheck ? [frontCheck] : []);
+  if (!last || !last.done.length) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
+  const build = (c: Cand) => () => {
+    const fl = c.floors!;
+    const tower = fl.filter((f) => f.use === resUse);
+    const pods = fl.length - tower.length;
+    const gfa = c.gfa!;
+    const deck = fl[fl.length - 1].zTop;
+    const d = finish('B', name, fl, ctx, '', extra);
+    let b: Binding;
+    if (c.stop === 'cap') b = { ruleId: 'R3', label: 'FAR cap', detail: `Floor area ${fmt(gfa)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
+    else if (d.parkingProvided < d.parkingRequired) b = { ruleId: 'R29', label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
+    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks and height plane.` };
+    else b = { ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
+    d.binding = b;
+    d.variant = `${c.m.label}; ${pods}-storey podium`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R29' ? 'parking short (R29)' : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    d.summary = tower.length
+      ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note}`
+      : `No tower: ${stopTxt}. Podium only.${r24Note}`;
+    return d;
+  };
+  const { d, why } = pick(last.done.map(build), tried);
+  if (why && !r24Note) d.summary += ` Best variant shown; ${why}.`;
+  return d;
 }
 
 function r24Check(ctx: DesignContext, gfa: number): Check | null {
@@ -318,67 +425,40 @@ function r24Check(ctx: DesignContext, gfa: number): Check | null {
   };
 }
 
-/**
- * True if every point of the convex ring is under the governing plane at height H. The ceiling is
- * linear inside each R18 piece, so corners plus both sides of every crossing of a piece boundary suffice.
- */
-function underPlane(r: Ring, H: number, gov: Governance): boolean {
-  if (!gov.pieces.length) return true;
-  const pts: XY[] = [...r];
-  for (let i = 0; i < r.length; i++) {
-    const a = r[i], b = r[(i + 1) % r.length];
-    for (const f of gov.lines) {
-      const fa = f.a * a[0] + f.b * a[1] + f.c;
-      const fb = f.a * b[0] + f.b * b[1] + f.c;
-      if ((fa > 0) !== (fb > 0)) {
-        const t = fa / (fa - fb);
-        for (const e of [-1e-6, 1e-6]) pts.push([a[0] + (b[0] - a[0]) * (t + e), a[1] + (b[1] - a[1]) * (t + e)]);
-      }
-    }
+/** p inside the polygon (outer + holes) or within 1 mm of its boundary. */
+function pointInPoly(p: XY, poly: Ring[]): boolean {
+  let inside = false;
+  for (const r of poly) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
   }
-  return pts.every((p) => {
-    const pl = planeAt(gov, p);
-    return !pl || planeHeight(pl, p) >= H - 1e-9;
+  if (inside) return true;
+  for (const r of poly) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (distToSegment(p, r[j], r[i]) < 1e-3) return true;
+  return false;
+}
+
+/** min over plate vertices of (plane height − top above that vertex incl. parapet). Plates are nested, so the
+ * top above a vertex is the highest floor containing it (searched from the top down, bbox first). */
+function planeMargin(floors: Floor[], ctx: DesignContext): { margin: number; at: number; lim: number } {
+  let margin = Infinity, at = 0, lim = 0;
+  if (!ctx.gov.pieces.length) return { margin, at, lim };
+  const boxes = floors.map((f) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const poly of f.polygons) for (const q of poly[0]) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+    return [x0 - 1e-3, y0 - 1e-3, x1 + 1e-3, y1 + 1e-3];
   });
-}
-
-/**
- * Largest sub-rectangle of r (same orientation) under a single plane at height H, cutting either
- * the length or the depth from the low side. Exact for one plane: h is linear on the rectangle.
- */
-function stepBack(r: RectFit, pl: Plane, H: number, minDepth: number): RectFit | null {
-  const h0 = planeHeight(pl, r.origin);
-  const k = RULES.R17.params.slope;
-  const gu = k * (pl.nx * r.u[0] + pl.ny * r.u[1]);
-  const gv = k * (pl.nx * r.v[0] + pl.ny * r.v[1]);
-  const L = r.length;
-  const D = r.depth;
-  const cands: RectFit[] = [];
-  const shift = (du: number, dv: number, l: number, d: number) =>
-    makeRect([r.origin[0] + r.u[0] * du + r.v[0] * dv, r.origin[1] + r.u[1] * du + r.v[1] * dv], r.u, r.v, l, d, r.angle);
-  // cut along u: keep the side where h is higher; the worst v is the low end of v
-  if (Math.abs(gu) > 1e-12) {
-    const minV = Math.min(0, gv * D);
-    const uStar = (H - h0 - minV) / gu; // h(u, worst v) = H
-    if (gu > 0 && uStar < L) cands.push(shift(Math.max(0, uStar), 0, L - Math.max(0, uStar), D));
-    if (gu < 0 && uStar > 0) cands.push(shift(0, 0, Math.min(L, uStar), D));
+  for (let i = 0; i < floors.length; i++) for (const poly of floors[i].polygons) for (const p of poly[0]) {
+    let top = floors[i].zTop;
+    for (let j = floors.length - 1; j > i; j--) {
+      const b = boxes[j];
+      if (p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3]) continue;
+      if (floors[j].polygons.some((q) => pointInPoly(p, q))) { top = floors[j].zTop; break; }
+    }
+    const H = top + ASSUMPTIONS.parapetM;
+    const c = ctx.high.ceiling(p, Infinity);
+    if (c - H < margin) { margin = c - H; at = H; lim = c; }
   }
-  if (Math.abs(gv) > 1e-12) {
-    const minU = Math.min(0, gu * L);
-    const vStar = (H - h0 - minU) / gv;
-    if (gv > 0 && vStar < D && D - Math.max(0, vStar) >= minDepth) cands.push(shift(0, Math.max(0, vStar), L, D - Math.max(0, vStar)));
-    if (gv < 0 && vStar > 0 && Math.min(D, vStar) >= minDepth) cands.push(shift(0, 0, L, Math.min(D, vStar)));
-  }
-  const ok = cands.filter((c) => c.ring.every((p) => planeHeight(pl, p) >= H - 1e-6));
-  return ok.length ? ok.reduce((a, b) => (b.area > a.area ? b : a)) : null;
-}
-
-function pointInRect(p: XY, r: Ring): boolean {
-  for (let i = 0; i < r.length; i++) {
-    const a = r[i], b = r[(i + 1) % r.length];
-    if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) < -1e-6) return false;
-  }
-  return true;
+  return { margin, at, lim };
 }
 
 function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
@@ -433,15 +513,8 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
   if (on(sideId) && isFinite(worstSide)) out.push({ ruleId: sideId, label: sideId === 'R23' ? '6 m from every boundary (high-rise)' : 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });
   // height plane at every plate vertex: highest point above that vertex
   if (on('R17') && ctx.gov.pieces.length) {
-    let worst = Infinity, at = 0, lim = 0;
-    for (const f of d.floors) for (const poly of f.polygons) for (const p of poly[0]) {
-      let top = 0;
-      for (const g of d.floors) if (g.polygons.some((q) => pointInRect(p, q[0]))) top = Math.max(top, g.zTop);
-      const H = top + ASSUMPTIONS.parapetM;
-      const c = ctx.high.ceiling(p, Infinity);
-      if (c - H < worst) { worst = c - H; at = H; lim = c; }
-    }
-    out.push({ ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2 × distance to far road boundary)', required: `Highest point ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m`, status: st(worst >= -1e-3) });
+    const { margin, at, lim } = planeMargin(d.floors, ctx);
+    out.push({ ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2 × distance to far road boundary)', required: `Top (incl. parapet) ≤ plane at every plate corner (tightest: ${fmt(lim, 1)} m)`, actual: `${fmt(at, 1)} m`, status: st(margin >= -1e-3) });
   }
   if (on('R19')) out.push(regime === 'lowrise'
     ? { ruleId: 'R19', label: 'Roof deck below 23 m (stays low-rise)', required: '< 23.00 m', actual: `${fmt(d.roofDeckM, 2)} m`, status: st(d.roofDeckM < RULES.R19.params.highRiseM) }
@@ -453,10 +526,9 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
     if (on('R32')) {
       const top = d.floors[d.floors.length - 1];
       const side = RULES.R32.params.roofSideM;
-      const rect = top.polygons[0][0];
-      const e1 = Math.hypot(rect[1][0] - rect[0][0], rect[1][1] - rect[0][1]);
-      const e2 = Math.hypot(rect[2][0] - rect[1][0], rect[2][1] - rect[1][1]);
-      out.push({ ruleId: 'R32', label: 'Roof clear area for air rescue', required: `${side} × ${side} m`, actual: `Top plate ${fmt(e1, 1)} × ${fmt(e2, 1)} m`, status: st(Math.min(e1, e2) >= side - 1e-9) });
+      const sq = largestRect(top.polygons, candidateAngles(top.polygons[0][0]), { minDepth: side, maxDepth: side, maxLength: Infinity });
+      const fits = !!sq && sq.length >= side - 1e-9;
+      out.push({ ruleId: 'R32', label: 'Roof clear area for air rescue', required: `${side} × ${side} m`, actual: fits ? `A ${side} × ${side} m square fits on the top plate` : 'Top plate too small for the square', status: st(fits) });
     }
   }
   if (on('R29')) {
