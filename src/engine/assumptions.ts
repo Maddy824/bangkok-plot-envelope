@@ -5,6 +5,7 @@ import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
 import { MASSING } from './massing';
 import { multiArea } from './clip';
+import { hasUsableMassing } from './designStatus';
 import { averageUnitM2, mixText, requiredParking } from './buildingType';
 import type { LocalWaterway } from './waterway';
 
@@ -90,64 +91,73 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     });
   }
 
+  // Parking advice describes actual usable concepts, including a separately
+  // labelled conditional massing, never the zero-area diagnostic attempt.
+  const parkingSchemes = c.designs.filter(hasUsableMassing);
+  const schemeLabel = (d: Design) => `scheme ${d.id}${d.feasible ? '' : ' (conditional)'}`;
+  const capitalLabel = (d: Design) => schemeLabel(d).replace(/^s/,'S');
+
   // --- parking counted in GFA (R13)
-  if (B && A) {
-    const pB = area(B, 'parking'), pA = area(A, 'parking');
-    let ifWrong: string;
+  if (parkingSchemes.length) {
     let severity: AssumptionItem['severity'] = 'low';
-    if (!on('R13')) ifWrong = 'R13 is switched off here, so parking floors are already left out of the FAR test; if they count (our conservative reading), the same parking area consumes zoning FAR allowance again. Gross GFA always includes it.';
-    else if (pB <= 0) ifWrong = `Scheme B has no parking floors, so excluding parking from FAR would not change it${pA > 0 ? `; scheme A has ${about(pA)} m² of parking but is limited by ${A.binding?.label ?? 'other rules'}, not by FAR` : ''}.`;
-    else if (B.binding?.ruleId !== 'R3') ifWrong = `Scheme B is limited by ${B.binding?.label ?? 'other rules'} (${B.binding?.ruleId ?? '–'}), not by the FAR cap, so leaving its ${about(pB)} m² of parking out of FAR would not add floor area.`;
-    else {
+    const impacts = !on('R13') ? [] : parkingSchemes.map(d => {
+      const parking = area(d,'parking');
+      if (!parking) return `${capitalLabel(d)} has no parking floors, so excluding parking from FAR would not change it.`;
+      if (d.binding?.ruleId !== 'R3') return `${capitalLabel(d)} is limited by ${d.binding?.label ?? 'other rules'} (${d.binding?.ruleId ?? '–'}), not by the FAR cap; excluding its ${about(parking)} m² of parking from FAR does not directly relax that limit.`;
+      if (d.id !== 'B') return `${capitalLabel(d)} has ${about(parking)} m² of parking included in its FAR allowance; re-run with R13 off to assess any gain.`;
       const b2 = c.rerunB(['R13']);
-      const sum = (fs: Floor[], use: string) => fs.filter((f) => f.use === use).reduce((s, f) => s + f.areaM2, 0);
-      const gain = b2 ? Math.max(0, sum(b2.floors, c.def.floorUse) - area(B, c.def.floorUse)) : 0;
-      const total = b2 ? b2.floors.reduce((s, f) => s + f.areaM2, 0) : B.gfaM2;
-      const short = b2 ? b2.required - b2.provided : 0;
+      const gain = b2 ? Math.max(0,b2.floors.filter(f=>f.use===c.def.floorUse).reduce((s,f)=>s+f.areaM2,0)-area(d,c.def.floorUse)) : 0;
+      const total = b2 ? b2.floors.reduce((s,f)=>s+f.areaM2,0) : d.gfaM2;
+      const short = b2 ? b2.required-b2.provided : 0;
       const what = c.def.unitNoun === 'rooms' ? 'hotel rooms' : c.def.units.kind === 'none' ? `${c.def.label.en.toLowerCase()} floor area` : 'flats';
-      ifWrong = `If parking floor area were excluded from FAR (R13), scheme B could add about ${about(gain)} m² of ${what} (${fmt(B.gfaM2)} → ${fmt(total)} m² of total floor area; ${about(pB)} m² of parking)${short > 0 ? `, before adding the ${short} more parking spaces those ${what} need` : ''}${B.feasible ? '' : '; scheme B fails other checks here'}.`;
-      severity = gain > 0.05 * B.gfaM2 ? 'high' : gain > 0 ? 'medium' : 'low';
-    }
+      severity = gain > 0.05 * d.gfaM2 ? 'high' : gain > 0 ? 'medium' : 'low';
+      return `If parking floor area were excluded from FAR (R13), scheme B could add about ${about(gain)} m² of ${what} (${fmt(d.gfaM2)} → ${fmt(total)} m² of total floor area; ${about(parking)} m² of parking)${short > 0 ? `, before adding the ${short} more parking spaces those ${what} need` : ''}${d.feasible ? '' : '; scheme B fails other checks here'}.`;
+    });
     out.push({
       id: 'parking-in-gfa',
       label: 'Parking counted toward FAR',
-      value: `Parking floors ${on('R13') ? 'count in GFA and FAR' : 'are included in GFA but excluded from FAR (R13 off)'}: scheme A ${about(pA)} m², scheme B ${about(pB)} m² of parking floors`,
+      value: `Parking floors ${on('R13') ? 'count in GFA and FAR' : 'are included in GFA but excluded from FAR (R13 off)'}: ${parkingSchemes.map(d=>`${schemeLabel(d)} ${about(area(d,'parking'))} m² of parking floors`).join('; ')}`,
       basis: 'R13: CP56 ข้อ 54 วรรคสอง exempts only extra public parking, implying normal parking counts (M); DECISIONS Q9',
-      ifWrong,
+      ifWrong: !on('R13') ? 'R13 is switched off here, so parking floors are already left out of the FAR test; if they count (our conservative reading), the same parking area consumes zoning FAR allowance again. Gross GFA always includes it.' : impacts.join(' '),
       ruleIds: ['R13', 'R3', c.def.parking.ruleId],
-      severity,
+      severity: on('R13') ? severity : 'low',
     });
-  }
 
-  if (A && B) {
     const parkingM2 = ASSUMPTIONS.parkingM2PerSpace;
     out.push({
       id: 'parking-efficiency',
       label: 'Parking space and lobby allowance',
       value: `${parkingM2} m² gross per parking space including aisles; ${ASSUMPTIONS.lobbyM2} m² reserved for the ground-floor lobby`,
       basis: 'Design assumptions (ASSUMPTIONS.parkingM2PerSpace and lobbyM2); not law',
-      ifWrong: `At ${parkingM2 + 5} m² per space, providing the current required spaces would take about ${about(A.parkingRequired * 5)} m² (A) and ${about(B.parkingRequired * 5)} m² (B) more parking floor area, before any change to the unit count. A larger lobby also leaves fewer spaces on the ground floor.`,
+      ifWrong: `At ${parkingM2 + 5} m² per space, providing the current required spaces would take about ${parkingSchemes.map(d=>`${about(d.parkingRequired * 5)} m² (${d.id})${d.feasible ? '' : ' (conditional)'}`).join(' and ')} more parking floor area, before any change to the unit count. A larger lobby also leaves fewer spaces on the ground floor.`,
       ruleIds: ['R13', c.def.parking.ruleId],
       severity: 'medium',
     });
   }
 
   // --- unit mix → units → parking (unit-mix types)
-  if (c.def.units.kind === 'unit-mix' && B) {
+  if (c.def.units.kind === 'unit-mix') {
     const avg = averageUnitM2(c.mix.mix);
-    const bigShare = c.mix.mix.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((s, e) => s + e.sharePct, 0) / c.mix.mix.reduce((s, e) => s + e.sharePct, 0);
-    const big = B.unitBreakdown?.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((s, e) => s + e.count, 0) ?? 0;
-    const byArea = Math.ceil(B.gfaM2 / RULES.R29.params.m2PerSpace);
-    const all60 = Math.floor((area(B, c.def.floorUse) * c.def.netToGross) / RULES.R29.params.unitMinM2);
-    const need60 = requiredParking(c.def, { gfaM2: B.gfaM2, units: all60, bigUnits: all60 }, c.input.options);
+    const bigShare = c.mix.mix.filter(e=>e.sizeM2>=RULES.R29.params.unitMinM2).reduce((s,e)=>s+e.sharePct,0) / c.mix.mix.reduce((s,e)=>s+e.sharePct,0);
+    const bigUnits = (d: Design) => d.unitBreakdown?.filter(e=>e.sizeM2>=RULES.R29.params.unitMinM2).reduce((s,e)=>s+e.count,0) ?? 0;
+    let increased = false;
+    const impacts = !on('R29') ? ['R29 is switched off; the model requires 0 spaces regardless of mix.'] : parkingSchemes.map(d => {
+      const big = bigUnits(d);
+      const byArea = Math.ceil(d.gfaM2 / RULES.R29.params.m2PerSpace);
+      const all60 = Math.floor(area(d,c.def.floorUse)*c.def.netToGross/RULES.R29.params.unitMinM2);
+      const need60 = requiredParking(c.def,{gfaM2:d.gfaM2,units:all60,bigUnits:all60},c.input.options);
+      if (need60 > d.parkingRequired) increased = true;
+      if (d.gfaM2 <= RULES.R29.params.appliesAboveM2) return `${capitalLabel(d)} is exempt from R29 (≤ 2,000 m² GFA): 0 spaces required regardless of unit mix at this floor area.`;
+      return `${capitalLabel(d)} requires ${d.parkingRequired} spaces (⌈GFA ÷ 120⌉ = ${byArea}; ${big} units ≥ 60 m², ${fmt(bigShare*100)}% of the mix). If every unit were 60 m², it would have ${all60} units and need ${need60} spaces (${need60 > d.parkingRequired ? `+${need60-d.parkingRequired}, about ${about((need60-d.parkingRequired)*ASSUMPTIONS.parkingM2PerSpace)} m² more parking counted in GFA` : 'no more than now'}).`;
+    });
     out.push({
       id: 'unit-mix',
       label: 'Unit mix',
-      value: `${c.mix.isDefault ? 'Default mix (assumption)' : 'Mix as entered'}: ${mixText(c.mix.mix)}; average ${fmt(avg, 1)} m², ${fmt(c.def.netToGross * 100)}% net of gross; scheme B ${B.units} units, ${big} of them ≥ ${RULES.R29.params.unitMinM2} m²`,
+      value: `${c.mix.isDefault ? 'Default mix (assumption)' : 'Mix as entered'}: ${mixText(c.mix.mix)}; average ${fmt(avg, 1)} m², ${fmt(c.def.netToGross * 100)}% net of gross${parkingSchemes.map(d=>`; ${schemeLabel(d)} ${d.units} units, ${bigUnits(d)} of them ≥ ${RULES.R29.params.unitMinM2} m²`).join('')}`,
       basis: 'Design assumption (ASSUMPTIONS.unitMix); above 2,000 m² GFA R29 needs 1 space per unit ≥ 60 m², or ⌈GFA ÷ 120⌉, whichever is more (MR7 ข้อ 3(1)(ค), (ซ); BMA44 ข้อ 84)',
-      ifWrong: !on('R29') ? 'R29 is switched off; the model requires 0 spaces regardless of mix.' : B.gfaM2 <= RULES.R29.params.appliesAboveM2 ? 'Scheme B is exempt from R29 (≤ 2,000 m² GFA): 0 spaces required regardless of unit mix at this floor area.' : `Scheme B needs ⌈GFA ÷ 120⌉ = ${byArea} spaces until more than ${byArea} units are ≥ 60 m² (now ${big}, ${fmt(bigShare * 100)}% of the mix). If every unit were 60 m², it would have ${all60} units and need ${need60} spaces (${need60 > B.parkingRequired ? `+${need60 - B.parkingRequired}, about ${about((need60 - B.parkingRequired) * ASSUMPTIONS.parkingM2PerSpace)} m² more parking counted in GFA` : 'no more than now'}).`,
+      ifWrong: impacts.join(' ') || 'No usable scheme fits at the current geometry; parking demand depends on the eventual floor area and unit mix.',
       ruleIds: ['R29', 'R31', 'R13'],
-      severity: need60 > B.parkingRequired ? 'medium' : 'low',
+      severity: increased ? 'medium' : 'low',
     });
   }
 

@@ -5,14 +5,14 @@ import { findRoads, findZone, roadNetworkFor } from '../data/site';
 import { EXAMPLE_PLOT } from '../ui/format';
 import type { RoadFC, ZoneFC } from '../data/load';
 import type { SiteInput } from './types';
-it('shipped road network establishes the Phrom Chit junction beyond local road rows, and the example numbers remain stable', () => {
+it('shipped road network establishes the Phrom Chit junction beyond local road rows, and the example numbers reflect the improved search', () => {
   const data = JSON.parse(readFileSync('public/data/roads.geojson','utf8')) as RoadFC;
   const zones = JSON.parse(readFileSync('public/data/zones.geojson','utf8')) as ZoneFC;
   const roads = findRoads(EXAMPLE_PLOT,data);
   const i: SiteInput = { plot: EXAMPLE_PLOT, roads: roads.map(r => ({id:r.id,name:r.name_en||r.name,centerline:r.centerline,widthM:r.width,widthSource:r.wsrc,osmClass:r.cls,registered:r.wsrc==='bma'})),roadNetwork:roadNetworkFor(data,roads),zoneCode:findZone(EXAMPLE_PLOT,zones)?.code??null,buildingType:'condo',options:{disabledRules:[],farBonusPct:0,blankWallEdges:[],stationDistanceM:null} };
   const res = computeSite(i);
-  expect(res.designs[0].far).toBeCloseTo(3.86, 2);
-  expect(res.designs[1].far).toBeCloseTo(7.93, 2);
+  expect(res.designs[0].far).toBeCloseTo(3.90, 2);
+  expect(res.designs[1].far).toBeCloseTo(8.00, 2);
   expect(res.designs[1].checks.find(c => c.ruleId === 'R24')?.status).toBe('fail');
   const changed = {...i, roads:i.roads.map((r,k)=>k===0?{...r,widthM:10}:r)};
   const b = computeSite(changed).designs[1];

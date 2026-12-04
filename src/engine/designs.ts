@@ -6,9 +6,9 @@ import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
 import { edgeDistances, roadSetbackStretches, setbackStretches, stretchStrip, type Regime } from './setbacks';
-import { candidateAngles, largestRect } from './rect';
-import { distToSegment } from './polygon';
-import { multiToPaths, multiArea, toPath } from './clip';
+import { candidateAngles, roofSquareFits } from './rect';
+import { distToSegment, polylineCrossesInterior } from './polygon';
+import { SCALE, multiToPaths, multiArea, toPath } from './clip';
 import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
 import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
@@ -162,6 +162,16 @@ function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p:
   return { index, use, zBottom, zTop, polygons, areaM2: multiArea(polygons) };
 }
 
+const ROOF_FITS = new WeakMap<Floor, boolean>();
+function roofFits(f: Floor): boolean {
+  let fits = ROOF_FITS.get(f);
+  if (fits === undefined) {
+    fits = roofSquareFits(f.polygons,RULES.R32.params.roofSideM);
+    ROOF_FITS.set(f,fits);
+  }
+  return fits;
+}
+
 /** Inward unit normal of the longest road edge (points from the road into the plot: "back"). */
 function inwardNormal(ctx: DesignContext): XY {
   const n = ctx.ring.length;
@@ -227,6 +237,10 @@ function masks(ctx: DesignContext, R0: Paths, depths: readonly number[], habitab
   return out;
 }
 
+// Three millimetre-grid units leave room for the rounded region boundary
+// and subsequent mask/area cuts without changing the checked clearance.
+const CLIP_SAFETY_M = 3 / SCALE;
+
 // One memo per envelope model (i.e. per computeSite call), shared by every design run on it.
 const REGION_MEMO = new WeakMap<EnvModel, Map<number, Paths>>();
 const regionCache = (model: EnvModel, tallBuilding = true) => {
@@ -235,7 +249,12 @@ const regionCache = (model: EnvModel, tallBuilding = true) => {
   return (z: number): Paths => {
     const k = Math.round(z * 1000) * 2 + Number(tallBuilding);
     let r = memo.get(k);
-    if (!r) { r = multiToPaths(model.regionAt(z, z + ASSUMPTIONS.parapetM, tallBuilding)); memo.set(k, r); }
+    if (!r) {
+      // Reserve a small construction margin for mm clipping and subsequent
+      // mask intersections. The legal envelope and check tolerance stay exact.
+      r = offsetPaths(multiToPaths(model.regionAt(z, z + ASSUMPTIONS.parapetM, tallBuilding)), -CLIP_SAFETY_M);
+      memo.set(k, r);
+    }
     return r;
   };
 };
@@ -307,7 +326,13 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   const [gMax, gRule, gText] = lim.reduce((a, b) => (b[0] < a[0] - 1e-9 ? b : a));
   const ms = masks(ctx, R0, MASSING.barDepthsM, true);
   type Cand = { m: Mask; g0: number; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number };
-  const cands: Cand[] = ms.map((m) => ({ m, g0: pathsArea(applyMask(m, R0)) }));
+  const cands: Cand[] = ms.flatMap(m => {
+    const g0 = pathsArea(applyMask(m,R0));
+    // When a coverage cap requires trimming, either end can retain more
+    // of the upper setback/height-plane tiers. Never choose by compass sign.
+    const opposite = {...m, trimDir: [-m.trimDir[0], -m.trimDir[1]] as XY};
+    return g0 > gMax ? [{m,g0},{m:opposite,g0}] : [{m,g0}];
+  });
   cands.sort((a, b) => b.g0 - a.g0);
   let best = 0;
   const done: Cand[] = [];
@@ -477,7 +502,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
-  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; capRule?: string; nextA?: number; nextZ?: number };
+  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none' | 'roof'; capRule?: string; nextA?: number; nextZ?: number };
   const built = new Map<Cand, Design>(); // each checked variant is built once
   const build = (c: Cand) => () => {
     const hit = built.get(c);
@@ -494,13 +519,14 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         ? { ruleId: 'R26', label: 'Building-law FAR cap', detail: `Gross floor area is limited to ${fmt(buildingCap)} m² (FAR ${RULES.R26.params.far}:1, including parking).` }
         : { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
     else if (d.parkingProvided < d.parkingRequired) b = { ruleId: ctx.def.parking.ruleId, label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
+    else if (c.stop === 'roof') b = { ruleId:'R32', label:'Clear roof area', detail:`Retained the highest plate with room for a ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m rescue square; the next plate is too small for it.` };
     else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` };
     else if (!ctx.gov.pieces.length) b = { ruleId: 'ASSUMPTION', label: 'Massing height limit', detail: `Above ${fmt(deck, 1)} m roof deck, no further plate fits within the modelled massing limits; height plane not checked.` };
     else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
     B_HINTS.set(d, { mask: c.m, pods });
-    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R5' || b.ruleId === 'R26' ? `stops at the gross floor area cap (${b.ruleId})` : b.ruleId === 'ASSUMPTION' ? 'stops at the modelled massing limit' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R5' || b.ruleId === 'R26' ? `stops at the gross floor area cap (${b.ruleId})` : b.ruleId === 'ASSUMPTION' ? 'stops at the modelled massing limit' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : b.ruleId === 'R32' ? 'stops at the highest roof fitting the rescue square (R32)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m, ${planeSummary(d)}; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
       : `No tower: ${stopTxt}. Podium only.${!ruleEnabled(ctx.opts, 'R17') ? ' Height plane not checked (R17 off).' : ''}${r24Note(d)}`;
@@ -554,8 +580,20 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     tried = ms.length;
     const cands: Cand[] = ms.map((m) => ({ m, a1: hint ? 0 : pathsArea(applyMask(m, R1)) }));
     cands.sort((a, b) => b.a1 - a.a1);
+    // A broad first tower plate can taper away early. For inexpensive
+    // outlines, reserve search slots for masks retaining area farther up
+    // the envelope as well as the largest first plates. Complex outlines
+    // retain the original bounded shortlist to keep interactive latency.
+    let shortlist = cands.slice(0,8);
+    if (!hint && ctx.ring.length <= 16 && cands.length > 1) {
+      const midFloor = Math.max(2,Math.floor((ctx.high.cap-zPod)/typ/2));
+      const midRegion = inter(top,R(zPod+midFloor*typ));
+      const scored = cands.map(c=>({c, score:c.a1+2*pathsArea(applyMask(c.m,midRegion))}))
+        .sort((a,b)=>b.score-a.score);
+      shortlist = [...new Set([...scored.slice(0,6).map(s=>s.c),...cands.slice(0,4)])].slice(0,8);
+    }
     const done: Cand[] = [];
-    for (const c of cands.slice(0, 8)) {
+    for (const c of shortlist) {
       const base = applyMask(c.m, top);
       const floors = pods.map((f) => ({ ...f }));
       let gfa = P; // floor area counted against the FAR cap
@@ -575,12 +613,24 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         gfa += f.areaM2;
         zz = zt;
       }
+      // The last tapered/trimmed roof may fail R32 even though the entire
+      // lower stack is legal. Keep the largest usable prefix rather than
+      // discarding that mask (and potentially most of the site's capacity).
+      if (ruleEnabled(ctx.opts,'R32') && floors.length > pods.length && !roofFits(floors.at(-1)!)) {
+        let last = floors.length-2;
+        while (last >= pods.length && !roofFits(floors[last])) last--;
+        if (last >= pods.length) {
+          floors.length = last+1;
+          gfa = farArea(floors,ctx.opts);
+          c.stop = 'roof';
+        }
+      }
       c.floors = floors;
       c.gfa = sumArea(floors);
       done.push(c);
-      // Stop at the first variant that reaches the cap and passes the massing checks (e.g. R32),
-      // not merely the first to reach the cap, or a wider road can make the tower fail.
-      if (!lite && gfa >= countedCap - MASSING.minPlateM2 && prov >= parkingFor(floors, ctx) && massingOK(build(c)())) break;
+      // Stop only for a passing variant very close to the cap. A one-plate
+      // shortfall (300 m²) can otherwise mask a materially better variant.
+      if (!lite && gfa >= countedCap - Math.min(MASSING.minPlateM2, countedCap * 0.002) && prov >= parkingFor(floors, ctx) && massingOK(build(c)())) break;
     }
     done.sort((a, b) => b.gfa! - a.gfa!);
     if (lite) return done[0]?.floors ?? [];
@@ -646,7 +696,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
 
 /** Merge only adjoining intervals from the same mapped road (same ID or connected, same-name
  * segments); each segment must meet the selected width. Separate plot sides never merge. */
-function frontageRuns(spans: FrontageSpan[], network: RoadNetwork): { lengthM: number; widthM: number; roadIds: string[] }[] {
+export function frontageRuns(spans: FrontageSpan[], network: RoadNetwork): { lengthM: number; widthM: number; roadIds: string[] }[] {
   const byId = new Map<string, FrontageSpan[]>();
   for (const s of spans) {
     const group = byId.get(s.roadId) ?? [];
@@ -789,16 +839,15 @@ function fireAccess(d: Design, ctx: DesignContext): boolean {
       // Both sides of the carriageway must fit across the measured opening.
       // Test its centreline where it reaches the inset, not mere proximity to
       // any point of the original (possibly very short) frontage.
-      const at = (t:number):XY => [a[0]+t*u[0]-radius*u[1],a[1]+t*u[1]+radius*u[0]];
+      // Place the probe just inside the inset, rather than requiring an
+      // exact mm-rounded tangency at radius. The entrance width is unchanged.
+      const depth = radius + CLIP_SAFETY_M;
+      const at = (t:number):XY => [a[0]+t*u[0]-depth*u[1],a[1]+t*u[1]+depth*u[0]];
       return runs.filter(s=>s.toM-s.fromM >= 2*radius-1e-6)
         .map(s=>[at(s.fromM+radius),at(s.toM-radius)] as [XY,XY]);
     });
-    const unreachable = components.filter(poly => !(
-      poly[0].some(p => roadSegments.some(([a,b]) => distToSegment(p,a,b) <= 0.001))
-      || roadSegments.some(([a,b]) => poly[0].some((p,i)=> {
-        const q = poly[0][(i+1)%poly[0].length];
-        return Math.min(distToSegment(a,p,q),distToSegment(b,p,q)) <= 0.001;
-      }))
+    const unreachable = components.filter(poly => !roadSegments.some(([a,b]) =>
+      pointInPoly(a,poly) || pointInPoly(b,poly) || polylineCrossesInterior([a,b],poly[0],0)
     )).map(poly=>multiToPaths([poly]));
     access = {hasAccess: components.length > unreachable.length, unreachable};
     FIRE_ACCESS.set(ctx,access);
@@ -895,8 +944,7 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
     if (on('R32')) {
       const top = d.floors[d.floors.length - 1];
       const side = RULES.R32.params.roofSideM;
-      const sq = largestRect(top.polygons, candidateAngles(top.polygons[0][0]), { minDepth: side, maxDepth: side, maxLength: Infinity });
-      const fits = !!sq && sq.length >= side - 1e-9;
+      const fits = roofFits(top);
       out.push({ ruleId: 'R32', label: 'Roof clear area for air rescue', required: `${side} × ${side} m`, actual: fits ? `A ${side} × ${side} m square fits on the top plate` : 'Top plate too small for the square', status: st(fits) });
     }
     out.push({ruleId:'R32',label:'Fire stairs (not checked)',required:'At least 2 fire stairs',actual:'Not checked: stairs and egress layout are not modelled',status:'warn'});
