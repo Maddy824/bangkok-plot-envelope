@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-04T14:02:54.229Z",
+  "base": "http://127.0.0.1:5292/bangkok-plot-envelope/",
+  "gpu": "real",
+  "cpuThrottle": 4,
+  "chromeArgs": [],
+  "results": [
+    {
+      "run": 1,
+      "mapMs": 1274,
+      "envelopeMs": 334,
+      "orbitP95Ms": 16.7,
+      "orbitMeanMs": 16.9,
+      "frames": 355,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 193,
+      "hugeLongestTaskMs": 61,
+      "hugeLongTasks": 2,
+      "hugeLongTaskTotalMs": 112,
+      "hugeWindowMs": 1809,
+      "hugeFrames": 60,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 2,
+      "mapMs": 1279,
+      "envelopeMs": 327,
+      "orbitP95Ms": 16.8,
+      "orbitMeanMs": 16.9,
+      "frames": 355,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 175,
+      "hugeLongestTaskMs": 79,
+      "hugeLongTasks": 2,
+      "hugeLongTaskTotalMs": 133,
+      "hugeWindowMs": 1822,
+      "hugeFrames": 60,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 3,
+      "mapMs": 1229,
+      "envelopeMs": 334,
+      "orbitP95Ms": 16.7,
+      "orbitMeanMs": 16.9,
+      "frames": 357,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 141,
+      "hugeLongestTaskMs": 55,
+      "hugeLongTasks": 2,
+      "hugeLongTaskTotalMs": 105,
+      "hugeWindowMs": 1826,
+      "hugeFrames": 58,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    }
+  ]
+}

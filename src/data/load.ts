@@ -1,6 +1,7 @@
 // Loads static site data. Missing road or zone data blocks calculation; optional context
 // files can be absent with a visible warning and retry.
-import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import type { FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
+import { assignFeatureIds, rememberSource } from './siteWire';
 
 export interface BuildingProps {
   h: number;
@@ -58,10 +59,13 @@ async function getJSON<T>(file: string, geometries: string[]): Promise<T | null>
     const type = res.headers.get('content-type') ?? '';
     // The dev server answers unknown paths with index.html; treat that as missing.
     if (type.includes('text/html')) return null;
-    const json = (await res.json()) as T & { type?: unknown; features?: unknown };
+    const bytes = await res.arrayBuffer();
+    const json = JSON.parse(new TextDecoder().decode(bytes)) as T & { type?: unknown; features?: unknown };
     if (json?.type !== 'FeatureCollection' || !Array.isArray(json.features)) return null;
     const valid = json.features.every(f => f?.type === 'Feature' && f.properties && f.geometry && geometries.includes(f.geometry.type) && Array.isArray(f.geometry.coordinates));
-    return valid ? json : null;
+    if (!valid) return null;
+    rememberSource(json, bytes);
+    return json;
   } catch {
     return null;
   } finally {
@@ -77,8 +81,8 @@ export async function loadSiteData(): Promise<SiteData> {
     getJSON<StationFC>('stations.geojson', ['Point']),
     getJSON<WaterwayFC>('waterways.geojson', ['LineString', 'Polygon', 'MultiPolygon']),
   ]);
-  if (buildings) buildings.features.forEach((f: Feature, i) => (f.id = i + 1));
-  if (roads) roads.features.forEach((f: Feature, i) => (f.id = i + 1));
+  assignFeatureIds(buildings);
+  assignFeatureIds(roads);
   const missing: string[] = [];
   if (!buildings) missing.push('buildings');
   if (!roads) missing.push('roads');

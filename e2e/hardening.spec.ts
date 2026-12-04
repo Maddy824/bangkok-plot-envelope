@@ -149,13 +149,15 @@ test('missing context is disclosed but does not block zoning and road checks', a
   await expect(page.getByTestId('result-status')).toContainText('Study updated');
 });
 
-test('volume, share sheet and sun modules are fetched only when needed', async ({ page }) => {
+test('volume warms with the map while share sheet and sun modules remain on demand', async ({ page }) => {
   const requested: string[] = [];
   page.on('request', r => requested.push(new URL(r.url()).pathname));
   const loaded = (file: string) => requested.some(p => p.endsWith(file));
   await load(page);
   await page.waitForFunction(() => document.body.dataset.mapReady === '1');
-  expect(loaded('/ui/layers.ts')).toBe(false);
+  await page.waitForFunction(() => performance.getEntriesByName('volume-renderer-ready').length > 0);
+  expect(loaded('/ui/layers.ts')).toBe(true);
+  expect(await page.evaluate(() => window.__app.getResult())).toBeNull();
   expect(loaded('/ui/report/Report.tsx')).toBe(false);
   expect(loaded('/ui/sun/SunControl.tsx')).toBe(false);
   await example(page);

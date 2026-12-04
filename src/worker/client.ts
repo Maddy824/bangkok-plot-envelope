@@ -3,7 +3,9 @@
 // A failed worker reports an error rather than blocking the UI.
 import { LatestWinsChannel, type WorkerLike } from './channel';
 import { withDataCache } from './dataWorker';
-import type { EnginePayload } from './handle';
+import { packSiteData } from '../data/siteWire';
+import type { SiteData } from '../data/load';
+import type { EnginePayload, PreparePayload } from './handle';
 
 // DOM's Worker types its handlers with `this: Worker`; the channel only needs the plain shape.
 const like = (w: Worker) => w as unknown as WorkerLike;
@@ -13,7 +15,7 @@ let analyses: LatestWinsChannel | null = null;
 
 /** computeSite only. */
 export function siteChannel(): LatestWinsChannel {
-  site ??= new LatestWinsChannel(() => withDataCache(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'site' })));
+  site ??= new LatestWinsChannel(() => withDataCache(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'site' }), packSiteData));
   return site;
 }
 
@@ -43,7 +45,13 @@ const WARM_UP: EnginePayload['input'] = {
   options: { disabledRules: [], farBonusPct: 0, blankWallEdges: [], stationDistanceM: null },
 };
 
-/** Start the site worker and compile the engine; failures are ignored (the real request reports them). */
-export function warmUp(): void {
-  siteChannel().request('warm-up', { kind: 'site', input: WARM_UP }).catch(() => {});
+/** Start loading the worker module alongside the map. */
+export function startSiteWorker(): void {
+  siteChannel().start();
+}
+
+/** Cache data and compile engine before the first plot. Failures are handled by the actual study. */
+export function warmUp(data: SiteData): void {
+  const payload: PreparePayload = { kind: 'prepare', data, input: WARM_UP };
+  siteChannel().request('prepare', payload).catch(() => {});
 }

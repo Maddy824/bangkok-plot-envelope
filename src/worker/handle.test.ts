@@ -51,3 +51,15 @@ it('derives site context from static data in the worker and reuses it for new in
   expect(value.result).toEqual(computeSite(value.input));
   expect(value.site).toEqual(((first as Extract<WireReply, { ok: true }>).value as StudyReply).site);
 });
+
+it('prepares static data without needing a user plot and replaces the cache on retry', () => {
+  const data = { buildings: null, roads: null, zones: null, stations: null, waterways: null, missing: ['roads', 'zones'] };
+  const inputs = { plot: INPUT.plot, buildingType: 'condo' as const, disabledRules: [], farBonusPct: 0, unitMix: null, widthOverrides: {} };
+  expect(handle({ id: 1, slot: 'prepare', payload: { kind: 'prepare', data, input: INPUT } })).toMatchObject({ ok: true, value: null });
+  const first = handle({ id: 2, slot: 'site', payload: { kind: 'study', inputs } });
+  expect(first.ok).toBe(true);
+  const zones = { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, properties: { code: 'ย.10-4', zone: 'ย.10', colour: '#aaa' }, geometry: { type: 'Polygon' as const, coordinates: [[[100.56,13.73],[100.58,13.73],[100.58,13.74],[100.56,13.74],[100.56,13.73]]] } }] };
+  expect(handle({ id: 3, slot: 'prepare', payload: { kind: 'prepare', data: { ...data, zones }, input: INPUT } })).toMatchObject({ ok: true, value: null });
+  const second = handle({ id: 4, slot: 'site', payload: { kind: 'study', inputs } });
+  expect(second).toMatchObject({ ok: true, value: { site: { zone: { code: 'ย.10-4' } } } });
+});
