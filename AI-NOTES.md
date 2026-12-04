@@ -112,3 +112,5 @@ A running list of things an AI is likely to get wrong in this domain, and mistak
 - Sat 05 Dec 03:10 IST: Rule-toggle review: three red-to-green regressions; 4,760 single/pair scenarios across eight plots, explicit disabled-rule disclosure, retained fitting candidates and nominal cap explanation; five exact all-on baselines unchanged, 514 tests and build pass, engine budgets met; browser execution blocked by loopback permission.
 
 - Sat 05 Dec 03:45 IST: Added persistent concept-screening answer and user-respecting plot/volume framing; no engine changes, 522 tests and build pass, initial JS +0.30%, browser spec added for user execution.
+
+- Sat 05 Dec 04:04 IST: Three rule-toggle defects reproduced red-to-green; independent R25 clearance failures, R22 checks and retained-tower width sensitivity fixed; 4,760 single/pair scenarios audited, five all-on hashes unchanged, 526 tests and build pass, engine budgets met.

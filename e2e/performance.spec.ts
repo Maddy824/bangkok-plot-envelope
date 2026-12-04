@@ -38,6 +38,13 @@ test('sustained slow map movement reduces drawing work without changing study re
   await page.getByTestId('cta-example').click();
   await expect(page.getByTestId('result-status')).toContainText('Study updated');
   await page.waitForFunction(() => Number(document.body.dataset.envelopeVersion ?? 0) > 0);
+  // Let the automatic plot framing finish before touching or reading the camera.
+  await page.waitForFunction(() => {
+    const m = window.__app.map!, w = window as unknown as { __pose?: string; __since?: number };
+    const pose = JSON.stringify([m.getCenter(), m.getZoom(), m.getPitch(), m.getBearing()]);
+    if (m.isMoving() || pose !== w.__pose) { w.__pose = pose; w.__since = performance.now(); return false; }
+    return performance.now() - w.__since! > 700;
+  });
   const before = await page.evaluate(() => window.__app.getResult());
   // Inject a known minimum per-render cost independent of the host GPU.
   await page.evaluate(async () => {

@@ -33,6 +33,13 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   await openWithPlot(page);
   const result = (await page.evaluate(() => window.__app.getResult()))!;
   expect(result.ok).toBe(true);
+  // Let the automatic plot framing finish before touching or reading the camera.
+  await page.waitForFunction(() => {
+    const m = window.__app.map!, w = window as unknown as { __pose?: string; __since?: number };
+    const pose = JSON.stringify([m.getCenter(), m.getZoom(), m.getPitch(), m.getBearing()]);
+    if (m.isMoving() || pose !== w.__pose) { w.__pose = pose; w.__since = performance.now(); return false; }
+    return performance.now() - w.__since! > 700;
+  });
   const camera = await page.evaluate(() => {
     const m = window.__app.map!;
     return { zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() };

@@ -58,16 +58,21 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
     if (!res.ok) return { widthM: w, bestGfaM2: 0, bestFar: 0, towerAllowed: false, lowriseGfaM2: 0, highriseGfaM2: 0 };
     const A = res.designs.find((d) => d.id === 'A');
     const B = res.designs.find((d) => d.id === 'B');
+    // A retained candidate can live in C (or a threshold-relaxed A), even
+    // when the newly generated B fails. Prefer a confirmed tower for the
+    // plotted area and the road threshold in the flip explanation.
+    const towers = res.designs.filter(d=>d.feasible && d.isHighRise && d.gfaM2 > 0);
+    const confirmed = towers.filter(d=>['R23','R24','R25'].every(id=>!ruleEnabled(input.options,id) || d.checks.find(c=>c.ruleId===id)?.status === 'pass'));
+    const tower = bestDesign(confirmed.length ? confirmed : towers).design;
     const best = bestDesign(res.designs).design;
     const bestGfaM2 = best?.gfaM2 ?? 0;
     return {
       widthM: w,
       bestGfaM2,
       bestFar: best?.far ?? 0,
-      towerAllowed: !!B?.feasible && B.gfaM2 > 0 && B.isHighRise &&
-        ['R23', 'R24', 'R25'].every(id => !ruleEnabled(input.options, id) || B.checks.find(c => c.ruleId === id)?.status === 'pass'),
+      towerAllowed: confirmed.length > 0,
       lowriseGfaM2: A && hasUsableMassing(A) ? A.gfaM2 : 0,
-      highriseGfaM2: B?.feasible ? B.gfaM2 : 0,
+      highriseGfaM2: tower?.gfaM2 ?? (B?.feasible ? B.gfaM2 : 0),
     };
   });
 
