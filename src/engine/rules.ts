@@ -73,6 +73,14 @@ export const RULES = {
     confidence: 'M',
     params: { officeAreaM2: 10000, roadMinM: 12, stationM: 500 },
   }),
+  R8b: rule({
+    id: 'R8b',
+    title: 'Hotel in ย.10: > 80 rooms needs a ≥ 12 m road or a station within 500 m',
+    clause: 'CP56 ข้อ 17 (๘)',
+    source: 'CP56',
+    confidence: 'H',
+    params: { rooms: 80, roadMinM: 12, stationM: 500 },
+  }),
   R10: rule({ id: 'R10', title: 'FAR bonus (combined cap)', clause: 'CP56 ข้อ 50–57', source: 'CP56', confidence: 'M', params: { capPct: 20 } }),
   R13: rule({ id: 'R13', title: 'Parking floor area counts in GFA', clause: 'CP56 ข้อ 54 วรรคสอง (inference)', source: 'CP56', confidence: 'M', params: {} }),
   R14: rule({
@@ -86,6 +94,7 @@ export const RULES = {
     params: { narrowW: 10, narrowFromCentreM: 6, wideW: 20, midFraction: 0.1, wideFromBoundaryM: 2, inRoadToleranceM: 0.5 },
   }),
   R15: rule({ id: 'R15', title: 'Open space, residential (% of plot)', clause: 'BMA44 ข้อ 52(1)', source: 'BMA44', confidence: 'H', params: { pct: 30 } }),
+  R15a: rule({ id: 'R15a', title: 'Open space, hotel: lived in day and night, so residential (% of plot)', clause: 'BMA44 ข้อ 4(112), 52(1)–(2)', source: 'BMA44', confidence: 'M', params: { pct: 30 } }),
   R16: rule({ id: 'R16', title: 'Open space, non-residential (% of plot)', clause: 'BMA44 ข้อ 52(2)', source: 'BMA44', confidence: 'H', params: { pct: 10 } }),
   R17: rule({ id: 'R17', title: 'Height plane: 2 × distance to far road boundary', clause: 'MR55 ข้อ 44; BMA44 ข้อ 49', source: 'MR55', confidence: 'H', params: { slope: 2 } }),
   R18: rule({ id: 'R18', title: 'Several roads: wider road governs (corner / opposite)', clause: 'MR55 ข้อ 45–46', source: 'MR55', confidence: 'M', params: { maxLengthM: 60, maxApartM: 60, cornerAngleDeg: 45 } }),
@@ -102,8 +111,18 @@ export const RULES = {
   R29: rule({ id: 'R29', title: 'Parking for a condominium', clause: 'MR7 ข้อ 2(3), 3(1); BMA44 ข้อ 83–85', source: 'MR7', confidence: 'H', params: { unitMinM2: 60, m2PerSpace: 120, appliesAboveM2: 2000 } }),
   R31: rule({ id: 'R31', title: 'Minimum unit size', clause: 'MR55 ข้อ 19–20', source: 'MR55', confidence: 'H', params: { unitMinM2: 20 } }),
   R32: rule({ id: 'R32', title: 'High-rise roof clear area for air rescue', clause: 'MR33 ข้อ 29', source: 'MR33', confidence: 'H', params: { roofSideM: 10 } }),
-  R33: rule({ id: 'R33', title: 'EIA for condominiums (unverified threshold)', clause: 'ONEP notification 2566', source: 'ONEP', confidence: 'L', params: { units: 80, gfaM2: 4000 } }),
+  R33: rule({ id: 'R33', title: 'EIA for condominiums and hotels (unverified threshold)', clause: 'ONEP notification 2566', source: 'ONEP', confidence: 'L', params: { units: 80, gfaM2: 4000 } }),
   R34: rule({ id: 'R34', title: 'Road width = right-of-way', clause: 'BMA44 ข้อ 4(4)', source: 'BMA44', confidence: 'M', params: { minM: 2, maxM: 80 } }),
+  R35: rule({
+    id: 'R35',
+    title: 'Parking for a hotel',
+    clause: 'BMA44 ข้อ 83(2), 84(2), 84(16), 85; MR7 ข้อ 3(1)(ข), (ซ)',
+    source: 'BMA44',
+    confidence: 'M',
+    // ≤ firstRooms rooms: firstSpaces; to midRooms: + 1 per perRoomsLow; above: + 1 per perRoomsHigh.
+    // Large building (GFA > largeAboveM2): at least 1 per m2PerSpace of floor area, whichever is more.
+    params: { firstRooms: 30, firstSpaces: 10, midRooms: 100, perRoomsLow: 5, perRoomsHigh: 10, m2PerSpace: 120, largeAboveM2: 2000, hallM2PerSpace: 10 },
+  }),
 } as const;
 
 export type RuleId = keyof typeof RULES;
@@ -119,7 +138,16 @@ export const ASSUMPTIONS = {
   towerMaxLengthM: 60,
   minTowerPlateM2: 300,
   netToGross: 0.75,
-  avgUnitM2: 35, // all units < 60 m², so R29's per-unit count is 0
+  avgUnitM2: 35, // superseded by unitMix (kept for reference)
+  /** Default residential unit mix (assumption, typical Bangkok mid-market condo). Parking follows it (R29). */
+  unitMix: [
+    { label: 'studio', sizeM2: 28, sharePct: 30 },
+    { label: '1-bed', sizeM2: 35, sharePct: 55 },
+    { label: '2-bed', sizeM2: 65, sharePct: 15 },
+  ] as const,
+  hotelFloorM: 3.2,
+  hotelRoomM2: 32, // net per key incl. bathroom
+  hotelNetToGross: 0.7, // double-loaded corridors
   parkingM2PerSpace: 30, // gross incl. aisles
   parapetM: 1.5, // parapet / roof structures above the roof deck
   lobbyM2: 150,
@@ -136,6 +164,150 @@ export const ASSUMPTIONS = {
   minEdgeM: 0.5,
   minPieceM2: 1,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Building types. Everything that differs by type lives here; the engine reads it through
+// src/engine/buildingType.ts and has no per-type branches. Adding a type = adding an entry
+// (plus RULES.md rows for any new rule ids). See docs/EXTENDING.md.
+
+/** CP56 zone-use gate: "> limit of <measure> is prohibited unless road ≥ roadMinM or station ≤ stationM". */
+export interface ZoneUseGate {
+  ruleId: string; // RULES id; its clause and confidence are shown
+  label: string; // check label
+  /** 'none' = allowed outright; 'operatingArea' ≈ GFA × netToGross; 'units' = units or rooms counted below. */
+  measure: 'none' | 'operatingArea' | 'units';
+  limit?: number;
+  roadMinM?: number;
+  stationM?: number;
+  /** For measure 'none': the required text. */
+  allowedText?: string;
+}
+
+/** How saleable units / keys are counted from the net area of the type's floors. */
+export type UnitCounting =
+  | { kind: 'unit-mix' } // net area ÷ weighted average of SiteOptions.unitMix (default ASSUMPTIONS.unitMix)
+  | { kind: 'fixed-size'; sizeM2: number } // e.g. hotel keys
+  | { kind: 'none' };
+
+/** Which parking formula, and its rule id (params in RULES). */
+export type ParkingKind =
+  | 'units-or-area' // R29: max(units ≥ unitMinM2, ⌈GFA ÷ m2PerSpace⌉) above appliesAboveM2
+  | 'rooms-or-area' // R35: banded per-room count, or ⌈GFA ÷ m2PerSpace⌉ for a large building, whichever is more
+  | 'not-researched'; // shown as a warning, nothing required
+
+export interface TypeAssumption {
+  id: string;
+  label: string;
+  value: string;
+  basis: string;
+  ifWrong: string;
+  ruleIds: string[];
+  severity: 'high' | 'medium' | 'low';
+}
+
+export interface BuildingTypeDef {
+  id: string;
+  label: { en: string; th: string };
+  zoneUse: ZoneUseGate;
+  /** Building-law open space rule (R15 30% residential / R16 10% / R15a hotel); its params.pct is used. */
+  openSpaceRuleId: 'R15' | 'R15a' | 'R16';
+  /** Typical floor-to-floor height (m) of the type's floors. */
+  floorM: number;
+  /** FloorUse of the typical floors (src/engine/types.ts). */
+  floorUse: 'residential' | 'office';
+  /** Net (saleable / lettable) ÷ gross floor area. */
+  netToGross: number;
+  units: UnitCounting;
+  /** Word for what `units` counts, in checks and assumptions. */
+  unitNoun: string;
+  parking: { kind: ParkingKind; ruleId: 'R29' | 'R35'; note?: string };
+  /** CP56 FAR-bonus clauses this type may use (ข้อ 52 residential use; 53/54 อาคารสาธารณะ only; 55/56 any building). */
+  farBonusClauses: string[];
+  /** Further rules that apply only to this type (e.g. R31 minimum unit size, R33 EIA flag). */
+  ruleIds: string[];
+  /** Type-specific assumptions, listed in SiteResult.assumptions. */
+  assumptions: TypeAssumption[];
+}
+
+export const BUILDING_TYPES = {
+  condo: {
+    id: 'condo',
+    label: { en: 'Condominium', th: 'อาคารชุด' },
+    zoneUse: { ruleId: 'R8', label: 'Condominium allowed in ย.10', measure: 'none', allowedText: 'Allowed, no size, road or station condition' },
+    openSpaceRuleId: 'R15',
+    floorM: ASSUMPTIONS.residentialFloorM,
+    floorUse: 'residential',
+    netToGross: ASSUMPTIONS.netToGross,
+    units: { kind: 'unit-mix' },
+    unitNoun: 'units',
+    parking: { kind: 'units-or-area', ruleId: 'R29' },
+    farBonusClauses: ['52', '55', '56'],
+    ruleIds: ['R31', 'R33'],
+    assumptions: [],
+  },
+  office: {
+    id: 'office',
+    label: { en: 'Office', th: 'อาคารสำนักงาน' },
+    zoneUse: { ruleId: 'R8a', label: 'Office use in ย.10', measure: 'operatingArea', limit: RULES.R8a.params.officeAreaM2, roadMinM: RULES.R8a.params.roadMinM, stationM: RULES.R8a.params.stationM },
+    openSpaceRuleId: 'R16',
+    floorM: ASSUMPTIONS.officeFloorM,
+    floorUse: 'office',
+    netToGross: ASSUMPTIONS.netToGross,
+    units: { kind: 'none' },
+    unitNoun: 'units',
+    parking: { kind: 'not-researched', ruleId: 'R29', note: 'Office parking ratio not researched' },
+    farBonusClauses: ['55', '56'],
+    ruleIds: [],
+    assumptions: [
+      {
+        id: 'office-operating-area',
+        label: 'Office operating area',
+        value: 'Operating area (พื้นที่ประกอบการ) taken as 75% of total floor area',
+        basis: 'R8a: CP56 ข้อ 17 (๑๐) does not define how operating area maps to floor area',
+        ifWrong: 'If operating area meant the whole floor area, the 10,000 m² limit of R8a would be reached at 10,000 m² of GFA instead of about 13,300 m².',
+        ruleIds: ['R8a'],
+        severity: 'medium',
+      },
+    ],
+  },
+  hotel: {
+    id: 'hotel',
+    label: { en: 'Hotel', th: 'โรงแรม' },
+    zoneUse: { ruleId: 'R8b', label: 'Hotel use in ย.10', measure: 'units', limit: RULES.R8b.params.rooms, roadMinM: RULES.R8b.params.roadMinM, stationM: RULES.R8b.params.stationM },
+    openSpaceRuleId: 'R15a',
+    floorM: ASSUMPTIONS.hotelFloorM,
+    floorUse: 'residential', // guest-room floors
+    netToGross: ASSUMPTIONS.hotelNetToGross,
+    units: { kind: 'fixed-size', sizeM2: ASSUMPTIONS.hotelRoomM2 },
+    unitNoun: 'rooms',
+    parking: { kind: 'rooms-or-area', ruleId: 'R35' },
+    // โรงแรม is listed as อาคารสาธารณะ in MR55 ข้อ 1 and BMA44 ข้อ 4, so CP56 ข้อ 53–54 apply; ข้อ 52 is for residential use.
+    farBonusClauses: ['53', '54', '55', '56'],
+    ruleIds: ['R33'],
+    assumptions: [
+      {
+        id: 'hotel-rooms',
+        label: 'Hotel room count',
+        value: `Rooms = ${ASSUMPTIONS.hotelNetToGross * 100}% of guest-floor area ÷ ${ASSUMPTIONS.hotelRoomM2} m² per room`,
+        basis: 'Design assumption; the room count drives the R8b 80-room gate and R35 parking',
+        ifWrong: `Smaller rooms mean more rooms: the R8b gate (> ${RULES.R8b.params.rooms} rooms needs a ≥ ${RULES.R8b.params.roadMinM} m road or a station ≤ ${RULES.R8b.params.stationM} m) is reached on a smaller building.`,
+        ruleIds: ['R8b', 'R35'],
+        severity: 'medium',
+      },
+      {
+        id: 'hotel-no-hall',
+        label: 'Rooms-only hotel',
+        value: 'No meeting hall (ห้องโถง) or shops counted',
+        basis: 'Design assumption; BMA44 ข้อ 84(17) and MR7 ข้อ 3(1)(ข) add parking for halls and commercial space',
+        ifWrong: `Each ${RULES.R35.params.hallM2PerSpace} m² of meeting hall adds 1 parking space (BMA44 ข้อ 84(17)); a 300 m² ballroom adds 30 spaces, about 900 m² of parking floor that counts in GFA (R13).`,
+        ruleIds: ['R35', 'R13'],
+        severity: 'medium',
+      },
+    ],
+  },
+} satisfies Record<string, BuildingTypeDef>;
+
+export type KnownBuildingType = keyof typeof BUILDING_TYPES;
 
 export function ruleEnabled(opts: { disabledRules: string[] }, id: string): boolean {
   return !opts.disabledRules.includes(id);

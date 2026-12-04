@@ -1,0 +1,50 @@
+# Extending the engine
+
+The engine (`src/engine`) is driven by one data file, `src/engine/rules.ts`. Law lives in `RULES` (keyed by the ids in [RULES.md](../RULES.md)), design assumptions in `ASSUMPTIONS`, and everything that differs by building type in `BUILDING_TYPES`. Run `npx vitest run` and `npx tsc --noEmit -p .` after every change.
+
+## Add a rule
+
+1. **RULES.md**: add a row with a new id (`R36`, or a letter suffix for a variant such as `R15a`), the value, the clause, the source id from the Sources table, and a confidence (H / M / L). Quote the Thai text for anything load-bearing; where a number is ambiguous, take the stricter reading and say so.
+2. **rules.ts**: add `R36: rule({ id, title, clause, source, confidence, params })`. Numbers go in `params`, never in engine code. `rules.test.ts` fails if the id is missing from RULES.md or the source is unknown.
+3. **Apply it** where it bites:
+   - a floor-area or open-space limit: `totals.ts` (`computeTotals`);
+   - a setback or height limit: `setbacks.ts` / `heightPlane.ts` / `envelope.ts`;
+   - a pass/fail check on a scheme: `checksFor` in `designs.ts`. Guard it with `ruleEnabled(opts, 'R36')` so the user can switch it off.
+4. **Rule list**: give it a value string in `ruleEvals` (`index.ts`); unlisted rules show an empty value.
+5. **What limits this plot**: if switching it off can release floor area, add the id to `candidates` in `limits.ts` and a plain-English name to `PLAIN`.
+6. **If it rests on a guess**, add an item in `buildAssumptions` (`assumptions.ts`) with a concrete `ifWrong` for the plot. Keep it to arithmetic on the result; a re-run must reuse cached work (see `designBFloors`). The 40 ms perf test in `index.test.ts` guards this.
+7. **Tests**: one test per behaviour, with hand-derived numbers (see `index.test.ts`, `buildingTypes.test.ts`).
+
+## Add a building type
+
+Add an entry to `BUILDING_TYPES` in `rules.ts`; no engine code changes if it reuses existing kinds:
+
+| Field | What it controls | Existing kinds / values |
+|---|---|---|
+| `label` | English and Thai name | |
+| `zoneUse` | CP56 use gate and its check | `measure`: `'none'` (allowed), `'operatingArea'` (≈ GFA × `netToGross`), `'units'` (units or rooms); `limit`, `roadMinM`, `stationM` from its rule's params |
+| `openSpaceRuleId` | building-law open space, % of plot | `R15` 30% residential, `R16` 10%, `R15a` hotel 30% |
+| `floorM`, `floorUse` | typical floor-to-floor height; `FloorUse` of those floors (the UI colours `FloorUse`, so a new use needs a UI change) | `'residential'`, `'office'` |
+| `netToGross`, `units`, `unitNoun` | how units are counted | `unit-mix` (SiteOptions.unitMix), `fixed-size` (e.g. 32 m² hotel rooms), `none` |
+| `parking` | parking formula and rule id | `units-or-area` (R29), `rooms-or-area` (R35), `not-researched` (warning) |
+| `farBonusClauses` | CP56 bonus clauses shown as eligible | ข้อ 52 residential use only; 53/54 อาคารสาธารณะ only; 55/56 any building |
+| `ruleIds` | other rules that apply only to this type | `R31` minimum unit size, `R33` EIA flag |
+| `assumptions` | type-specific items for `SiteResult.assumptions` | |
+
+Then:
+
+1. Add RULES.md rows (and `RULES` entries) for any new rule ids it uses, e.g. its use gate and parking rule.
+2. A rule named in any type's `zoneUse`, `openSpaceRuleId`, `parking` or `ruleIds` is shown as applying only to the types that name it (`ruleEvals` in `index.ts`).
+3. A genuinely new formula (say, parking per bed for a hospital) is a new *kind*: add it to the union in `rules.ts` and one `case` in `requiredParking` / `parkingText` (`buildingType.ts`), never an `if (type === …)`. The test "no engine source outside rules.ts names a building type id" in `buildingTypes.test.ts` enforces this.
+4. **Tests**: copy the hotel block in `buildingTypes.test.ts`: use check pass/fail, parking against a hand-written formula, open space, floor heights, bonus eligibility.
+5. **UI** (owned separately): the type picker in `src/ui/sections.tsx` and the hash parser in `src/ui/hash.ts` list types by id; `BuildingType` is a string, and an unknown id comes back as an `unknown-building-type` error.
+
+## Add a zone
+
+The engine accepts ย.10 only (`zoneIssue` in `index.ts`); the FAR and OSR numbers are `R3` and `R5`.
+
+1. RULES.md: rows for the zone's FAR, OSR and prohibited-use list (CP56 ข้อ 8–33), read from the regulation text, not the GIS attributes (they are wrong for some polygons).
+2. rules.ts: make `R3`/`R5` params a per-zone table (e.g. `params: { 'ย.10': 8, 'ย.9': 7 }` in a new `ZONES` record) and pass the zone code into `computeTotals`.
+3. Building-type use gates differ by zone (condos above 10,000 m² need a 30 m road in ย.5–ย.7): move `zoneUse` to a per-zone map inside each type entry.
+4. index.ts `zoneIssue`: accept the new prefix; keep refusing plots that straddle zones with different rules.
+5. Tests: totals for a plot in the new zone and the straddling rule.

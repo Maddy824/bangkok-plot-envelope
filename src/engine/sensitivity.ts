@@ -5,32 +5,14 @@ import type { SiteInput, WidthSample, WidthSensitivity, WidthSource } from './ty
 import { RULES, ruleEnabled } from './rules';
 import { computeSite } from './index';
 import { bestDesign } from './limits';
+import { plausibleRange } from './roadWidth';
 
-const CLASS_RANGE: Record<string, [number, number]> = {
-  residential: [4, 16],
-  unclassified: [4, 16],
-  living_street: [4, 16],
-  service: [4, 16],
-  tertiary: [8, 20],
-  tertiary_link: [8, 20],
-  secondary: [12, 30],
-  secondary_link: [12, 30],
-  primary: [20, 45],
-  primary_link: [20, 45],
-  trunk: [20, 45],
-  trunk_link: [20, 45],
-};
+export { plausibleRange };
 
 /** Widths where the law changes: R14 brackets and R24 road minimums (plus 6 m, the R14 small-building line). */
 export const THRESHOLDS_M = [6, RULES.R14.params.narrowW, RULES.R24.params.roadMinLargeM, RULES.R14.params.wideW];
 
 const r1 = (x: number) => Math.round(x * 100) / 100;
-
-export function plausibleRange(widthM: number, source: WidthSource, osmClass: string | undefined): [number, number] {
-  if (source === 'class-default') return CLASS_RANGE[osmClass ?? ''] ?? CLASS_RANGE.residential;
-  if (source === 'bma') return [r1(Math.max(3, widthM - 2)), r1(widthM + 2)];
-  return [r1(Math.max(RULES.R34.params.minM, widthM * 0.75)), r1(Math.min(RULES.R34.params.maxM, widthM * 1.25))];
-}
 
 function sampleWidths(lo: number, hi: number, current: number): number[] {
   const step = [0.5, 1, 2, 5].find((s) => (hi - lo) / s <= 24) ?? 5;

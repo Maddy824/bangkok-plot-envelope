@@ -2,6 +2,7 @@
 // that rule off and report the extra floor area (best design) and envelope volume it would release.
 import type { Design, LimitRow, LimitsResult, SiteInput, SiteResult } from './types';
 import { RULES } from './rules';
+import { buildingTypeOf } from './buildingType';
 import { computeSite } from './index';
 
 const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
@@ -19,6 +20,8 @@ const PLAIN: Record<string, string> = {
   R5: 'the 4% open-space ratio',
   R15: 'the 30% open-space rule',
   R16: 'the 10% open-space rule',
+  R15a: 'the 30% open-space rule for hotels',
+  R35: 'the hotel parking requirement',
   R14: 'the road setback',
   R17: 'the height plane',
   R18: 'the wider-road rule for several roads',
@@ -30,7 +33,9 @@ const PLAIN: Record<string, string> = {
 };
 
 function candidates(input: SiteInput, base: SiteResult): string[] {
-  const ids = ['R3', 'R5', input.buildingType === 'office' ? 'R16' : 'R15', 'R14', 'R17', 'R21', 'R23', 'R24', 'R29'];
+  const def = buildingTypeOf(input.buildingType);
+  if (!def) return [];
+  const ids = ['R3', 'R5', def.openSpaceRuleId, 'R14', 'R17', 'R21', 'R23', 'R24', def.parking.ruleId];
   if (base.rules.find((r) => r.id === 'R18')?.applies) ids.push('R18');
   if (base.rules.find((r) => r.id === 'R27')?.applies) ids.push('R27');
   return ids.filter((id) => !input.options.disabledRules.includes(id));

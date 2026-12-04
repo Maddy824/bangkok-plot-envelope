@@ -1,8 +1,9 @@
 // Two concept designs, discrete floors (ASSUMPTIONS), each checked against the rules.
 // A: mid-rise, roof deck under 23 m (low-rise regime). B: tower on podium (high-rise regime).
 // Plates are cut from the envelope region at each floor (massing.ts); several variants are tried per design.
-import type { Binding, BuildingType, Check, Design, EdgeInfo, Floor, FloorUse, Ring, SiteOptions, Totals, XY } from './types';
-import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
+import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, Ring, SiteOptions, Totals, UnitMixEntry, XY } from './types';
+import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
+import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
 import { edgeDistances, type Regime } from './setbacks';
 import { candidateAngles, largestRect } from './rect';
@@ -22,7 +23,9 @@ export interface DesignContext {
   ring: Ring;
   edges: (EdgeInfo & { widthM: number | null })[];
   totals: Totals;
-  type: BuildingType;
+  def: BuildingTypeDef;
+  /** Resolved unit mix (validated, shares sum to 100). */
+  mix: UnitMixEntry[];
   opts: SiteOptions;
   low: EnvModel;
   high: EnvModel;
@@ -31,12 +34,22 @@ export interface DesignContext {
 
 const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
-function parkingRequired(gfa: number, ctx: DesignContext): number {
-  if (ctx.type !== 'condo' || !ruleEnabled(ctx.opts, 'R29')) return 0;
-  const p = RULES.R29.params;
-  if (gfa <= p.appliesAboveM2) return 0;
-  const unitsBig = 0; // ASSUMPTIONS.avgUnitM2 < 60: no unit ≥ 60 m²
-  return Math.max(unitsBig, Math.ceil(gfa / p.m2PerSpace));
+const sumArea = (floors: Floor[]) => floors.reduce((s, f) => s + f.areaM2, 0);
+
+/** Units (or rooms) on the type's floors. */
+function unitsOf(floors: Floor[], ctx: DesignContext): UnitCount {
+  return countUnits(ctx.def, sumArea(floors.filter((f) => f.use === ctx.def.floorUse)), ctx.mix);
+}
+
+/** Required parking for these floors: depends on GFA (parking floors count, R13) and on the units, so on the mix. */
+function parkingFor(floors: Floor[], ctx: DesignContext): number {
+  const u = unitsOf(floors, ctx);
+  return requiredParking(ctx.def, { gfaM2: sumArea(floors), units: u.total, bigUnits: u.bigUnits }, ctx.opts);
+}
+
+/** Floor area counted against the FAR cap: all floors (R13 on), or all but parking floors (R13 switched off). */
+export function farArea(floors: Floor[], opts: { disabledRules: string[] }): number {
+  return ruleEnabled(opts, 'R13') ? sumArea(floors) : sumArea(floors.filter((f) => f.use !== 'parking'));
 }
 
 const spacesOn = (f: Floor) => (f.use === 'parking' ? Math.floor(f.areaM2 / ASSUMPTIONS.parkingM2PerSpace) : f.use === 'lobby' ? Math.floor(Math.max(0, f.areaM2 - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace) : 0);
@@ -47,9 +60,7 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
   const top = floors[floors.length - 1];
   const roofDeck = top ? top.zTop : 0;
   const height = top ? roofDeck + ASSUMPTIONS.parapetM : 0;
-  const resUse: FloorUse = ctx.type === 'office' ? 'office' : 'residential';
-  const resGfa = floors.filter((f) => f.use === resUse).reduce((s, f) => s + f.areaM2, 0);
-  const units = ctx.type === 'condo' ? Math.floor((resGfa * ASSUMPTIONS.netToGross) / ASSUMPTIONS.avgUnitM2) : 0;
+  const u = unitsOf(floors, ctx);
   const d: Design = {
     id,
     name,
@@ -62,8 +73,8 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
     heightM: height,
     roofDeckM: roofDeck,
     isHighRise: floors.length > 0 && regimeOf(roofDeck, gfa) === 'highrise',
-    units,
-    parkingRequired: parkingRequired(gfa, ctx),
+    units: u.total,
+    parkingRequired: requiredParking(ctx.def, { gfaM2: gfa, units: u.total, bigUnits: u.bigUnits }, ctx.opts),
     parkingProvided: floors.reduce((s, f) => s + spacesOn(f), 0),
     checks: [],
     feasible: false,
@@ -75,20 +86,23 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
     isHighRise: d.isHighRise,
     heightPlaneMarginM: planeMargin(floors, ctx).margin,
   };
+  if (u.byEntry.length) d.unitBreakdown = u.byEntry;
   d.farShareOfCap = d.far / ctx.totals.farCap;
   d.checks = [...extraChecks, ...checksFor(d, id === 'A' ? 'lowrise' : 'highrise', ctx)];
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
 }
 
-/** Turn bottom floors into parking until R29 is met (GFA, hence the requirement, is unchanged). */
+/** Turn bottom floors into parking until the parking rule is met. GFA is unchanged (parking counts, R13), but each
+ * converted floor removes units, so the requirement is recomputed each step: a fixed point, reached monotonically. */
 function assignParking(floors: Floor[], ctx: DesignContext, from: number) {
-  const req = parkingRequired(floors.reduce((s, f) => s + f.areaM2, 0), ctx);
+  let req = parkingFor(floors, ctx);
   let prov = floors.reduce((s, f) => s + spacesOn(f), 0);
   for (let i = from; i < floors.length - 1 && prov < req; i++) {
     if (floors[i].use === 'parking') continue;
     floors[i].use = 'parking';
     prov = floors.reduce((s, f) => s + spacesOn(f), 0);
+    req = parkingFor(floors, ctx);
   }
 }
 
@@ -177,8 +191,11 @@ function masks(ctx: DesignContext, R0: Paths, depths: readonly number[], habitab
   return out;
 }
 
+// One memo per envelope model (i.e. per computeSite call), shared by every design run on it.
+const REGION_MEMO = new WeakMap<EnvModel, Map<number, Paths>>();
 const regionCache = (model: EnvModel) => {
-  const memo = new Map<number, Paths>();
+  let memo = REGION_MEMO.get(model);
+  if (!memo) { memo = new Map<number, Paths>(); REGION_MEMO.set(model, memo); }
   return (z: number): Paths => {
     const k = Math.round(z * 1000);
     let r = memo.get(k);
@@ -203,12 +220,12 @@ function pick(cands: (() => Design)[], tried: number): { d: Design; why: string 
   return { d, why: fails.length ? `no variant passes ${fails.join(', ')}` : null };
 }
 
-const osId = (ctx: DesignContext) => (ctx.type === 'office' ? 'R16' : 'R15');
+const osId = (ctx: DesignContext) => ctx.def.openSpaceRuleId;
 
 export function designA(ctx: DesignContext): Design {
   const name = 'Mid-rise: roof deck under 23 m';
-  const typ = ctx.type === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM;
-  const resUse: FloorUse = ctx.type === 'office' ? 'office' : 'residential';
+  const typ = ctx.def.floorM;
+  const resUse: FloorUse = ctx.def.floorUse;
   const hrOn = ruleEnabled(ctx.opts, 'R19');
   const hrLimit = hrOn ? RULES.R19.params.highRiseM : ctx.low.cap;
   const xlLimit = ruleEnabled(ctx.opts, 'R20') ? RULES.R20.params.extraLargeM2 - 1 : Infinity;
@@ -263,7 +280,7 @@ export function designA(ctx: DesignContext): Design {
   done.sort((a, b) => b.gfa! - a.gfa!);
   const build = (c: Cand) => () => {
     const floors = c.floors!.map((f) => ({ ...f }));
-    if (ctx.type === 'condo') assignParking(floors, ctx, 1);
+    assignParking(floors, ctx, 1);
     const n = floors.length;
     const deck = floors[n - 1].zTop;
     const gfa = c.gfa!;
@@ -292,10 +309,33 @@ export function designA(ctx: DesignContext): Design {
   return d;
 }
 
+/** Which mask and podium height won design B; lets a re-run (assumptions, R13) search only around it. */
+export interface DesignBHint {
+  mask: Mask;
+  pods: number;
+}
+const B_HINTS = new WeakMap<Design, DesignBHint>();
+export const designBHint = (d: Design): DesignBHint | undefined => B_HINTS.get(d);
+
 export function designB(ctx: DesignContext): Design {
+  return designBCore(ctx, undefined, false) as Design;
+}
+
+/** Floors of design B searched only around `hint` (same mask, podium fixed): a cheap what-if for assumptions. */
+export function designBFloors(ctx: DesignContext, hint: DesignBHint): Floor[] {
+  const r = designBCore(ctx, hint, true);
+  return Array.isArray(r) ? r : r.floors;
+}
+
+/** Parking required and provided for a set of floors. */
+export function parkingBalance(floors: Floor[], ctx: DesignContext): { required: number; provided: number } {
+  return { required: parkingFor(floors, ctx), provided: floors.reduce((s, f) => s + spacesOn(f), 0) };
+}
+
+function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: boolean): Design | Floor[] {
   const name = 'Tower on podium';
-  const typ = ctx.type === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM;
-  const resUse: FloorUse = ctx.type === 'office' ? 'office' : 'residential';
+  const typ = ctx.def.floorM;
+  const resUse: FloorUse = ctx.def.floorUse;
   const frontCheck = r24Check(ctx, ctx.totals.gfaCapM2);
   const extra = frontCheck ? [frontCheck] : [];
   const r24Note = frontCheck?.status === 'fail' ? ` Not buildable here: R24 needs ${frontCheck.required}; this plot has ${frontCheck.actual}.` : '';
@@ -317,13 +357,17 @@ export function designB(ctx: DesignContext): Design {
   if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `The 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
   let pStart = 1;
   {
-    const need = parkingRequired(cap, ctx);
+    // lower bound (no per-unit count); the loop below adds podium floors until the actual floors are served
+    const need = requiredParking(ctx.def, { gfaM2: cap, units: 0, bigUnits: 0 }, ctx.opts);
     const ground = Math.floor(Math.max(0, podA - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace);
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
   type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; nextA?: number; nextZ?: number };
+  const built = new Map<Cand, Design>(); // the winner is built once, not again by pick()
   const build = (c: Cand) => () => {
+    const hit = built.get(c);
+    if (hit) return hit;
     const fl = c.floors!;
     const tower = fl.filter((f) => f.use === resUse);
     const pods = fl.length - tower.length;
@@ -337,15 +381,17 @@ export function designB(ctx: DesignContext): Design {
     else b = { ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
+    B_HINTS.set(d, { mask: c.m, pods });
     const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R29' ? 'parking short (R29)' : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note}`
       : `No tower: ${stopTxt}. Podium only.${r24Note}`;
+    built.set(c, d);
     return d;
   };
   let tried = 0;
   let last: { done: Cand[]; p: number } | null = null;
-  for (let p = pStart; p <= ASSUMPTIONS.maxPodiumFloors; p++) {
+  for (let p = hint ? hint.pods : pStart; p <= ASSUMPTIONS.maxPodiumFloors; p++) {
     const pods: Floor[] = [toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0)];
     let z: number = ASSUMPTIONS.groundFloorM;
     let top = pod0;
@@ -358,17 +404,17 @@ export function designB(ctx: DesignContext): Design {
       z += ASSUMPTIONS.parkingFloorM;
     }
     const zPod = z;
-    const P = pods.reduce((s, f) => s + f.areaM2, 0);
+    const P = farArea(pods, ctx.opts);
     const R1 = inter(top, R(zPod + typ));
-    const ms = masks(ctx, R1, ASSUMPTIONS.towerDepthM.slice().reverse(), true, ASSUMPTIONS.towerMaxLengthM);
+    const ms = hint ? [hint.mask] : masks(ctx, R1, ASSUMPTIONS.towerDepthM.slice().reverse(), true, ASSUMPTIONS.towerMaxLengthM);
     tried = ms.length;
-    const cands: Cand[] = ms.map((m) => ({ m, a1: pathsArea(applyMask(m, R1)) }));
+    const cands: Cand[] = ms.map((m) => ({ m, a1: hint ? 0 : pathsArea(applyMask(m, R1)) }));
     cands.sort((a, b) => b.a1 - a.a1);
     const done: Cand[] = [];
     for (const c of cands.slice(0, 8)) {
       const base = applyMask(c.m, top);
       const floors = pods.map((f) => ({ ...f }));
-      let gfa = P;
+      let gfa = P; // floor area counted against the FAR cap
       let zz = zPod;
       c.stop = 'plane';
       while (true) {
@@ -386,18 +432,19 @@ export function designB(ctx: DesignContext): Design {
         zz = zt;
       }
       c.floors = floors;
-      c.gfa = gfa;
+      c.gfa = sumArea(floors);
       done.push(c);
       // Stop at the first variant that reaches the cap and passes the massing checks (e.g. R32),
       // not merely the first to reach the cap, or a wider road can make the tower fail.
-      if (gfa >= cap - MASSING.minPlateM2 && massingOK(build(c)())) break;
+      if (!lite && gfa >= cap - MASSING.minPlateM2 && massingOK(build(c)())) break;
     }
     done.sort((a, b) => b.gfa! - a.gfa!);
+    if (lite) return done[0]?.floors ?? [];
     last = { done, p };
     const bestC = done[0];
     if (!bestC) break;
     const prov = bestC.floors!.reduce((s, f) => s + spacesOn(f), 0);
-    if (prov >= parkingRequired(bestC.gfa!, ctx) || pods.length < p) break;
+    if (prov >= parkingFor(bestC.floors!, ctx) || pods.length < p) break;
   }
   if (!last || !last.done.length) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
   const { d, why } = pick(last.done.map(build), tried);
@@ -470,30 +517,18 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
   const st = (ok: boolean): 'pass' | 'fail' => (ok ? 'pass' : 'fail');
   if (!d.floors.length) return out;
   const hr = d.isHighRise;
-  // zone use
-  if (ctx.type === 'condo') {
-    if (on('R8')) out.push({ ruleId: 'R8', label: 'Condominium allowed in ย.10', required: 'Allowed, no size, road or station condition', actual: 'Condominium', status: 'pass' });
-  } else if (on('R8a')) {
-    const p = RULES.R8a.params;
-    const opArea = d.gfaM2 * ASSUMPTIONS.netToGross;
-    const road = Math.max(0, ...ctx.edges.filter((e) => e.roadId).map((e) => e.widthM ?? 0));
-    const station = opts.stationDistanceM;
-    const ok = opArea <= p.officeAreaM2 || road >= p.roadMinM || (station !== null && station <= p.stationM);
-    out.push({
-      ruleId: 'R8a',
-      label: 'Office use in ย.10',
-      required: `Operating area ≤ ${fmt(p.officeAreaM2)} m², or a road ≥ ${p.roadMinM} m, or a station ≤ ${p.stationM} m`,
-      actual: `≈ ${fmt(opArea)} m² operating area (75% of GFA, assumption); road ${fmt(road, 1)} m; station ${station === null ? 'unknown' : fmt(station) + ' m'}`,
-      status: st(ok),
-    });
-  }
-  out.push({ ruleId: 'R3', label: 'Floor area ratio', required: `GFA ≤ ${fmt(totals.gfaCapM2)} m² (FAR ${fmt(totals.farCap, 2)})`, actual: `${fmt(d.gfaM2)} m² (FAR ${fmt(d.far, 2)})`, status: st(d.gfaM2 <= totals.gfaCapM2 + 1e-6) });
+  // zone use (CP56 gate from the building-type registry)
+  const zc = zoneUseCheck(d, ctx);
+  if (zc && on(zc.ruleId)) out.push(zc);
+  const counted = farArea(d.floors, opts);
+  const exempt = counted < d.gfaM2 - 1e-6 ? `; ${fmt(d.gfaM2 - counted)} m² of parking not counted (R13 switched off)` : '';
+  out.push({ ruleId: 'R3', label: 'Floor area ratio', required: `GFA ≤ ${fmt(totals.gfaCapM2)} m² (FAR ${fmt(totals.farCap, 2)})`, actual: `${fmt(counted)} m² (FAR ${fmt(counted / A, 2)})${exempt}`, status: st(counted <= totals.gfaCapM2 + 1e-6) });
   if (on('R5')) {
     const need = (totals.osrPct / 100) * d.gfaM2;
     out.push({ ruleId: 'R5', label: 'Open space ratio (OSR)', required: `Open land ≥ ${totals.osrPct}% of GFA = ${fmt(need)} m²`, actual: `${fmt(d.openLandM2)} m²`, status: st(d.openLandM2 >= need - 1e-6) });
   }
   if (on('R6')) out.push({ ruleId: 'R6', label: 'Permeable planting', required: '≥ 50% of the OSR open space', actual: 'All open land assumed plantable (no basement under it)', status: 'pass' });
-  const osId = ctx.type === 'office' ? 'R16' : 'R15';
+  const osId = ctx.def.openSpaceRuleId;
   if (on(osId)) {
     const need = (totals.openSpacePctOfPlot / 100) * A;
     out.push({ ruleId: osId, label: 'Open space, % of plot', required: `≥ ${totals.openSpacePctOfPlot}% of plot = ${fmt(need)} m²`, actual: `${fmt(d.openLandM2)} m² (${fmt((100 * d.openLandM2) / A, 1)}%)`, status: st(d.openLandM2 >= need - 1e-6) });
@@ -533,14 +568,47 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext): Check[] {
       out.push({ ruleId: 'R32', label: 'Roof clear area for air rescue', required: `${side} × ${side} m`, actual: fits ? `A ${side} × ${side} m square fits on the top plate` : 'Top plate too small for the square', status: st(fits) });
     }
   }
-  if (on('R29')) {
-    if (ctx.type === 'condo') out.push({ ruleId: 'R29', label: 'Parking', required: `${d.parkingRequired} spaces (max(units ≥ 60 m² = 0, ⌈GFA ÷ 120⌉))`, actual: `${d.parkingProvided} spaces (30 m² each, assumption)`, status: st(d.parkingProvided >= d.parkingRequired) });
-    else out.push({ ruleId: 'R29', label: 'Parking', required: 'Office parking ratio not researched', actual: `${d.parkingProvided} spaces on the ground floor`, status: 'warn' });
+  const pk = ctx.def.parking;
+  if (on(pk.ruleId)) {
+    if (pk.kind === 'not-researched') out.push({ ruleId: pk.ruleId, label: 'Parking', required: parkingRuleText(ctx.def), actual: `${d.parkingProvided} spaces on the ground floor`, status: 'warn' });
+    else {
+      const u = unitsOf(d.floors, ctx);
+      const byArea = Math.ceil(d.gfaM2 / RULES.R29.params.m2PerSpace);
+      const how = pk.kind === 'units-or-area'
+        ? `max(units ≥ ${RULES.R29.params.unitMinM2} m² = ${u.bigUnits}, ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉ = ${byArea})`
+        : `${u.total} ${ctx.def.unitNoun}: ${parkingRuleText(ctx.def)}`;
+      out.push({ ruleId: pk.ruleId, label: 'Parking', required: `${d.parkingRequired} spaces (${how})`, actual: `${d.parkingProvided} spaces (30 m² each, assumption)`, status: st(d.parkingProvided >= d.parkingRequired) });
+    }
   }
-  if (on('R31') && ctx.type === 'condo') out.push({ ruleId: 'R31', label: 'Minimum unit size', required: `≥ ${RULES.R31.params.unitMinM2} m²`, actual: `Average ${ASSUMPTIONS.avgUnitM2} m² (assumption)`, status: 'pass' });
-  if (on('R33') && ctx.type === 'condo') out.push({ ruleId: 'R33', label: 'EIA (threshold unverified)', required: `Commonly quoted: ≥ ${RULES.R33.params.units} units or ≥ ${fmt(RULES.R33.params.gfaM2)} m²`, actual: `${d.units} units, ${fmt(d.gfaM2)} m²; not verified`, status: 'warn' });
+  const own = (id: string) => ctx.def.ruleIds.includes(id) && on(id);
+  if (own('R31')) {
+    const min = Math.min(...ctx.mix.map((e) => e.sizeM2));
+    out.push({ ruleId: 'R31', label: 'Minimum unit size', required: `≥ ${RULES.R31.params.unitMinM2} m²`, actual: `Smallest unit in the mix ${fmt(min, 1)} m² (assumption)`, status: st(min >= RULES.R31.params.unitMinM2) });
+  }
+  if (own('R33')) out.push({ ruleId: 'R33', label: 'EIA (threshold unverified)', required: `Commonly quoted: ≥ ${RULES.R33.params.units} ${ctx.def.unitNoun} or ≥ ${fmt(RULES.R33.params.gfaM2)} m²`, actual: `${d.units} ${ctx.def.unitNoun}, ${fmt(d.gfaM2)} m²; not verified`, status: 'warn' });
   if (on('R28')) out.push({ ruleId: 'R28', label: 'Special-area ordinances', required: 'Not checked by this tool', actual: 'Not checked', status: 'warn' });
   return out;
+}
+
+/** CP56 zone-use gate for this type (R8 / R8a / R8b …), from the registry. */
+function zoneUseCheck(d: Design, ctx: DesignContext): Check | null {
+  const g = ctx.def.zoneUse;
+  if (g.measure === 'none') return { ruleId: g.ruleId, label: g.label, required: g.allowedText ?? 'Allowed', actual: ctx.def.label.en, status: 'pass' };
+  const road = Math.max(0, ...ctx.edges.filter((e) => e.roadId).map((e) => e.widthM ?? 0));
+  const station = ctx.opts.stationDistanceM;
+  const limit = g.limit ?? Infinity, roadMin = g.roadMinM ?? Infinity, stationMax = g.stationM ?? -Infinity;
+  const pct = fmt(ctx.def.netToGross * 100);
+  const [amount, required, what] = g.measure === 'operatingArea'
+    ? [d.gfaM2 * ctx.def.netToGross, `Operating area ≤ ${fmt(limit)} m²`, `≈ ${fmt(d.gfaM2 * ctx.def.netToGross)} m² operating area (${pct}% of GFA, assumption)`]
+    : [d.units, `≤ ${fmt(limit)} ${ctx.def.unitNoun}`, `${d.units} ${ctx.def.unitNoun} (assumption: ${pct}% of floor area ÷ unit size)`];
+  const ok = amount <= limit || road >= roadMin || (station !== null && station <= stationMax);
+  return {
+    ruleId: g.ruleId,
+    label: g.label,
+    required: `${required}, or a road ≥ ${roadMin} m, or a station ≤ ${stationMax} m`,
+    actual: `${what}; road ${fmt(road, 1)} m; station ${station === null ? 'unknown' : fmt(station) + ' m'}`,
+    status: ok ? 'pass' : 'fail',
+  };
 }
 
 export { openLandMin };

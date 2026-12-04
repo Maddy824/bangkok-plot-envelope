@@ -8,7 +8,8 @@ export type XY = [number, number]; // metres, local east/north
 export type XYZ = [number, number, number];
 export type Ring = XY[]; // open ring (first vertex not repeated), counter-clockwise for outer rings
 
-export type BuildingType = 'condo' | 'office';
+/** A key of BUILDING_TYPES in src/engine/rules.ts; computeSite returns an 'unknown-building-type' error otherwise. */
+export type BuildingType = string;
 
 export type WidthSource = 'bma' | 'class-default' | 'user';
 
@@ -146,7 +147,9 @@ export interface Design {
   heightM: number; // to highest point
   roofDeckM: number; // to roof-deck floor (high-rise test)
   isHighRise: boolean;
-  units: number;
+  units: number; // units, or rooms for a hotel (BUILDING_TYPES[type].unitNoun)
+  /** v3: units per unit-mix entry (or rooms), summing to `units`. */
+  unitBreakdown?: { label: string; sizeM2: number; count: number }[];
   parkingRequired: number;
   parkingProvided: number;
   checks: Check[];
