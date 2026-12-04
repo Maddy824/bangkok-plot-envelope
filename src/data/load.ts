@@ -20,6 +20,14 @@ export interface ZoneProps {
   zone: string;
   colour: string;
 }
+export interface WaterwayProps {
+  id: string;
+  name: string;
+  kind: string;
+  width: number;
+  wsrc: 'osm' | 'default';
+  covered?: boolean;
+}
 export interface StationProps {
   name: string;
   kind: 'station' | 'platform';
@@ -29,12 +37,15 @@ export type BuildingFC = FeatureCollection<Polygon | MultiPolygon, BuildingProps
 export type RoadFC = FeatureCollection<LineString, RoadProps>;
 export type ZoneFC = FeatureCollection<Polygon | MultiPolygon, ZoneProps>;
 export type StationFC = FeatureCollection<Point, StationProps>;
+export type WaterwayFC = FeatureCollection<LineString | Polygon | MultiPolygon, WaterwayProps>;
 
 export interface SiteData {
   buildings: BuildingFC | null;
   roads: RoadFC | null;
   zones: ZoneFC | null;
   stations: StationFC | null;
+  /** Optional layer: null means no waterway data for this area (R27 is then not handled). */
+  waterways: WaterwayFC | null;
   missing: string[];
 }
 
@@ -53,11 +64,12 @@ async function getJSON<T>(file: string): Promise<T | null> {
 }
 
 export async function loadSiteData(): Promise<SiteData> {
-  const [buildings, roads, zones, stations] = await Promise.all([
+  const [buildings, roads, zones, stations, waterways] = await Promise.all([
     getJSON<BuildingFC>('buildings.geojson'),
     getJSON<RoadFC>('roads.geojson'),
     getJSON<ZoneFC>('zones.geojson'),
     getJSON<StationFC>('stations.geojson'),
+    getJSON<WaterwayFC>('waterways.geojson'),
   ]);
   if (buildings) buildings.features.forEach((f: Feature, i) => (f.id = i + 1));
   if (roads) roads.features.forEach((f: Feature, i) => (f.id = i + 1));
@@ -66,5 +78,6 @@ export async function loadSiteData(): Promise<SiteData> {
   if (!roads) missing.push('roads');
   if (!zones) missing.push('zones');
   if (!stations) missing.push('stations');
-  return { buildings, roads, zones, stations, missing };
+  // waterways is optional and reported separately (R27 says "not handled" without it).
+  return { buildings, roads, zones, stations, waterways, missing };
 }

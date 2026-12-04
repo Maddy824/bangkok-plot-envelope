@@ -1,9 +1,22 @@
-// One store for the whole app. Inputs live here; the engine result is derived
-// synchronously whenever an input changes (the engine takes milliseconds).
+// One store for the whole app. Inputs live here; the engine result is derived from them.
+// Input changes are coalesced: however many arrive in a frame (a vertex drag, typing a width),
+// the engine runs once on the next animation frame with the latest inputs. Nothing is queued.
 import { create } from 'zustand';
 import { computeSite, type BuildingType, type LngLat, type RoadInput, type SiteInput, type SiteResult } from './engine';
 import type { SiteData } from './data/load';
-import { buildingsOnPlot, findRoads, findZone, nearestStation, type CandidateRoad, type StationHit, type ZoneHit } from './data/site';
+import {
+  buildingsOnPlot,
+  findRoads,
+  findZone,
+  nearWaterways,
+  nearestStation,
+  zoneShares,
+  type CandidateRoad,
+  type NearWaterways,
+  type StationHit,
+  type ZoneHit,
+  type ZoneShare,
+} from './data/site';
 
 export type Regime = 'lowrise' | 'highrise';
 export type DesignId = 'A' | 'B';
@@ -15,9 +28,12 @@ export interface RoadRow extends CandidateRoad {
 
 interface Derived {
   zone: ZoneHit | null;
+  /** Share of the plot in each zone polygon, largest first; more than one entry means it straddles zones. */
+  zoneShares: ZoneShare[];
   roads: CandidateRoad[];
   station: StationHit | null;
   hiddenBuildings: number[];
+  water: NearWaterways;
 }
 
 export interface AppState {
@@ -33,6 +49,8 @@ export interface AppState {
   drawMessage: string | null;
   site: Derived;
   roadRows: RoadRow[];
+  /** The exact engine input behind `result` (lazy analyses reuse it). */
+  input: SiteInput | null;
   result: SiteResult | null;
   resultVersion: number;
   computeMs: number;
@@ -56,18 +74,24 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('mock
   void import('./ui/devMock').then((m) => (devMock = m.mockResult));
 }
 
-const EMPTY_SITE: Derived = { zone: null, roads: [], station: null, hiddenBuildings: [] };
+const EMPTY_SITE: Derived = { zone: null, zoneShares: [], roads: [], station: null, hiddenBuildings: [], water: { inputs: [], covered: [], listed: [] } };
 
 export const ROAD_WIDTH_MIN = 2;
 export const ROAD_WIDTH_MAX = 80;
 
 function deriveSite(plot: LngLat[] | null, data: SiteData | null): Derived {
   if (!plot || plot.length < 3 || !data) return EMPTY_SITE;
+  const shares = zoneShares(plot, data.zones);
+  const centroidZone = findZone(plot, data.zones);
+  // The zone holding most of the plot names it; the centroid is the fallback if clipping found nothing.
+  const zone = shares.length ? { code: shares[0].code, zone: shares[0].zone, colour: shares[0].colour } : centroidZone;
   return {
-    zone: findZone(plot, data.zones),
+    zone,
+    zoneShares: shares,
     roads: findRoads(plot, data.roads),
     station: nearestStation(plot, data.stations),
     hiddenBuildings: buildingsOnPlot(plot, data.buildings),
+    water: nearWaterways(plot, data.waterways),
   };
 }
 
@@ -80,8 +104,8 @@ function roadRows(site: Derived, overrides: Record<string, number>): RoadRow[] {
   });
 }
 
-function run(s: AppState, rows: RoadRow[], site: Derived): { result: SiteResult | null; computeMs: number } {
-  if (!s.plot || s.plot.length < 3) return { result: null, computeMs: 0 };
+function run(s: AppState, rows: RoadRow[], site: Derived): { input: SiteInput | null; result: SiteResult | null; computeMs: number } {
+  if (!s.plot || s.plot.length < 3) return { input: null, result: null, computeMs: 0 };
   const input: SiteInput = {
     plot: s.plot,
     roads: rows.map((r) => ({
@@ -100,15 +124,18 @@ function run(s: AppState, rows: RoadRow[], site: Derived): { result: SiteResult 
       blankWallEdges: [],
       stationDistanceM: site.station ? site.station.distM : null,
     },
+    waterways: site.water.inputs,
+    zoneOverlaps: site.zoneShares.map((z) => ({ code: z.code, sharePct: z.sharePct })),
   };
   const t0 = performance.now();
   try {
     let result = computeSite(input);
     if (import.meta.env.DEV && devMock && result.issues.some((i) => i.code === 'engine-pending')) result = devMock(input);
-    return { result, computeMs: performance.now() - t0 };
+    return { input, result, computeMs: performance.now() - t0 };
   } catch (err) {
     console.error(err);
     return {
+      input,
       result: {
         ok: false,
         issues: [
@@ -132,13 +159,24 @@ function run(s: AppState, rows: RoadRow[], site: Derived): { result: SiteResult 
 }
 
 export const useApp = create<AppState>((set, get) => {
-  /** Recompute; `resite` re-derives zone/roads/stations (only needed when the plot or data change). */
+  // Coalescing: inputs are written at once (the panel reflects them immediately); the engine runs
+  // once per animation frame on whatever the inputs are by then.
+  let frame = 0;
+  let resitePending = false;
+  const flush = () => {
+    frame = 0;
+    const s = get();
+    const site = resitePending ? deriveSite(s.plot, s.data) : s.site;
+    resitePending = false;
+    const rows = roadRows(site, s.widthOverrides);
+    const { input, result, computeMs } = run(s, rows, site);
+    set({ site, roadRows: rows, input, result, computeMs, resultVersion: s.resultVersion + 1 });
+  };
+  /** Record inputs and schedule a recompute; `resite` re-derives zone/roads/stations/water (plot or data changed). */
   const update = (patch: Partial<AppState>, resite: boolean) => {
-    const next = { ...get(), ...patch } as AppState;
-    const site = resite ? deriveSite(next.plot, next.data) : next.site;
-    const rows = roadRows(site, next.widthOverrides);
-    const { result, computeMs } = run(next, rows, site);
-    set({ ...patch, site, roadRows: rows, result, computeMs, resultVersion: get().resultVersion + 1 });
+    if (resite) resitePending = true;
+    set(patch);
+    if (!frame) frame = requestAnimationFrame(flush);
   };
 
   return {
@@ -154,6 +192,7 @@ export const useApp = create<AppState>((set, get) => {
     drawMessage: null,
     site: EMPTY_SITE,
     roadRows: [],
+    input: null,
     result: null,
     resultVersion: 0,
     computeMs: 0,

@@ -7,20 +7,24 @@ import type { DesignId, Regime } from '../store';
 
 type RGBA = [number, number, number, number];
 
+// Schemes read as pale concrete with a cool cast; uses are told apart by value and a slight hue.
 export const USE_COLOURS: Record<FloorUse, RGBA> = {
-  residential: [198, 182, 156, 255],
-  office: [170, 186, 206, 255],
-  parking: [242, 240, 235, 255],
-  lobby: [226, 219, 206, 255],
-  amenity: [172, 198, 166, 255],
+  residential: [176, 192, 205, 255],
+  office: [150, 184, 178, 255],
+  parking: [229, 233, 235, 255],
+  lobby: [104, 122, 138, 255],
+  amenity: [196, 206, 150, 255],
 };
 
-const ENVELOPE: RGBA = [150, 175, 220, 70];
-const ENVELOPE_HI: RGBA = [226, 128, 40, 140];
-const EDGE: RGBA = [93, 116, 168, 210];
-const EDGE_HI: RGBA = [190, 84, 10, 255];
-const PLOT_LINE: RGBA = [200, 55, 45, 255];
-const SETBACK_LINE: RGBA = [93, 116, 168, 230];
+export const rgb = (c: number[]) => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+// The legal volume is marigold glass; a rule pointed at in the panel lights up magenta.
+const ENVELOPE: RGBA = [236, 172, 40, 62];
+const ENVELOPE_HI: RGBA = [208, 21, 107, 110];
+const EDGE: RGBA = [176, 112, 0, 225];
+const EDGE_HI: RGBA = [178, 16, 92, 255];
+const PLOT_LINE: RGBA = [208, 21, 107, 255];
+const SETBACK_LINE: RGBA = [176, 112, 0, 230];
 
 const GROUND_Z = 0.04;
 const FLOOR_GAP = 0.3;
@@ -116,26 +120,29 @@ export function buildLayers(s: LayerState): Layer[] {
     if (ring?.length) {
       const cx = ring.reduce((a, p) => a + p[0], 0) / ring.length;
       const cy = ring.reduce((a, p) => a + p[1], 0) / ring.length;
-      label = (
-        new TextLayer<{ p: [number, number, number]; t: string }>({
-          ...common,
-          id: 'massing-label',
-          data: [{ p: [cx, cy, design.heightM + 4], t: `Option ${design.id}: ${design.floors.length} storeys, ${design.heightM.toFixed(1)} m` }],
-          getPosition: (d) => d.p,
-          getText: (d) => d.t,
-          getSize: 12,
-          getColor: [27, 25, 22, 255],
-          fontFamily: 'Inter, system-ui, sans-serif',
-          fontWeight: 600,
-          background: true,
-          getBackgroundColor: [255, 255, 255, 235],
-          backgroundPadding: [8, 4],
-          getBorderColor: [217, 211, 200, 255],
-          getBorderWidth: 1,
-          getPixelOffset: [0, -6],
-          parameters: { depthCompare: 'always' },
-        })
-      );
+      const deck = design.heights?.roofDeckM ?? design.roofDeckM;
+      const topM = design.heights?.topM ?? design.heightM;
+      const text = `Scheme ${design.id}, ${design.floors.length} storeys\nRoof deck ${deck.toFixed(1)} m (23 m line, R19)\nTop ${topM.toFixed(1)} m (height plane, R17)`;
+      label = new TextLayer<{ p: [number, number, number]; t: string }>({
+        ...common,
+        id: 'massing-label',
+        data: [{ p: [cx, cy, topM + 4], t: text }],
+        getPosition: (d) => d.p,
+        getText: (d) => d.t,
+        getSize: 12,
+        lineHeight: 1.4,
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'bottom',
+        getColor: [255, 255, 255, 255],
+        fontFamily: '"IBM Plex Sans", system-ui, sans-serif',
+        fontWeight: 500,
+        characterSet: 'auto',
+        background: true,
+        getBackgroundColor: [20, 32, 41, 238],
+        backgroundPadding: [9, 6],
+        getPixelOffset: [0, -10],
+        parameters: { depthCompare: 'always' },
+      });
     }
   }
 

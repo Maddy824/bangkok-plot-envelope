@@ -1,28 +1,50 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Noto+Sans+Thai:wght@400..600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap');
 @import 'tailwindcss';
 
+/*
+  Identity: a surveyor's sheet. Cool mineral paper, slate ink, a magenta boundary line (the colour
+  Bangkok taxis made famous, and the colour of a cadastral boundary on a marked-up print), a
+  marigold volume for what the law allows, and pale concrete for the schemes.
+  Type: IBM Plex Sans for reading, its Condensed cut for headings and figures, Plex Sans Thai
+  for clause names.
+*/
 :root {
-  --c-bg: #fbfaf7;
-  --c-surface: #ffffff;
-  --c-ink: #1b1916;
-  --c-ink-2: #4a453e;
-  --c-muted: #6b645a;
-  --c-line: #e3dfd8;
-  --c-line-strong: #cfc9bf;
-  --c-ground: #efede8;
-  --c-plot: #c8372d;
-  --c-zone: #b05800;
-  --c-envelope: #5d74a8;
-  --c-envelope-soft: #e8edf6;
-  --c-comply: #1b6f49;
-  --c-settle: #a8701a;
+  --c-bg: #edf0ee;
+  --c-surface: #fbfcfb;
+  --c-raise: #ffffff;
+  --c-ink: #142029;
+  --c-ink-2: #34434f;
+  --c-muted: #55636e;
+  --c-line: #d3dad8;
+  --c-line-strong: #aeb9b7;
+  --c-ground: #e1e6e4;
+
+  --c-accent: #b3125d; /* boundary magenta: primary action, plot line */
+  --c-accent-hover: #8f0d4a;
+  --c-accent-soft: #f7e4ec;
+  --c-plot: #d0156b;
+
+  --c-volume: #e3a21a; /* marigold: the legal volume on the map */
+  --c-volume-ink: #8a5a00; /* marigold dark enough for text */
+  --c-volume-soft: #fbf1d9;
+
+  --c-water: #2f7fc1;
+  --c-water-soft: #e3eff9;
+
+  --c-pass: #0d7358;
+  --c-pass-soft: #e0f1eb;
+  --c-check: #94570a;
+  --c-check-soft: #fdf0d8;
+  --c-check-line: #e7b24c;
   --c-fail: #b42318;
-  --c-select: #eff3ff;
-  --font-sans: 'Inter', 'Noto Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --c-fail-soft: #fbe6e3;
+
+  --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-cond: 'IBM Plex Sans Condensed', 'IBM Plex Sans Thai', 'IBM Plex Sans', system-ui, sans-serif;
 }
 
 @theme {
-  --font-sans: 'Inter', 'Noto Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
 }
 
 html,
@@ -37,19 +59,22 @@ body {
   color: var(--c-ink);
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss01';
 }
 
 .num {
   font-variant-numeric: tabular-nums;
 }
+.cond {
+  font-family: var(--font-cond);
+  letter-spacing: -0.005em;
+}
 
 :focus-visible {
-  outline: 2px solid var(--c-envelope);
+  outline: 2px solid var(--c-accent);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 3px;
 }
 
 button {
@@ -59,61 +84,115 @@ button:disabled {
   cursor: default;
 }
 
-/* Pill buttons */
+/* Buttons: squared-off with a 6px radius, a 1px rule, a firm press. */
 .btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: 999px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   color: var(--c-ink);
-  box-shadow: inset 0 0 0 1px var(--c-line-strong);
-  background: var(--c-surface);
-  transition: background-color 120ms, box-shadow 120ms;
+  background: var(--c-raise);
+  border: 1px solid var(--c-line-strong);
+  transition: background-color 120ms, border-color 120ms, transform 80ms;
 }
 .btn:hover:not(:disabled) {
   background: var(--c-ground);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 .btn:disabled {
   opacity: 0.45;
 }
 .btn-primary {
-  background: var(--c-ink);
+  background: var(--c-accent);
+  border-color: var(--c-accent);
   color: #fff;
-  box-shadow: none;
 }
 .btn-primary:hover:not(:disabled) {
-  background: #3a3631;
+  background: var(--c-accent-hover);
+  border-color: var(--c-accent-hover);
+}
+.btn-lg {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .btn[aria-pressed='true'] {
   background: var(--c-ink);
+  border-color: var(--c-ink);
   color: #fff;
-  box-shadow: none;
+}
+.link {
+  color: var(--c-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--c-line-strong);
+  text-underline-offset: 3px;
+}
+.link:hover {
+  text-decoration-color: var(--c-accent);
 }
 
 /* Segmented control */
 .seg {
   display: inline-flex;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: 7px;
   background: var(--c-ground);
+  border: 1px solid var(--c-line);
 }
 .seg button {
   height: 28px;
-  padding: 0 14px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: 5px;
   font-size: 13px;
   font-weight: 500;
   color: var(--c-ink-2);
 }
 .seg button[aria-pressed='true'] {
-  background: var(--c-surface);
+  background: var(--c-raise);
   color: var(--c-ink);
-  box-shadow: 0 0 0 1px var(--c-line), 0 1px 2px rgba(40, 30, 20, 0.08);
+  box-shadow: 0 0 0 1px var(--c-line-strong);
+}
+.seg button:disabled {
+  opacity: 0.5;
+}
+
+/* Panel tabs (section index) */
+.tabs {
+  display: flex;
+  gap: 2px;
+}
+.tabs button {
+  position: relative;
+  height: 40px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+.tabs button:hover {
+  color: var(--c-ink);
+}
+.tabs button[aria-current='true'] {
+  color: var(--c-ink);
+}
+.tabs button[aria-current='true']::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  background: var(--c-accent);
 }
 
 /* Data tables */
@@ -125,10 +204,10 @@ button:disabled {
 .tbl th {
   text-align: left;
   font-weight: 500;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--c-muted);
   padding: 6px 8px;
-  border-bottom: 1px solid var(--c-line);
+  border-bottom: 1px solid var(--c-line-strong);
 }
 .tbl td {
   padding: 7px 8px;
@@ -147,21 +226,51 @@ button:disabled {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: 2px;
   flex: none;
 }
 
+.card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+}
+
+/* Skeleton for lazy analyses */
+.skel {
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--c-ground) 0%, #edf1ef 50%, var(--c-ground) 100%);
+  background-size: 200% 100%;
+  animation: skel 1.2s ease-in-out infinite;
+}
+@keyframes skel {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
 input[type='range'] {
-  accent-color: var(--c-ink);
+  accent-color: var(--c-accent);
 }
 
 .maplibregl-ctrl-attrib {
   font-size: 10.5px;
-  background: rgba(255, 255, 255, 0.85) !important;
+  background: rgba(251, 252, 251, 0.88) !important;
 }
 .maplibregl-ctrl-group {
-  border-radius: 10px !important;
-  box-shadow: 0 0 0 1px var(--c-line) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 0 0 1px var(--c-line-strong) !important;
+}
+
+.sr-only-focusable:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
