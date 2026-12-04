@@ -11,6 +11,8 @@ A concept-stage feasibility tool for developers evaluating land in Bangkok's hig
 3. Review clause-linked rules, the 3D envelope, design options, floor schedules and checklists (Passes / Needs a check / Fails).
 4. Explore assumptions, rule switches, width sensitivity and the Bangkok-time sun/shadow study. Share the current settings by URL or print the A4 study as PDF.
 
+The compact **Concept screening** summary stays above the study tabs: the modelled FAR cap, its basis and the fitting schemes update together. Select a scheme there to open it. New plots are framed with their 3D volumes; the camera yields to manual navigation.
+
 The gold volume models setbacks and height planes in the surrounding mapped buildings. Switch between the **low-rise** regime (roof deck below 23 m and gross GFA below 10,000 m²) and **high-rise / extra-large** regime (6 m from every boundary, including podium and basement). Numeric and eligibility rules constrain concepts, not the gold geometry. The displayed top may be a massing cutoff, not a legal height limit.
 
 Concept A is a mid-rise; B is a tower on a podium. If B fails, the bounded search tries a garden-oriented C with more open land. Failed attempts and conditional road-width trials are separate from fitting options. Some plots have fewer than two fitting designs. Gross GFA always includes parking; R13 off excludes parking only from zoning FAR-counted area.

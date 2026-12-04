@@ -19,7 +19,7 @@ import { drawValidation, plotEditFlags, sameDrawnPlot } from './drawValidation';
 import type * as LayerModule from './layers';
 import { cacheByKeys } from './layerCache';
 import { shadowLayerData, subscribeShadows } from './sun/bridge';
-import { bboxOf } from '../data/geo';
+import { envelopeHeight, plotCamera } from './plotFraming';
 import { contextOpacity, pixelRatioFor, RenderQuality, type Quality } from './renderQuality';
 import { perfMark, perfStart, perfEnd } from '../perfTrace';
 
@@ -51,6 +51,9 @@ export const mapCtl = {
 };
 
 const PLOT_COLOUR = '#d0156b';
+// The responsive layout can remount the map. Keep a user-controlled view for
+// the same plot, but never carry it over to a newly placed plot.
+let manualView: { plot: LngLat[]; camera: { center: LngLat; zoom: number; pitch: number; bearing: number; roll: number } } | null = null;
 
 /** Current drawing mode, for the toolbar and the first-screen call to action. */
 export function useDrawMode(): DrawMode {
@@ -68,13 +71,6 @@ function webgl2Available(): boolean {
   } catch {
     return false;
   }
-}
-
-function padFor(map: MLMap) {
-  const c = map.getContainer();
-  const v = Math.round(Math.min(140, c.clientHeight * 0.18));
-  const h = Math.round(Math.min(120, c.clientWidth * 0.12));
-  return { top: v + 30, bottom: v, left: h, right: h };
 }
 
 export function MapView({ showMassing }: { showMassing: boolean }) {
@@ -100,11 +96,14 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       return;
     }
     let map: MLMap;
+    const initialPlot = useApp.getState().plot;
+    const restoredView = manualView?.plot === initialPlot ? manualView.camera : undefined;
     try {
       map = new MLMap({
         container: el.current,
         style: BASEMAP,
         ...START,
+        ...restoredView,
         maxPitch: 75,
         attributionControl: false,
         canvasContextAttributes: { antialias: true },
@@ -162,6 +161,20 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     let appliedQuality: Quality = 0;
     let qualityFrame = 0;
     let plotFit = false;
+    let ownedPlot: LngLat[] | null = null;
+    let frameRequest = 0;
+    let framedResult = false;
+    let lastFitWidth = 0;
+    let lastFitHeight = 0;
+    let animateFit = false;
+    const cameraPose = () => [map.getCenter().lng, map.getCenter().lat, map.getZoom(), map.getPitch(), map.getBearing(), map.getRoll()].join(',');
+    let lastPose = cameraPose();
+    const releaseFit = () => {
+      ownedPlot = null;
+      if (frameRequest) cancelAnimationFrame(frameRequest);
+      frameRequest = 0;
+      animateFit = false;
+    };
     let canvasWidth = map.getContainer().clientWidth;
     let canvasHeight = map.getContainer().clientHeight;
     map.on('resize', () => {
@@ -179,10 +192,18 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
     map.on('movestart', (e) => {
       plotFit = (e as typeof e & { plotFit?: boolean }).plotFit === true;
+      if (!plotFit && e.originalEvent) releaseFit();
       resetQuality();
       perfMark('map-move-start', { plotFit });
     });
+    map.on('move', e => {
+      if (e.originalEvent) releaseFit();
+    });
     map.on('moveend', () => {
+      // A resize emits movement events too, but does not change the camera pose.
+      const pose = cameraPose();
+      if (!plotFit && lastPose !== pose) releaseFit();
+      lastPose = pose;
       perfMark('map-move-end', { plotFit });
       plotFit = false;
       resetQuality();
@@ -396,7 +417,6 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
             properties: { mode: 'polygon' },
           } as GeoJSONStoreFeatures,
         ]);
-        mapCtl.fitPlot(plot);
       }
       draw.setMode('static');
       mapCtl.setMode('idle');
@@ -482,6 +502,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
     mapCtl.startDraw = () => {
       if (!draw) return;
+      releaseFit();
+      map.stop();
       useApp.getState().setDrawMessage(null);
       void ensureOverlay();
       draw.setMode('polygon');
@@ -500,6 +522,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
     mapCtl.startEdit = () => {
       if (!draw) return;
+      releaseFit();
+      map.stop();
       const f = draw.getSnapshot().find((x) => x.geometry.type === 'Polygon');
       draw.setMode('select');
       if (f) draw.selectFeature(f.id!);
@@ -514,27 +538,52 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       mapCtl.setMode('idle');
       useApp.getState().setPlot(null);
     };
-    mapCtl.fitPlot = (p, animate = true) => {
-      const b = bboxOf(p);
-      // MapLibre's resize() writes both canvas dimensions even when unchanged.
-      // Preserve the drawing buffer unless the layout really changed.
-      resetQuality();
-      const c = map.getContainer();
-      if (canvasWidth !== c.clientWidth || canvasHeight !== c.clientHeight) {
+    // Reframe once on plot placement and once its matching result arrives.
+    // A layout change can refine the fit until the user takes over the camera.
+    const requestFit = (animate = false) => {
+      if (!loaded || !ownedPlot) return;
+      animateFit ||= animate;
+      if (frameRequest) return;
+      frameRequest = requestAnimationFrame(() => {
+        frameRequest = 0;
+        const animate = animateFit;
+        animateFit = false;
+        const s = useApp.getState();
+        if (!ownedPlot || s.plot !== ownedPlot) return;
+        if (map.isMoving() && !plotFit) { releaseFit(); return; }
+        const container = map.getContainer();
+        const width = container.clientWidth, height = container.clientHeight;
+        // Preserve the shared drawing buffer unless the layout really changed.
+        resetQuality();
+        if (canvasWidth !== width || canvasHeight !== height) {
+          const start = perfStart();
+          map.resize({ plotFit: true });
+          perfEnd('fit-layout-resize', start);
+        }
+        const ready = s.inputVersion === s.resultVersion && !!s.result;
+        const camera = plotCamera(ownedPlot, ready ? envelopeHeight(s.result) : 0,
+          { width, height }, map.getBearing(), map.getVerticalFieldOfView(), window.innerWidth < 900, map.getMaxZoom());
+        if (!camera) return;
+        lastFitWidth = width;
+        lastFitHeight = height;
+        framedResult ||= ready;
         const start = perfStart();
-        map.resize();
-        perfEnd('fit-layout-resize', start);
-      }
-      const start = perfStart();
-      map.fitBounds(
-        [
-          [b.minX, b.minY],
-          [b.maxX, b.maxY],
-        ],
-        { padding: padFor(map), maxZoom: map.getContainer().clientWidth < 600 ? 17.2 : 17.8, pitch: 55, bearing: map.getBearing(), duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 700 : 0 },
-        { plotFit: true },
-      );
-      perfEnd('fit-plot', start);
+        map.easeTo({ ...camera, duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 450 : 0 }, { plotFit: true });
+        perfEnd('fit-plot', start);
+      });
+    };
+    const beginFit = (p: LngLat[] | null) => {
+      releaseFit();
+      if (p && loaded && map.isMoving()) map.stop();
+      ownedPlot = p;
+      framedResult = false;
+      lastFitWidth = lastFitHeight = 0;
+      requestFit(true);
+    };
+    mapCtl.fitPlot = (p, animate = true) => {
+      if (p !== useApp.getState().plot) return;
+      ownedPlot = p;
+      requestFit(animate);
     };
 
     const ensureOverlay = async () => {
@@ -568,12 +617,9 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       } finally { overlayLoading = false; }
     };
 
-    let lastHeight = el.current.clientHeight;
     const layout = new ResizeObserver(() => {
-      const h = map.getContainer().clientHeight;
-      const p = useApp.getState().plot;
-      if (loaded && p && map.getContainer().clientWidth < 600 && lastHeight - h > 16) mapCtl.fitPlot(p, false);
-      lastHeight = h;
+      const c = map.getContainer();
+      if (ownedPlot && (c.clientWidth !== lastFitWidth || c.clientHeight !== lastFitHeight)) requestFit();
     });
     layout.observe(el.current);
 
@@ -592,6 +638,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       el.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')?.classList.remove('maplibregl-compact-show');
       setupDraw();
       pushPlotToDraw(useApp.getState().plot);
+      // Shared links can set the plot before the map has loaded.
+      if (ownedPlot) requestFit(true);
       updateFrontage();
       refresh();
       if (!document.body.dataset.mapReady) {
@@ -602,10 +650,18 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       void ensureOverlay();
     });
 
+    if (!restoredView) beginFit(initialPlot);
     const unsub = useApp.subscribe((s, prev) => {
       if (s.data !== prev.data) addDataLayers();
       if (s.site !== prev.site) updateFilters();
-      if (s.plot !== prev.plot) pushPlotToDraw(s.plot);
+      if (s.plot !== prev.plot) {
+        // Corner edits follow the user's view; finishing a newly drawn plot is a placement.
+        const cornerEdit = mapCtl.mode === 'edit' && JSON.stringify(s.plot) === lastFromDraw;
+        if (cornerEdit) releaseFit();
+        else beginFit(s.plot);
+        pushPlotToDraw(s.plot);
+      }
+      if (ownedPlot && !framedResult && s.result && s.resultVersion === s.inputVersion) requestFit(true);
       if (s.plot !== prev.plot || s.result !== prev.result || s.hoverSide !== prev.hoverSide) updateFrontage();
       if (s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule) refresh();
     });
@@ -615,6 +671,13 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
     return () => {
       disposed = true;
+      const plot = useApp.getState().plot;
+      if (loaded && plot && !ownedPlot) manualView = { plot, camera: {
+        center: [map.getCenter().lng, map.getCenter().lat], zoom: map.getZoom(), pitch: map.getPitch(),
+        bearing: map.getBearing(), roll: map.getRoll(),
+      } };
+      else manualView = null;
+      releaseFit();
       if (qualityFrame) cancelAnimationFrame(qualityFrame);
       layout.disconnect();
       unsub();
