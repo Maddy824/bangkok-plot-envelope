@@ -140,3 +140,111 @@ describe('R24 continuity evidence and scheme-specific rules', () => {
     for (const floor of a.floors) for (const poly of floor.polygons) for (const p of poly[0]) expect(p[1] - south).toBeGreaterThanOrEqual(3.999);
   });
 });
+
+describe('second review', () => {
+  it('1 R24 measures the qualifying stretch rather than the entire variable-width side', () => {
+    const narrow = (id: string, x0: number, x1: number) => ({ ...road(8, -6, id, [[x0,-6],[x1,-6]]), name: 'South Road' });
+    const wide = { ...road(12,-6,'wide',[[19,-6],[21,-6]]), name: 'South Road' };
+    const junction = road(12,-6,'junction',[[21,-6],[21,-100]]);
+    const res = computeSite(input(rect(40,40), [narrow('left',-100,19), wide, narrow('right',21,100), junction]));
+    expect(check(res, 'R24').status).toBe('fail');
+    expect(check(res, 'R24').actual).toContain('2.0 m');
+  });
+  it('1 R24 merges adjoining qualifying segments but never bridges a narrow gap', () => {
+    const segment = (id: string, w: number, x0: number, x1: number) => ({ ...road(w,-6,id,[[x0,-6],[x1,-6]]), name:'South Road' });
+    const left = segment('left',8,-100,4);
+    const a = segment('a',12,4,10);
+    const middle = segment('middle',10,10,11);
+    const b = segment('b',12,11,17);
+    const right = segment('right',8,17,100);
+    const junction = road(12,-6,'junction',[[17,-6],[17,-100]]);
+    const roads = [left,a,middle,b,right,junction];
+    const pass = check(computeSite(input(rect(40,40),roads)),'R24');
+    expect(pass.status).toBe('pass');
+    expect(pass.actual).toContain('13.0 m on a 10.0 m road');
+    const fail = check(computeSite(input(rect(40,40), roads.map(r => r.id === 'middle' ? {...r,widthM:9.999} : r))),'R24');
+    expect(fail.status).toBe('fail');
+    expect(fail.actual).toContain('6.0 m');
+  });
+  it('2 R23 and R25 need a check for a non-frontage road end overlapping a corner', () => {
+    const res = computeSite(input(rect(30,40), [road(12), road(12,43,'north',[[33,43],[100,43]])]));
+    expect(res.ok).toBe(true);
+    expect(check(res,'R23').status).toBe('warn');
+    expect(check(res,'R25').status).toBe('warn');
+    expect(res.issues.some(i => i.code === 'plot-in-road')).toBe(true);
+  });
+  it('2 R23 and R25 need a check even for a 0.3 m road overlap', () => {
+    const res = computeSite(input(rect(30,40), [road(12,-5.7)]));
+    expect(check(res,'R23').status).toBe('warn');
+    expect(check(res,'R25').status).toBe('warn');
+  });
+  it('2 a touching or private road ROW does not create a public-overlap warning', () => {
+    const privateLane = {...road(10,43,'private'),osmClass:'service',registered:false};
+    const touching = road(12,46,'north');
+    const res = computeSite(input(rect(30,40), [road(12),touching,privateLane]));
+    expect(check(res,'R23').status).toBe('pass');
+    expect(check(res,'R25').status).toBe('pass');
+    expect(res.issues.some(i=>i.code==='plot-in-road')).toBe(false);
+  });
+  it('2 width sensitivity can still confirm a tower at 10 m when the ROW does not overlap', () => {
+    const south = road(9.5,-5.5,'south',[[-100,-5.5],[100,-5.5]]);
+    const junction = road(12,-5.5,'junction',[[100,-5.5],[100,-100]]);
+    const ws = computeWidthSensitivity(input(rect(30,40),[south,junction]),'south');
+    expect(ws.samples.find(s=>s.widthM===9.5)?.towerAllowed).toBe(false);
+    expect(ws.samples.find(s=>s.widthM===10)?.towerAllowed).toBe(true);
+    expect(ws.flips.some(f=>f.atWidthM===10 && /tower becomes possible/i.test(f.what))).toBe(true);
+  });
+  it('3 an unregistered service lane on the frontage does not govern R17', () => {
+    const lane = { ...road(10,45,'lane'), osmClass: 'service', registered: false };
+    const res = computeSite(input(rect(80,40), [road(12), lane]));
+    expect(res.envelopes!.highrise.maxHeightM).toBeCloseTo(92,2);
+    expect(res.edges.some(e => e.roadId === 'lane')).toBe(false);
+  });
+  it('3 a registered service frontage still governs, but a manual override cannot make a private lane public', () => {
+    const lane = { ...road(10,45,'lane'),osmClass:'service',registered:false };
+    const i = input(rect(80,40),[road(12),lane]);
+    expect(computeSite({...i,frontageOverride:{2:'lane'}}).envelopes!.highrise.maxHeightM).toBeCloseTo(92,2);
+    expect(computeSite({...i,roads:[i.roads[0],{...lane,registered:true}]}).envelopes!.highrise.maxHeightM).toBeCloseTo(64,2);
+  });
+  it('4 limits ranks by FAR-counted area rather than gross area with R13 off', () => {
+    const i = input(rect(35,42), [road(31)], ['R13']);
+    const base = scheme(computeSite(i),'B');
+    const off = scheme(computeSite({...i,options:{...i.options,disabledRules:['R13','R3']}}),'B');
+    expect(base.far).toBeCloseTo(7.08,2);
+    expect(off.far).toBeCloseTo(6.45,2);
+    const limits = computeLimits(i);
+    const r3 = limits.rows.find(r => r.ruleId === 'R3')!;
+    expect(r3.gfaGainM2).toBe(0);
+    expect(r3.note).toContain('lose');
+    expect(r3.note).toContain('FAR-counted');
+    expect(limits.baselineBestGfaM2).toBeCloseTo(base.farAreaM2,6);
+  });
+  it('5 The Nest B summary agrees with its failed R17 check', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { buildInput } = await import('../../scripts/ground-truth/harness');
+    const { cases } = JSON.parse(readFileSync(new URL('../../docs/ground-truth/cases.json',import.meta.url),'utf8'));
+    const res = computeSite(buildInput(cases.find((c: {id:string}) => c.id === 'nest22')));
+    const b = scheme(res,'B');
+    expect(b.heights!.heightPlaneMarginM).toBeLessThan(-0.001);
+    expect(check(res,'R17').status).toBe('fail');
+    expect(b.summary).not.toContain('under the height plane');
+    expect(b.summary).toContain('exceeds the height plane (R17)');
+    expect(check(res,'R17').actual).toContain('1.45 mm over the plane');
+  });
+  it('5 height captions use the 1 mm tolerance and an unchecked plane makes no passing claim', async () => {
+    const { planeMarginNote } = await import('../ui/format');
+    expect(planeMarginNote(-0.001)).toContain('at the plane');
+    expect(planeMarginNote(-0.00145)).toContain('1.45 mm over it');
+    expect(planeMarginNote(0.2)).toContain('0.2 m under it');
+    const res = computeSite(input(rect(30,40),[road(31)],['R17']));
+    for (const d of res.designs) {
+      expect(d.summary).toContain('height plane not checked');
+      expect(d.summary).not.toContain('under the height plane');
+    }
+  });
+  it('6 frontage hint distinguishes 10.04 m from 10.000 m', () => {
+    const res = computeSite(input(rect(40,40), [road(10,-8.02)]));
+    const hint = res.issues.find(i => i.code === 'frontage-width-dependent')!;
+    expect(hint.message).toContain('10.04 m');
+  });
+});

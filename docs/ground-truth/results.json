@@ -8,6 +8,7 @@
       "issues": [
         "warning:crosses-private-lane",
         "warning:frontage-width-dependent",
+        "warning:plot-in-road",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -85,6 +86,7 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:plot-in-road",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -170,6 +172,7 @@
       "issues": [
         "warning:crosses-private-lane",
         "warning:frontage-width-dependent",
+        "warning:plot-in-road",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -246,7 +249,8 @@
       "variant": "data",
       "ok": true,
       "issues": [
-        "warning:crosses-private-lane"
+        "warning:crosses-private-lane",
+        "warning:plot-in-road"
       ],
       "zone": "ย.10-4 100%",
       "plotM2": 3223,
@@ -301,8 +305,8 @@
           ],
           "roadChecks": {
             "R24": "fail",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -322,7 +326,8 @@
       "variant": "soi33-10m",
       "ok": true,
       "issues": [
-        "warning:crosses-private-lane"
+        "warning:crosses-private-lane",
+        "warning:plot-in-road"
       ],
       "zone": "ย.10-4 100%",
       "plotM2": 3223,
@@ -375,8 +380,8 @@
           "fails": [],
           "roadChecks": {
             "R24": "pass",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -395,7 +400,8 @@
       "variant": "rear-driveway-private",
       "ok": true,
       "issues": [
-        "warning:crosses-private-lane"
+        "warning:crosses-private-lane",
+        "warning:plot-in-road"
       ],
       "zone": "ย.10-4 100%",
       "plotM2": 3223,
@@ -450,8 +456,8 @@
           ],
           "roadChecks": {
             "R24": "fail",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -470,7 +476,9 @@
       "id": "diplomat39",
       "variant": "data",
       "ok": true,
-      "issues": [],
+      "issues": [
+        "warning:plot-in-road"
+      ],
       "zone": "ย.10-4 100%",
       "plotM2": 2948,
       "plotPublishedM2": 2948,
@@ -522,8 +530,8 @@
           "fails": [],
           "roadChecks": {
             "R24": "pass",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -541,7 +549,9 @@
       "id": "diplomat39",
       "variant": "rear-lane-not-public",
       "ok": true,
-      "issues": [],
+      "issues": [
+        "warning:plot-in-road"
+      ],
       "zone": "ย.10-4 100%",
       "plotM2": 2948,
       "plotPublishedM2": 2948,
@@ -593,8 +603,8 @@
           "fails": [],
           "roadChecks": {
             "R24": "pass",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -614,6 +624,8 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:plot-in-road",
+        "warning:plot-in-road",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
@@ -652,7 +664,7 @@
       "footprintMaxIntrusionM": 3,
       "footprintInside": false,
       "highRiseLegalR24": false,
-      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 94.3 m on a 8.0 m road (under 10 m)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 91.5 m on a 8.0 m road (under 10 m)",
       "gfaUnderCap": null,
       "openLandM2": 2927,
       "openLandNeedM2": 1339,
@@ -698,7 +710,9 @@
       "variant": "lane-private",
       "ok": true,
       "issues": [
-        "warning:crosses-private-lane"
+        "warning:crosses-private-lane",
+        "warning:plot-in-road",
+        "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
       "plotM2": 4462,
@@ -753,8 +767,8 @@
           ],
           "roadChecks": {
             "R24": "fail",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],
@@ -774,7 +788,9 @@
       "variant": "xl-if-gfa-13500",
       "ok": true,
       "issues": [
-        "warning:crosses-private-lane"
+        "warning:crosses-private-lane",
+        "warning:plot-in-road",
+        "warning:plot-in-road"
       ],
       "zone": "ย.10-7 100%",
       "plotM2": 4462,
@@ -829,8 +845,8 @@
           ],
           "roadChecks": {
             "R24": "fail",
-            "R23": "pass",
-            "R25": "pass"
+            "R23": "warn",
+            "R25": "warn"
           }
         }
       ],

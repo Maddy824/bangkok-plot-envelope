@@ -61,8 +61,8 @@ four), so some checks stay open.
 | Building | Zone | Soi and width (source) | Plot m²: published / outline | Published GFA (FAR), storeys, height | Tool: FAR cap; plane at footprint; high-rise legal (R24); schemes | Real building fits? | Verdict |
 |---|---|---|---|---|---|---|---|
 | **The ESSE Sukhumvit 36** (Singha Estate, done 2020) | ย.10-7 | Soi 36: no published width; tool 12 m class default, not a frontage (now **warned**: would be at 19.6 m), but **used for the height plane** (nearest public road). Sukhumvit Rd 31 m (BMA), 35 m frontage at the plot's tip | 4,000 / 4,118 (+2.9%), OSM site boundary | **38,352 (9.59)**, 43 st, 177 m | FAR 8 → 32,942 m². Plane **53.9–129.0 m** (was 101.6–260 from Sukhumvit only). R24 yes. A ok 9,999; **B fails R17** 32,942 (was ok) | Footprint inside modelled setbacks; R23/R25 need a boundary check; open space ✔ R24 ✔ · **GFA ✘** (ok with +20% bonus: cap 39,530) · **plane ✘**: full 177 m allowed on 0% of the footprint (was 53%) | FAR: bonus likely. Plane: massing (SOM: stacked masses) or rule reading, unresolved. Exposed bugs 1–2 |
-| **Noble BE33** (Noble, launched Jun 2015, done 2019) | ย.10-4 | Soi 33: "2 lanes, fairly narrow" (no figure); tool **9.5 m BMA**. Behind the plot: way 868601722, `residential` 8 m in the app's data but a **private driveway** in OSM | 3,223.6 / 3,224, fitted rectangle | not found; 31 st + 5 basements; ~100 m (OSM est.) | FAR 8 → 25,787. Plane **56.0–96.1 m** from the rear driveway (92.9–132 m without it). **R24 no (9.5 < 10 m)**; at 10 m yes. A ok 9,875; **B fails R24** 25,599 | Setbacks ✔ open space ✔ · **R24 ✘** · plane ✘: 0% ok with the driveway; without it ✘ by 7 m at one corner (84% ok; height is an estimate) | Data (road width; driveway class), most likely |
-| **The Diplomat 39** (Raimon Land, done 2019) | ย.10-4 | Soi 39: no published width; tool 12 m class default. Behind the plot: an unnamed OSM `residential` way, public status unknown | 2,948 / 2,948, fitted rectangle | not found; 31 st; ~100 m (OSM est.) | FAR 8 → 23,582. Plane **53.6–116.2 m** (53.6–165 without the rear way). R24 yes. A ok 9,898; B ok 23,582 | Setbacks ✔ open space ✔ R24 ✔ · **plane ✘**: full height on 10% of the footprint (58% without the rear way); the soi-side end is allowed 53.6 m | Data (single-height footprint, rear way) or rule reading, unresolved |
+| **Noble BE33** (Noble, launched Jun 2015, done 2019) | ย.10-4 | Soi 33: "2 lanes, fairly narrow" (no figure); tool **9.5 m BMA**. Behind the plot: way 868601722, `residential` 8 m in the app's data but a **private driveway** in OSM | 3,223.6 / 3,224, fitted rectangle | not found; 31 st + 5 basements; ~100 m (OSM est.) | FAR 8 → 25,787. Plane **56.0–96.1 m** from the rear driveway (92.9–132 m without it). **R24 no (9.5 < 10 m)**; at 10 m yes. A ok 9,875; **B fails R24** 25,599 | Modelled setbacks ✔; R23/R25 need boundary verification; open space ✔ · **R24 ✘** · plane ✘: 0% ok with the driveway; without it ✘ by 7 m at one corner (84% ok; height is an estimate) | Data (road width; driveway class), most likely |
+| **The Diplomat 39** (Raimon Land, done 2019) | ย.10-4 | Soi 39: no published width; tool 12 m class default. Behind the plot: an unnamed OSM `residential` way, public status unknown | 2,948 / 2,948, fitted rectangle | not found; 31 st; ~100 m (OSM est.) | FAR 8 → 23,582. Plane **53.6–116.2 m** (53.6–165 without the rear way). R24 yes. A ok 9,898; B conditional (R23/R25) 23,582 | Modelled setbacks ✔; R23/R25 need boundary verification; open space ✔ R24 ✔ · **plane ✘**: full height on 10% of the footprint (58% without the rear way); the soi-side end is allowed 53.6 m | Data (single-height footprint, rear way) or rule reading, unresolved |
 | **The Nest Sukhumvit 22** (EIA approved 27 Mar 2015) | ย.10-7 | Soi Sukhumvit 16: no published width; tool 8 m class default; plus an OSM lane counted as a road | 4,236 / 4,462 (+5.3%), drawn from OSM features | not found; 2 buildings × 8 st, 316 units | FAR 8 → 35,697. Plane 14.0–93.5 m (was 14.0–90.2; a BMA-registered 8 m road at the rear now counts). **R24 no (8 m road)**. A ok 9,728; B fails R24/R17 (32,266) | As low-rise: **footprint ✘** (10 m², 3 m into the setback) and **plane ✘** at one corner (98% ok). If GFA ≥ 10,000 (likely): extra-large, so **6 m ✘ and R24 ✘** | Data (OSM footprint inside the soi right-of-way; GFA missing). R20/R24 question open |
 | **FYNN Sukhumvit 31** (EIA approved 6 Dec 2016) | ย.10-4 likely (location not found) | Soi 31: no published width; BMA 12.5 m on part of the soi | 1,284 (0-3-21) / not run | **8,242.82 (6.42)**, 8 st + 2 basements, 63 units | Figures only: FAR 6.42 ≤ 8 ✔; GFA < 10,000 so not extra-large ✔ (matches the tool's scheme A logic) | No geometry check | Consistent as far as checked |
 
@@ -123,7 +123,7 @@ Variants run (all in `results.json`):
   calls the soi "2 lanes, fairly narrow", with no figure.
   - **Cause: data (road width), most likely.** The register value sits 0.5 m under the line. Either the right-of-way
     at the plot is ≥ 10 m (e.g. after a land dedication), or the register is out of date.
-  - The tool shows the width as "BMA register" and editable, and the `soi33-10m` variant flips R24 and scheme B passes the modelled checks at FAR 7.95 (25,624 m²), with a mapped connection to Sukhumvit Road. Correct tool behaviour, but the register can't be trusted to ±0.5 m (RULES.md already
+  - The tool shows the width as "BMA register" and editable, and the `soi33-10m` variant flips R24 and scheme B has no failing checks at FAR 7.95 (25,624 m²), with a mapped connection to Sukhumvit Road; R23/R25 need boundary verification. Correct tool behaviour, but the register can't be trusted to ±0.5 m (RULES.md already
     says so).
 - **Plane, rear (new since the fix): 56 m at the rear corners, from a private driveway.** The tool now takes the plane
   of public roads the plot does not front. About 13 m behind the plot it finds way 868601722, which the app's
@@ -264,8 +264,29 @@ intrusion figures, plane minima, percentage of footprint meeting full height, FA
 and real-building fit verdicts did not change. FYNN's figures-only check is unchanged.
 
 The shipped example is unchanged at its headline precision: **A FAR 3.86 (9,464 m²); B FAR 7.93 (19,427 m²),
-fails R24 at 9.5 m**. At a typed 10 m Phrom Chit the map establishes a qualifying connection to Soi Sukhumvit 39.
-Widening to 12 m moves the modelled ROW into the drawn plot: B reaches FAR 7.94, but R23/R25 need a boundary check.
+fails R24 at 9.5 m**. At a typed 10 m Phrom Chit the map establishes a qualifying connection to Soi Sukhumvit 39; the second review’s full-ROW test also detects an overlap already at 10 m, so B needs R23/R25 verification (not a confirmed tower). At 12 m B reaches FAR 7.94 and those checks remain conditional.
+
+## Re-run after the second independent review (4 Dec 2026)
+
+All 11 mapped variants and the FYNN figures-only case were re-run, with no changes to scheme GFA/FAR, footprint
+plane extrema, footprint intrusion, published-building verdicts or R24 verdicts. The 93.5 m Nest maximum is unchanged;
+its B remains a 69.0 m top with a 1.45 mm R17 shortfall against the documented 1 mm numerical tolerance. The summary now says it exceeds the plane.
+
+The new all-public-road overlap test changes road-check **statuses, not geometry**:
+
+| Run | Change in R23/R25 for scheme B |
+|---|---|
+| ESSE (all 3 variants) | Already Needs a check; one additional overlapping road is flagged in each |
+| BE33 (all 3 variants) | Passes → Needs a check; `soi33-10m` still passes R24, but B is conditional |
+| Diplomat (both variants) | Passes → Needs a check; B is conditional in both |
+| Nest data | Already Needs a check; two additional overlapping roads flagged |
+| Nest lane-private / xl-if-gfa-13500 | Passes → Needs a check |
+
+The R24 diagnostic for Nest data now shows 91.5 m on an 8 m road rather than the midpoint-tagged 94.3 m side.
+The frontage column above is the general (R34a) edge assignment; R24 uses the contiguous width-qualified adjoining
+lengths. The 9.5 m example remains A FAR 3.86 (9,464 m²), B FAR 7.93 (19,427 m²), B fails R24.
+At 10 m the example's R24 passes, but its R23/R25 change to Needs a check, so width sensitivity no longer
+claims a confirmed tower at that threshold.
 
 ## Process notes
 

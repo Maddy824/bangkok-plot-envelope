@@ -26,7 +26,7 @@ function exampleInput(disabled: string[] = []): SiteInput {
 
 const best = (ds: Design[]) => {
   const f = ds.filter((d) => d.feasible);
-  return Math.max(0, ...(f.length ? f : ds).map((d) => d.gfaM2));
+  return Math.max(0, ...(f.length ? f : ds).map((d) => d.farAreaM2));
 };
 
 describe('computeLimits on the example plot', () => {
@@ -54,7 +54,7 @@ describe('computeLimits on the example plot', () => {
     expect(r24.gfaGainM2).toBeGreaterThan(0); // 9.5 m soi: the tower fails R24
   });
 
-  it('sorted by GFA gain, then volume gain; zero rows last', () => {
+  it('sorted by FAR-counted area gain, then volume gain; zero rows last', () => {
     for (let k = 1; k < res.rows.length; k++) {
       const a = res.rows[k - 1];
       const b = res.rows[k];

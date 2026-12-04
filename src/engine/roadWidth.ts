@@ -27,3 +27,13 @@ export function plausibleRange(widthM: number, source: WidthSource, osmClass: st
 
 /** At least one decimal for ordinary widths, never round a legal input into a different bracket. */
 export const formatRoadWidth = (width: number): string => Number.isInteger(width) ? width.toFixed(1) : String(width);
+
+/** A geometric threshold is approximate to the local frame's millimetre resolution.
+ * Keep adding precision if that would round it down to the currently failing width. */
+export function formatWidthThreshold(threshold: number, current: number): string {
+  for (let digits = 3; digits < 15; digits++) {
+    const rounded = Number(threshold.toFixed(digits));
+    if (rounded > current) return formatRoadWidth(rounded);
+  }
+  return formatRoadWidth(threshold);
+}

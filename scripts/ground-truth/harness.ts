@@ -4,7 +4,7 @@
 // Read-only use of the engine; nothing here changes engine behaviour.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { computeSite, isPrivateLane, type LngLat, type Ring, type SiteInput, type SiteResult, type XY } from '../../src/engine';
+import { ASSUMPTIONS, computeSite, isPrivateLane, type LngLat, type Ring, type SiteInput, type SiteResult, type XY } from '../../src/engine';
 import { findRoads, roadNetworkFor, nearWaterways, nearestStation, zoneShares } from '../../src/data/site';
 import type { BuildingFC, RoadFC, StationFC, WaterwayFC, ZoneFC } from '../../src/data/load';
 import { makeFrame } from '../../src/engine/geo';
@@ -249,14 +249,14 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
       for (let y = Math.min(...ys) + 0.5; y < Math.max(...ys); y += 1) {
         if (!insideMulti([x, y], fpUnion)) continue;
         nIn++;
-        if (ceilingAt(gov, [x, y], Infinity) >= c.building.topM) nOk++;
+        if (ceilingAt(gov, [x, y], Infinity) + ASSUMPTIONS.heightPlaneToleranceM >= c.building.topM) nOk++;
       }
   }
   const planeOkSharePct = nIn ? Math.round((nOk / nIn) * 100) : null;
-  const topUnderPlane = hasPlane ? c.building.topM <= pMin + 1e-6 : null;
+  const topUnderPlane = hasPlane ? c.building.topM <= pMin + ASSUMPTIONS.heightPlaneToleranceM : null;
 
   // R24 for the real building
-  const r24Result = r24Check(result.edges.map(e => ({ ...e, widthM: input.roads.find(r => r.id === e.roadId)?.widthM ?? null })),
+  const r24Result = r24Check(result.edges,
     input.roads, input.roadNetwork ?? {}, gfa ?? 0, input.options)!;
   const r24 = r24Result.status === 'warn' ? null : r24Result.status === 'pass';
   const r24Detail = `${r24Result.required}${gfa == null ? ' (GFA unknown; 10 m used)' : ''}; ${r24Result.actual}`;

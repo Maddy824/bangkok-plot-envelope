@@ -72,12 +72,22 @@ export interface Issue {
   edgeIndices?: number[];
 }
 
+/** Adjoining length along one cleaned side, measured in metres from its start. */
+export interface FrontageSpan {
+  roadId: string;
+  widthM: number;
+  fromM: number;
+  toM: number;
+}
+
 export interface EdgeInfo {
   index: number; // edge i runs from vertex i to vertex i+1
   lengthM: number;
   roadId: string | null; // frontage road, or null for a side/rear boundary
   /** Distance from this edge to the road centreline (m), if a frontage. */
   centerlineDistM: number | null;
+  /** Mapped public-road stretches along this side (R24); not the full midpoint-tagged edge. */
+  frontageSpans?: FrontageSpan[];
   /** Required distance from this edge per envelope tier (m), low-rise tiers then high-rise. */
   setbacksM?: { lowrise: number[]; highrise: number[] };
   /** Index of the drawn edge (SiteInput.plot) this cleaned edge starts on. */
@@ -240,14 +250,14 @@ export interface HeightReport {
   topM: number; // ground to the highest point (parapet / roof structures): tested against the height plane (R17)
   highRiseLineM: number; // 23.00
   isHighRise: boolean; // roofDeckM >= highRiseLineM || GFA >= 10,000 m²
-  heightPlaneMarginM: number; // min over plate vertices of (plane height − topM); >= 0 passes
+  heightPlaneMarginM: number; // min over plate vertices of (plane height − topM); >= -ASSUMPTIONS.heightPlaneToleranceM passes
 }
 
 export interface LimitRow {
   ruleId: string;
   title: string;
   clause: string;
-  /** Extra floor area (best design) if this one rule were switched off; 0 if it doesn't bind. */
+  /** Extra FAR-counted floor area (best design; historical field name) if this one rule were switched off; 0 if it doesn't bind. */
   gfaGainM2: number;
   /** Extra envelope volume (the regime the best design uses) if switched off. */
   volumeGainM3: number;
@@ -255,6 +265,7 @@ export interface LimitRow {
 }
 
 export interface LimitsResult {
+  /** FAR-counted area of the baseline best design (historical field name). */
   baselineBestGfaM2: number;
   rows: LimitRow[]; // sorted by gfaGainM2 desc, then volumeGainM3 desc
   computeMs: number;

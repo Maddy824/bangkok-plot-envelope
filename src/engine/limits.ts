@@ -1,5 +1,5 @@
 // What limits this plot: for each rule that can be switched off and could bind, recompute with only
-// that rule off and report the extra floor area (best design) and envelope volume it would release.
+// that rule off and report the extra FAR-counted floor area (best design) and envelope volume it would release.
 import type { Design, LimitRow, LimitsResult, SiteInput, SiteResult } from './types';
 import { RULES } from './rules';
 import { buildingTypeOf } from './buildingType';
@@ -8,10 +8,10 @@ import { computeSite } from './index';
 const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
 /** Best feasible design, else best design overall. */
-export function bestDesign(designs: Design[]): { design: Design | null; feasible: boolean } {
+export function bestDesign(designs: Design[], metric: 'gfaM2' | 'farAreaM2' = 'gfaM2'): { design: Design | null; feasible: boolean } {
   const f = designs.filter((d) => d.feasible);
   const pool = f.length ? f : designs;
-  const design = pool.reduce<Design | null>((a, b) => (!a || b.gfaM2 > a.gfaM2 ? b : a), null);
+  const design = pool.reduce<Design | null>((a, b) => (!a || b[metric] > a[metric] ? b : a), null);
   return { design, feasible: f.length > 0 };
 }
 
@@ -46,8 +46,8 @@ export function computeLimits(input: SiteInput): LimitsResult {
   const t0 = performance.now();
   const base = computeSite(input);
   if (!base.ok || !base.envelopes) return { baselineBestGfaM2: 0, rows: [], computeMs: performance.now() - t0 };
-  const b = bestDesign(base.designs);
-  const baseGfa = b.design?.gfaM2 ?? 0;
+  const b = bestDesign(base.designs, 'farAreaM2');
+  const baseArea = b.design?.farAreaM2 ?? 0;
   const regime: 'lowrise' | 'highrise' = b.design?.isHighRise ? 'highrise' : 'lowrise';
   const baseVol = base.envelopes[regime].volumeM3;
   const which = b.feasible ? 'best feasible design' : 'best design (none is feasible as drawn)';
@@ -56,21 +56,24 @@ export function computeLimits(input: SiteInput): LimitsResult {
   const rows: LimitRow[] = candidates(input, base).map((id) => {
     const rule = RULES[id as keyof typeof RULES];
     const off = computeSite({ ...input, options: { ...input.options, disabledRules: [...input.options.disabledRules, id] } });
-    const ob = off.ok ? bestDesign(off.designs) : { design: null, feasible: false };
-    const offGfa = ob.design?.gfaM2 ?? 0;
-    const gfaGainM2 = Math.max(0, offGfa - baseGfa);
+    const ob = off.ok ? bestDesign(off.designs, 'farAreaM2') : { design: null, feasible: false };
+    const offArea = ob.design?.farAreaM2 ?? 0;
+    const gain = Math.max(0, offArea - baseArea);
     const volumeGainM3 = Math.max(0, (off.envelopes?.[regime].volumeM3 ?? baseVol) - baseVol);
     const what = PLAIN[id] ?? rule.title;
     let note: string;
-    if (gfaGainM2 < 0.5 && volumeGainM3 < 0.5) {
-      note = `Not binding here: without ${what} (${id}) the ${which} stays at ${fmt(baseGfa)} m² and the ${regimeWord} envelope does not grow.`;
+    const change = offArea - baseArea;
+    if (Math.abs(change) < 0.5 && volumeGainM3 < 0.5) {
+      note = `Not binding here: without ${what} (${id}) the ${which} stays at ${fmt(baseArea)} m² of FAR-counted floor area and the ${regimeWord} envelope does not grow.`;
     } else {
-      const g = gfaGainM2 >= 0.5 ? `the ${which} would gain ${fmt(gfaGainM2)} m² of floor area (${fmt(baseGfa)} → ${fmt(offGfa)} m²${ob.design ? `, design ${ob.design.id}` : ''})` : `the ${which} would gain no floor area (it is limited elsewhere)`;
+      const g = Math.abs(change) >= 0.5
+        ? `the ${which} would ${change > 0 ? 'gain' : 'lose'} ${fmt(Math.abs(change))} m² of FAR-counted floor area (${fmt(baseArea)} → ${fmt(offArea)} m²${ob.design ? `, design ${ob.design.id}` : ''})`
+        : `the ${which} would gain no FAR-counted floor area (it is limited elsewhere)`;
       const v = volumeGainM3 >= 0.5 ? `and the ${regimeWord} envelope would grow by ${fmt(volumeGainM3)} m³` : `with no change to the ${regimeWord} envelope`;
       note = `Without ${what} (${id}), ${g}, ${v}.`;
     }
-    return { ruleId: id, title: rule.title, clause: rule.clause, gfaGainM2, volumeGainM3, note };
+    return { ruleId: id, title: rule.title, clause: rule.clause, gfaGainM2: gain, volumeGainM3, note };
   });
   rows.sort((x, y) => y.gfaGainM2 - x.gfaGainM2 || y.volumeGainM3 - x.volumeGainM3);
-  return { baselineBestGfaM2: baseGfa, rows, computeMs: performance.now() - t0 };
+  return { baselineBestGfaM2: baseArea, rows, computeMs: performance.now() - t0 };
 }

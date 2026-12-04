@@ -219,3 +219,30 @@ export function polylineCrossesInterior(line: XY[], r: Ring, tolM = 1): boolean 
   }
   return false;
 }
+
+/** Which plot edges overlap a mapped round-capped road ROW, or null if clear.
+ * The distance between disjoint segments is attained at an endpoint. Treat
+ * sub-mm incursions as coordinate/kernel noise, not a surveyed overlap. */
+export function roadOverlapEdges(line: XY[], ring: Ring, halfWidthM: number): number[] | null {
+  const reach = halfWidthM - EPS;
+  if (line.length < 2 || reach <= 0) return null;
+  const hit: number[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const x0 = Math.min(a[0], b[0]) - reach, x1 = Math.max(a[0], b[0]) + reach;
+    const y0 = Math.min(a[1], b[1]) - reach, y1 = Math.max(a[1], b[1]) + reach;
+    for (let k = 1; k < line.length; k++) {
+      const p = line[k - 1], q = line[k];
+      if (Math.max(p[0], q[0]) <= x0 || Math.min(p[0], q[0]) >= x1 ||
+          Math.max(p[1], q[1]) <= y0 || Math.min(p[1], q[1]) >= y1) continue;
+      if (properCross(a, b, p, q) || distToSegment(a, p, q) < reach || distToSegment(b, p, q) < reach ||
+          distToSegment(p, a, b) < reach || distToSegment(q, a, b) < reach) {
+        hit.push(i);
+        break;
+      }
+    }
+  }
+  if (hit.length) return hit;
+  // Covers a road entirely within the polygon as well as boundary incursions.
+  return line.some(p => pointInRingXY(p, ring)) ? [] : null;
+}
