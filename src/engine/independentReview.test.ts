@@ -207,7 +207,7 @@ describe('second review', () => {
   it('3 a registered service frontage still governs, but a manual override cannot make a private lane public', () => {
     const lane = { ...road(10,45,'lane'),osmClass:'service',registered:false };
     const i = input(rect(80,40),[road(12),lane]);
-    expect(computeSite({...i,frontageOverride:{2:'lane'}}).envelopes!.highrise.maxHeightM).toBeCloseTo(92,2);
+    expect(computeSite({...i,frontageOverride:{2:'lane'}}).issues.some(x=>x.code==='frontage-override-refused')).toBe(true);
     expect(computeSite({...i,roads:[i.roads[0],{...lane,registered:true}]}).envelopes!.highrise.maxHeightM).toBeCloseTo(64,2);
   });
   it('4 limits ranks by FAR-counted area rather than gross area with R13 off', () => {

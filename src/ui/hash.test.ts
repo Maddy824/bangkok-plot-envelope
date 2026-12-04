@@ -137,3 +137,24 @@ describe('third review', () => {
     }
   });
 });
+
+describe('frontage choices in shared links', () => {
+  const base = { plot:readHash('#'+GOOD).saved.plot!, buildingType:'condo', widthOverrides:{}, disabledRules:[], farBonusPct:0, design:'A', regime:'lowrise', unitMix:null } as const;
+  it('round-trips explicit road and no-road choices; absence stays automatic', () => {
+    expect(encodeHash({...base,disabledRules:[]})).not.toContain('&f=');
+    const hash = encodeHash({...base,disabledRules:[],frontageOverride:{0:'osm-123',2:null}});
+    expect(hash).toContain('&f=0:osm-123,2:');
+    expect(readHash(hash)).toMatchObject({saved:{frontageOverride:{0:'osm-123',2:null}},problem:null});
+    expect(readHash('#'+GOOD).saved.frontageOverride).toBeUndefined();
+  });
+  it.each(['','4:osm-1','-1:osm-1','00:osm-1','0:osm-1,0:','0:%E0%A','0:__proto__','__proto__:x','0:bad%3Cid','0:osm-1&f=1:','0:foo:bar','0:'+ 'x'.repeat(129)])('rejects malformed choices %s as a whole', f => {
+    const r = readHash('#'+GOOD+'&f='+f);
+    expect(r.saved.frontageOverride).toBeUndefined();
+    expect(r.problem).toMatch(/frontage choices/i);
+  });
+  it('rejects side indexes removed by cleaning', () => {
+    const r=readHash('#p=100.57,13.73;100.5705,13.73;100.571,13.73;100.571,13.731;100.57,13.731&f=4:osm-1');
+    expect(r.saved.frontageOverride).toBeUndefined();
+    expect(r.problem).toMatch(/frontage/i);
+  });
+});

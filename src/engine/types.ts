@@ -52,7 +52,7 @@ export interface SiteInput {
   roads: RoadInput[]; // candidate roads near the plot
   /** Mapped junction evidence, including connections beyond the local road search radius. */
   roadNetwork?: RoadNetwork;
-  /** Optional manual override: plot edge index -> road id (or null = not a frontage). */
+  /** Optional manual choice: cleaned CCW side index -> measured public road id (or null = not a frontage). */
   frontageOverride?: Record<number, string | null>;
   buildingType: BuildingType;
   zoneCode: string | null; // e.g. 'ย.10-4'; null if outside known zones

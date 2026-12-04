@@ -499,3 +499,47 @@ describe('envelope binding (what shapes each envelope)', () => {
     expect(res.envelopes!.highrise.binding!.ruleId).toBe('R23');
   });
 });
+
+describe('manual frontage with geometric evidence', () => {
+  const i = input(rectXY(40,40),[roadEW('south',12,-6),roadNS('west',10,-5)]);
+  it('keeps defaults exactly unchanged, including an empty override', () => {
+    expect(computeSite({...i,frontageOverride:{}})).toEqual(computeSite(i));
+  });
+  it('removes a frontage from the actual checks and leaves other mapped roads in the height plane', () => {
+    const auto = computeSite(i);
+    const manual = computeSite({...i,frontageOverride:{0:null}});
+    expect(auto.edges[0].roadId).toBe('south');
+    expect(manual.ok).toBe(true);
+    expect(manual.edges[0].roadId).toBeNull();
+    expect(manual.edges[3].roadId).toBe('west');
+    expect(manual.rules.find(r=>r.id==='R18')?.applies).toBe(false);
+    expect(manual.rules.find(r=>r.id==='R17')?.applies).toBe(true);
+    expect(manual.issues.some(x=>x.code==='frontage-manual')).toBe(true);
+    expect(manual.designs[1].checks).not.toEqual(auto.designs[1].checks);
+  });
+  it('selects a specific supported road and only its measured span', () => {
+    const sameSide = input(rectXY(40,40),[roadEW('near',10,-5),roadEW('second',12,-7)]);
+    const r = computeSite({...sameSide,frontageOverride:{0:'second'}});
+    expect(r.ok).toBe(true);
+    expect(r.edges[0].roadId).toBe('second');
+    expect(r.edges[0].frontageSpans?.map(s=>s.roadId)).toEqual(['second']);
+  });
+  it.each<Record<number,string|null>>([{0:'missing'},{2:'south'},{1:'south'},{4:null}])('refuses unsupported choices without any passing checks: %j', frontageOverride=>{
+    const r=computeSite({...i,frontageOverride});
+    expect(r.ok).toBe(false);
+    expect(r.issues.some(x=>x.code==='frontage-override-refused')).toBe(true);
+    expect(r.designs).toEqual([]);
+    expect(r.envelopes).toBeNull();
+  });
+  it('refuses a chosen road when a later width edit invalidates its adjoining stretch', () => {
+    const r=computeSite({...i,roads:[roadEW('south',2,-6),i.roads[1]],frontageOverride:{0:'south'}});
+    expect(r.ok).toBe(false);
+    expect(r.issues.some(x=>x.code==='frontage-override-refused')).toBe(true);
+  });
+  it('all sides explicitly no-road returns the recoverable no-frontage state', () => {
+    const r=computeSite({...i,frontageOverride:{0:null,1:null,2:null,3:null}});
+    expect(r.ok).toBe(false);
+    expect(r.issues.find(x=>x.code==='no-frontage')?.message).toMatch(/Reset frontage choices/);
+    expect(r.designs).toEqual([]);
+  });
+});

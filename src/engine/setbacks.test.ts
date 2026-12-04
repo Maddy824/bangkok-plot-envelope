@@ -26,10 +26,11 @@ describe('frontage detection', () => {
     expect(f[0].roadId).toBeNull();
   });
 
-  it('override wins both ways', () => {
+  it('override can remove frontage but cannot invent an adjoining stretch', () => {
     const f = detectFrontage(rect(30, 40), [road('s', 31, 15.5)], { 0: null, 1: 's' });
     expect(f[0].roadId).toBeNull();
-    expect(f[1].roadId).toBe('s');
+    expect(f[1].roadId).toBeNull();
+    expect(detectFrontage(rect(30,40),[road('s',31,15.5)],{0:'s'})[0].roadId).toBe('s');
   });
 });
 

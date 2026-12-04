@@ -3,7 +3,7 @@ import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE, selectab
 import { NUMERIC_RULE_LIMITS } from '../engine/rules';
 import { roundedGroupAreas } from './report/model';
 import { parseCoordinates } from './coordinates';
-import { useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
 import { formatRaiNganWa, ringAreaM2 } from '../data/geo';
 import { WATERWAY_SEARCH_M } from '../data/constants';
@@ -16,7 +16,10 @@ import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
 import { BonusCaption, BuildingTypePicker, typeDef } from './assumptions/TypePicker';
 import { UnitMixInput } from './assumptions/UnitMixInput';
+import { LoadBoundary } from './LoadBoundary';
 import { useRuleFocus } from './assumptions/ruleLink';
+
+const FrontageControl = lazy(() => import('./FrontageControl'));
 
 const CLS_LABEL: Record<string, string> = {
   primary: 'Primary road',
@@ -214,6 +217,7 @@ export function SiteSection() {
           ) : (
             <RoadList rows={rows} />
           )}
+          <LoadBoundary fallback={<p role="alert" className="text-[12px]">Side choices could not load. Reload to retry.</p>}><Suspense fallback={<p className="text-[12px] text-[var(--c-muted)]">Loading side choices…</p>}><FrontageControl /></Suspense></LoadBoundary>
         </div>
 
         <WaterNear />

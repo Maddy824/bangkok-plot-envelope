@@ -64,6 +64,7 @@ export function App() {
           s.plot !== p.plot ||
           s.buildingType !== p.buildingType ||
           s.widthOverrides !== p.widthOverrides ||
+          s.frontageOverride !== p.frontageOverride ||
           s.disabledRules !== p.disabledRules ||
           s.farBonusPct !== p.farBonusPct ||
           s.design !== p.design ||
@@ -209,7 +210,7 @@ function TopBar({ plotSet, showMassing }: { plotSet: boolean; showMassing: boole
   const area = useApp((s) => s.result?.totals?.plotAreaM2);
   const settled = useApp((s) => s.resultVersion === s.inputVersion && !!s.result?.ok);
   const zone = useApp((s) => s.site.zone);
-  const road = useApp((s) => s.roadRows[0]);
+  const road = useApp((s) => Object.keys(s.frontageOverride).length ? s.roadRows.find(r=>s.result?.edges.some(e=>e.roadId===r.id || e.frontageSpans?.some(span=>span.roadId===r.id))) : s.roadRows[0]);
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -364,7 +365,7 @@ function MapCaption({ showMassing }: { showMassing: boolean }) {
   const quality = useApp(s => s.mapQuality);
   return <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
     {hasPlot && showMassing && design && selectableConcept(design) ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
-    <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
+    <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
       {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;
 }

@@ -179,6 +179,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <dd>{date}</dd>
                   </div>
                 </dl>
+                {ok && result?.issues.filter(i=>i.code==='frontage-manual').map(i=><p className="rp-head-sub" key={i.code} data-testid="report-frontage">{i.message}</p>)}
                 <p className="rp-link">
                   <span>Live link:</span>{' '}
                   <a href={href} data-testid="report-link">
@@ -196,6 +197,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <i style={{ background: 'var(--c-plot)' }} />
                     Plot boundary
                   </li>
+                  {frontIds.size > 0 && <li><i style={{ background: '#087f83' }} />Road-facing side</li>}
                   <li>
                     <i style={{ background: 'var(--c-volume)' }} />
                     Buildable volume, {regime === 'highrise' ? 'high-rise / extra-large' : 'low-rise'}
