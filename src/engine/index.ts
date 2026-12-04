@@ -7,12 +7,13 @@
 import type { Envelope, Issue, LngLat, RuleEval, SiteInput, SiteResult, XY } from './types';
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled } from './rules';
 import { makeFrame } from './geo';
-import { cleanRing, ensureCCW, ringArea, validateRing } from './polygon';
+import { cleanRing, ensureCCW, polylineCrossesInterior, ringArea, validateRing } from './polygon';
 import { detectFrontage, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
 import { designA, designB } from './designs';
+import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 
 export * from './types';
 export { RULES, ASSUMPTIONS, SOURCES } from './rules';
@@ -23,13 +24,59 @@ function fail(origin: LngLat, plotLocal: XY[], issues: Issue[]): SiteResult {
   return { ok: false, issues, origin, plotLocal, edges: [], rules: [], totals: null, envelopes: null, designs: [] };
 }
 
+const DEFAULT_ORIGIN: LngLat = [100.5708, 13.7375];
+const finitePt = (p: unknown): p is LngLat => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+
+function originOf(raw: LngLat[]): LngLat {
+  const pts = Array.isArray(raw) ? raw.filter(finitePt) : [];
+  return pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : DEFAULT_ORIGIN;
+}
+
+/** Never throws: unexpected errors inside the engine become an 'internal' error issue. */
 export function computeSite(input: SiteInput): SiteResult {
+  try {
+    return computeSiteInner(input);
+  } catch (err) {
+    let origin = DEFAULT_ORIGIN;
+    try {
+      origin = originOf(input.plot);
+    } catch {
+      /* keep default */
+    }
+    const why = err instanceof Error ? err.message : String(err);
+    return fail(origin, [], [
+      { code: 'internal', severity: 'error', message: `The tool could not compute this plot because of an unexpected problem with its shape or road data (${why}). Try redrawing the plot or checking the road widths.` },
+    ]);
+  }
+}
+
+/** Zone check: zoneOverlaps when given, else zoneCode. Returns an error issue, or info/no issue. */
+function zoneIssue(input: SiteInput): Issue | null {
+  const ov = (input.zoneOverlaps ?? []).filter((z) => z.sharePct >= 1).sort((a, b) => b.sharePct - a.sharePct);
+  const isY10 = (c: string) => c.startsWith('ย.10');
+  if (ov.length) {
+    const list = ov.map((z) => `${Math.round(z.sharePct)}% in ${z.code}`).join(', ');
+    if (ov.some((z) => !isY10(z.code))) {
+      if (ov.length === 1) return { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is in ${ov[0].code}. Draw the plot fully inside a brown ย.10 area.` };
+      return { code: 'straddles-zones', severity: 'error', message: `The plot straddles zones: ${list}. This tool covers ย.10 only; redraw the plot inside ย.10.` };
+    }
+    if (new Set(ov.map((z) => z.code)).size > 1) return { code: 'straddles-zones', severity: 'info', message: `The plot straddles ย.10 sub-zones (${list}); they share the same rules (FAR 8, OSR 4%), so the result is unaffected.` };
+    return null;
+  }
+  if (!input.zoneCode || !isY10(input.zoneCode)) {
+    return { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is ${input.zoneCode ? `in ${input.zoneCode}` : 'outside the known zones'}. Draw the plot fully inside a brown ย.10 area.` };
+  }
+  return null;
+}
+
+function computeSiteInner(input: SiteInput): SiteResult {
   const opts = input.options;
   const raw = input.plot;
-  const origin: LngLat = raw.length
-    ? [raw.reduce((s, p) => s + p[0], 0) / raw.length, raw.reduce((s, p) => s + p[1], 0) / raw.length]
-    : [100.5708, 13.7375];
+  const origin = originOf(raw);
   const frame = makeFrame(origin);
+  if (!raw.every(finitePt)) {
+    return fail(origin, [], [{ code: 'bad-coordinates', severity: 'error', message: 'Some plot corners have no valid coordinates. Redraw the plot.' }]);
+  }
   const rawLocal = raw.map((p) => frame.toLocal(p));
 
   const vIssues = validateRing(rawLocal);
@@ -44,11 +91,9 @@ export function computeSite(input: SiteInput): SiteResult {
   if (v2.some((i) => i.severity === 'error')) return fail(origin, ring, v2);
   if (cleaned.merged > 0) issues.push({ code: 'short-edges-merged', severity: 'info', message: `${cleaned.merged} edge(s) shorter than ${ASSUMPTIONS.minEdgeM} m were merged into their neighbours.` });
 
-  if (!input.zoneCode || !input.zoneCode.startsWith('ย.10')) {
-    return fail(origin, ring, [
-      { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is ${input.zoneCode ? `in ${input.zoneCode}` : 'outside the known zones'}. Draw the plot fully inside a brown ย.10 area.` },
-    ]);
-  }
+  const zi = zoneIssue(input);
+  if (zi?.severity === 'error') return fail(origin, ring, [zi]);
+  if (zi) issues.push(zi);
 
   // roads, width clamped (R34)
   const { minM, maxM } = RULES.R34.params;
@@ -59,8 +104,15 @@ export function computeSite(input: SiteInput): SiteResult {
       issues.push({ code: 'road-width-clamped', severity: 'warning', message: `Road ${r.name} width ${w} m is outside ${minM}–${maxM} m; using ${c} m.` });
       w = c;
     }
-    return { id: r.id, widthM: w, line: r.centerline.map((p) => frame.toLocal(p)) };
+    return { id: r.id, widthM: w, line: r.centerline.filter(finitePt).map((p) => frame.toLocal(p)) };
   });
+  const crossing = input.roads.filter((r, k) => roads[k].line.length >= 2 && polylineCrossesInterior(roads[k].line, ring));
+  if (crossing.length) {
+    return fail(origin, ring, [
+      ...issues,
+      { code: 'crosses-road', severity: 'error', message: `${crossing.map((r) => r.name || r.id).join(' and ')} runs through the middle of the plot. A public road cannot be built on; redraw the plot on one side of the road.` },
+    ]);
+  }
   const width = new Map(roads.map((r) => [r.id, r.widthM]));
 
   // frontage overrides are keyed by cleaned edge index
@@ -82,6 +134,8 @@ export function computeSite(input: SiteInput): SiteResult {
   const totals = computeTotals(A, input.buildingType, opts);
   const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads) : [];
   const gov = governing(ring, planes, opts);
+  const water = analyseWaterways(ring, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
+  issues.push(...water.issues);
   const sOpts = { disabledRules: opts.disabledRules, blankWallEdges: opts.blankWallEdges ?? [] };
   const ctx: EnvContext = {
     ring,
@@ -90,6 +144,8 @@ export function computeSite(input: SiteInput): SiteResult {
     opts: sOpts,
     gfaCap: totals.gfaCapM2,
     floorM: input.buildingType === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM,
+    water: water.forbidden,
+    roadNames: Object.fromEntries(input.roads.map((r) => [r.id, r.name || r.id])),
   };
   const low = buildEnvelope(ctx, 'lowrise');
   const high = buildEnvelope(ctx, 'highrise');
@@ -111,7 +167,7 @@ export function computeSite(input: SiteInput): SiteResult {
     origin,
     plotLocal: ring,
     edges: outEdges,
-    rules: ruleEvals(input, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope),
+    rules: ruleEvals(input, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
@@ -126,6 +182,7 @@ function ruleEvals(
   gfaCap: number,
   low: Envelope,
   high: Envelope,
+  nearWater: LocalWaterway[] = [],
 ): RuleEval[] {
   const o = input.options;
   const office = input.buildingType === 'office';
@@ -153,7 +210,7 @@ function ruleEvals(
     R24: [`Frontage ≥ ${RULES.R24.params.frontageM} m on a road ≥ ${gfaCap > RULES.R24.params.largeGfaM2 ? RULES.R24.params.roadMinLargeM : RULES.R24.params.roadMinM} m`, true],
     R25: [`${RULES.R25.params.laneM} m fire lane all round`, !high.empty],
     R26: [`FAR ≤ ${RULES.R26.params.far} with a high-rise`, true],
-    R27: ['Waterway setback (no waterway input)', false],
+    R27: [waterRuleText(nearWater), nearWater.length > 0],
     R28: ['Not checked', true],
     R29: [office ? 'Office ratio not researched' : `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`, true],
     R31: [`Units ≥ ${RULES.R31.params.unitMinM2} m²`, !office],

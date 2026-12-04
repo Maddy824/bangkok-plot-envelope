@@ -66,12 +66,13 @@ describe('31 m road rectangle (Sukhumvit-like), 30 × 40 m', () => {
     expect(res.envelopes!.highrise.maxHeightM).toBeCloseTo(99, 1);
   });
 
-  it('design A: 7 storeys, roof deck 22.5 m, slab 22 × 35', () => {
+  it('design A: 7 storeys, roof deck 22.5 m, footprint at the 70% coverage cap', () => {
     const A = res.designs.find((d) => d.id === 'A')!;
     expect(A.roofDeckM).toBeCloseTo(22.5, 6);
     expect(A.isHighRise).toBe(false);
     expect(A.floors.length).toBe(7);
-    expect(A.footprintM2).toBeCloseTo(770, 0);
+    // was a 22 × 35 = 770 m² slab; plates now fill the region up to the R15 cap (30% open of 1,200 m²)
+    expect(A.footprintM2).toBeCloseTo(840, 0);
     checkDesignInvariants(res, A);
     checkFloorsInside(res, A);
     expect(A.checks.find((c) => c.ruleId === 'R19')!.status).toBe('pass');
@@ -265,9 +266,10 @@ describe('office building type', () => {
 });
 
 describe('performance', () => {
-  // Budget: 30 ms on a developer laptop; shared CI runners are 2-3x slower and noisy, so CI gets 100 ms.
+  // Budget: 40 ms on a developer laptop (was 30; plates now follow the envelope and several massing variants
+  // are searched); shared CI runners are 2-3x slower and noisy, so CI gets 100 ms.
   // Median of 5 warmed-up runs, so one GC pause or cold JIT doesn't fail the build.
-  const budgetMs = process.env.CI ? 100 : 30;
+  const budgetMs = process.env.CI ? 100 : 40;
   it(`40-vertex plot: median of 5 runs < ${budgetMs} ms`, () => {
     const pts: XY[] = [];
     for (let k = 0; k < 40; k++) {
@@ -291,3 +293,110 @@ describe('performance', () => {
   });
 });
 
+
+describe('zone straddling (zoneOverlaps)', () => {
+  const plot = rectXY(30, 40);
+  const roads = [roadEW('r', 12, -6)];
+  it('a plot partly in a non-ย.10 zone is an error naming each zone and share', () => {
+    const res = computeSite(input(plot, roads, { zoneOverlaps: [{ code: 'ย.10-4', sharePct: 62.2 }, { code: 'พ.5-3', sharePct: 37.8 }] }));
+    expect(res.ok).toBe(false);
+    const i = res.issues.find((x) => x.code === 'straddles-zones')!;
+    expect(i.severity).toBe('error');
+    expect(i.message).toMatch(/62% in ย\.10-4/);
+    expect(i.message).toMatch(/38% in พ\.5-3/);
+    expect(i.message).toMatch(/ย\.10 only/);
+  });
+  it('a sliver under 1% in another zone is ignored', () => {
+    const res = computeSite(input(plot, roads, { zoneOverlaps: [{ code: 'ย.10-4', sharePct: 99.4 }, { code: 'พ.5-3', sharePct: 0.6 }] }));
+    expect(res.ok).toBe(true);
+    expect(res.issues.map((x) => x.code)).not.toContain('straddles-zones');
+  });
+  it('two ย.10 sub-zones only is info, same rules', () => {
+    const res = computeSite(input(plot, roads, { zoneOverlaps: [{ code: 'ย.10-4', sharePct: 55 }, { code: 'ย.10-7', sharePct: 45 }] }));
+    expect(res.ok).toBe(true);
+    const i = res.issues.find((x) => x.code === 'straddles-zones')!;
+    expect(i.severity).toBe('info');
+    expect(i.message).toMatch(/ย\.10-7/);
+  });
+  it('overlaps win over zoneCode when present; zoneCode is the fallback', () => {
+    const res = computeSite(input(plot, roads, { zoneCode: 'ย.10-4', zoneOverlaps: [{ code: 'พ.5-3', sharePct: 100 }] }));
+    expect(res.ok).toBe(false);
+  });
+});
+
+describe('road crossing the plot', () => {
+  it('a centreline through the plot interior is an error naming the road', () => {
+    const cut: RoadInput = { id: 'cut', name: 'Soi Cut', centerline: ll([[15, -100], [15, 200]]), widthM: 6, widthSource: 'user' };
+    const res = computeSite(input(rectXY(30, 40), [roadEW('r', 12, -6), cut]));
+    expect(res.ok).toBe(false);
+    const i = res.issues.find((x) => x.code === 'crosses-road')!;
+    expect(i.severity).toBe('error');
+    expect(i.message).toMatch(/Soi Cut/);
+  });
+  it('a centreline along an edge (touching only) is not a crossing', () => {
+    const res = computeSite(input(rectXY(30, 40), [roadEW('r', 12, 0)]));
+    expect(res.issues.map((x) => x.code)).not.toContain('crosses-road');
+    expect(res.issues.map((x) => x.code)).toContain('plot-in-road');
+  });
+});
+
+describe('no input makes computeSite throw', () => {
+  const roads = [roadEW('r', 12, -6)];
+  const cases: [string, () => SiteInput][] = [
+    ['NaN coordinates', () => ({ ...input(rectXY(30, 40), roads), plot: [[NaN, 13.7], [100.5, NaN], [100.5, 13.7], [100.6, 13.8]] })],
+    ['duplicate points only', () => input([[0, 0], [0, 0], [0, 0], [0, 0]], roads)],
+    ['1e6 m plot', () => input(rectXY(1e6, 1e6), roads)],
+    ['3 collinear points', () => input([[0, 0], [10, 0], [20, 0]], roads)],
+    ['empty roads array', () => input(rectXY(30, 40), [])],
+    ['road with 1 point', () => input(rectXY(30, 40), [{ id: 'p', name: 'Point', centerline: ll([[10, -5]]), widthM: 8, widthSource: 'user' }])],
+    ['road with 1 point as frontage override', () => input(rectXY(30, 40), [roadEW('r', 12, -6), { id: 'p', name: 'Point', centerline: ll([[10, -5]]), widthM: 8, widthSource: 'user' }], { frontageOverride: { 1: 'p' } })],
+    ['empty plot', () => input([], roads)],
+  ];
+  for (const [name, mk] of cases) {
+    it(`${name}: returns a result with a readable issue`, () => {
+      let res!: SiteResult;
+      expect(() => (res = computeSite(mk()))).not.toThrow();
+      if (!res.ok) expect(res.issues.some((i) => i.severity === 'error' && i.message.length > 20)).toBe(true);
+    });
+  }
+  it('NaN coordinates are rejected with an error', () => {
+    const res = computeSite({ ...input(rectXY(30, 40), roads), plot: [[NaN, 13.7], [100.5, 13.71], [100.51, 13.7]] });
+    expect(res.ok).toBe(false);
+    expect(Number.isFinite(res.origin[0])).toBe(true);
+  });
+  it('unexpected internal errors become an "internal" issue', () => {
+    const res = computeSite({ ...input(rectXY(30, 40), roads), roads: undefined as unknown as RoadInput[] });
+    expect(res.ok).toBe(false);
+    const i = res.issues.find((x) => x.code === 'internal')!;
+    expect(i.severity).toBe('error');
+    expect(i.message).toMatch(/plot/);
+  });
+});
+
+describe('envelope binding (what shapes each envelope)', () => {
+  const soi = [roadEW('soi', 6, -3)];
+  it('6 m soi: the height plane shapes the high-rise envelope; the 23 m line tops the low-rise', () => {
+    const res = computeSite(input(rectXY(30, 40), soi));
+    const hb = res.envelopes!.highrise.binding!;
+    expect(hb.ruleId).toBe('R17');
+    expect(hb.label).toMatch(/soi/);
+    expect(hb.detail).toMatch(/\d+%/);
+    const lb = res.envelopes!.lowrise.binding!;
+    expect(lb.ruleId).toBe('R19');
+    expect(lb.detail).toMatch(/23/);
+  });
+  it('height plane off: the 6 m high-rise distance binds the high-rise envelope', () => {
+    const res = computeSite(input(rectXY(30, 40), soi, {}, ['R17']));
+    const hb = res.envelopes!.highrise.binding!;
+    expect(hb.ruleId).toBe('R23');
+    expect(hb.detail).toMatch(/6 m/);
+  });
+  it('low-rise with no 23 m line and no plane: the side setbacks (R21) bind', () => {
+    const res = computeSite(input(rectXY(30, 40), soi, {}, ['R17', 'R19']));
+    expect(res.envelopes!.lowrise.binding!.ruleId).toBe('R21');
+  });
+  it('an empty high-rise envelope is bound by R23', () => {
+    const res = computeSite(input(rectXY(8, 200), [roadEW('r', 12, -6)]));
+    expect(res.envelopes!.highrise.binding!.ruleId).toBe('R23');
+  });
+});
