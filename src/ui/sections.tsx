@@ -471,7 +471,7 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
   const changes: typeof samples = [];
   for (const p of samples) {
     const last = changes[changes.length - 1];
-    if (!last || Math.abs(p.bestGfaM2 - last.bestGfaM2) > 0.05 * maxG || p.towerAllowed !== last.towerAllowed) changes.push(p);
+    if (!last || Math.abs(p.bestGfaM2 - last.bestGfaM2) > 0.05 * maxG || p.towerAllowed !== last.towerAllowed || p.towerCounterfactual !== last.towerCounterfactual) changes.push(p);
   }
   return (
     <div data-testid="width-sens">
@@ -524,7 +524,7 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
               <td className="num">{formatRoadWidth(p.widthM)} m</td>
               <td className="r">{m2(p.bestGfaM2)}</td>
               <td className="r">{n2(p.bestFar)}</td>
-              <td className="r">{p.towerAllowed ? 'Confirmed' : 'Not confirmed'}</td>
+              <td className="r">{p.towerCounterfactual ? 'Counterfactual (checks off)' : p.towerAllowed ? 'Confirmed' : 'Not confirmed'}</td>
             </tr>
           ))}
         </tbody>

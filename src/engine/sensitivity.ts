@@ -39,6 +39,8 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
   const road = input.roads.find((x) => x.id === roadId);
   if (!road) return { roadId, currentWidthM: 0, widthSource: 'class-default', rangeM: [0, 0], samples: [], flips: [], computeMs: performance.now() - t0 };
   const rangeM = plausibleRange(road.widthM, road.widthSource, road.osmClass);
+  const roadChecks = ['R23','R24','R25'];
+  const unchecked = roadChecks.filter(id=>!ruleEnabled(input.options,id));
   const canRevertChoice = Object.values(input.frontageOverride ?? {}).includes(roadId) && computeSite(input, false).ok;
   const samples: WidthSample[] = sampleWidths(rangeM[0], rangeM[1], road.widthM).map((w) => {
     const trial = { ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) };
@@ -62,15 +64,16 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
     // when the newly generated B fails. Prefer a confirmed tower for the
     // plotted area and the road threshold in the flip explanation.
     const towers = res.designs.filter(d=>d.feasible && d.isHighRise && d.gfaM2 > 0);
-    const confirmed = towers.filter(d=>['R23','R24','R25'].every(id=>!ruleEnabled(input.options,id) || d.checks.find(c=>c.ruleId===id)?.status === 'pass'));
-    const tower = bestDesign(confirmed.length ? confirmed : towers).design;
+    const checked = towers.filter(d=>roadChecks.every(id=>unchecked.includes(id) || d.checks.find(c=>c.ruleId===id)?.status === 'pass'));
+    const tower = bestDesign(checked.length ? checked : towers).design;
     const best = bestDesign(res.designs).design;
     const bestGfaM2 = best?.gfaM2 ?? 0;
     return {
       widthM: w,
       bestGfaM2,
       bestFar: best?.far ?? 0,
-      towerAllowed: confirmed.length > 0,
+      towerAllowed: checked.length > 0 && !unchecked.length,
+      ...(checked.length && unchecked.length ? {towerCounterfactual: true} : {}),
       lowriseGfaM2: A && hasUsableMassing(A) ? A.gfaM2 : 0,
       highriseGfaM2: tower?.gfaM2 ?? (B?.feasible ? B.gfaM2 : 0),
     };
@@ -80,13 +83,15 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
   for (let k = 1; k < samples.length; k++) {
     const a = samples[k - 1];
     const b = samples[k];
-    if (a.towerAllowed !== b.towerAllowed) {
+    if (a.towerAllowed !== b.towerAllowed || a.towerCounterfactual !== b.towerCounterfactual) {
       const p24 = RULES.R24.params;
       const need = b.highriseGfaM2 > p24.largeGfaM2 ? p24.roadMinLargeM : p24.roadMinM;
       flips.push(
-        b.towerAllowed
-          ? { what: `A tower becomes possible at ${formatRoadWidth(b.widthM)} m: the tested scheme fits and satisfies the enabled frontage and setback checks${ruleEnabled(input.options, 'R24') ? ` (MR33 ข้อ 2 needs ≥ ${need} m right-of-way)` : ''}.`, atWidthM: b.widthM }
-          : { what: `A tower is no longer confirmed at ${formatRoadWidth(b.widthM)} m: the tested scheme does not fit or its road checks need verification.`, atWidthM: b.widthM },
+        b.towerCounterfactual
+          ? { what: `A tower fits the counterfactual at ${formatRoadWidth(b.widthM)} m with ${unchecked.join(', ')} not checked; not confirmed with all road and setback rules.`, atWidthM: b.widthM }
+          : b.towerAllowed
+          ? { what: `A tower becomes possible at ${formatRoadWidth(b.widthM)} m: the tested scheme fits and satisfies the enabled frontage and setback checks (MR33 ข้อ 2 needs ≥ ${need} m right-of-way).`, atWidthM: b.widthM }
+          : { what: `A tower is ${a.towerCounterfactual ? 'no longer fitting the counterfactual' : 'no longer confirmed'} at ${formatRoadWidth(b.widthM)} m: the tested scheme does not fit or its enabled road checks need verification.`, atWidthM: b.widthM },
       );
     }
   }

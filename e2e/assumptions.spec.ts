@@ -38,7 +38,12 @@ test('hotel from the registry: use check R8b, room parking, bonus eligibility', 
   await expect(picker.getByRole('button', { name: /Hotel/ })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => page.evaluate(() => window.__app.getResult()?.designs[0]?.checks.some((c) => c.ruleId === 'R8b'))).toBe(true);
   await settled(page);
+  await expect(page.getByTestId('summary-scheme-C')).toContainText('64 rooms');
+  await expect(page.getByTestId('study-summary')).toContainText('Only one fits modelled checks');
+  await page.getByTestId('summary-scheme-C').click();
+  await expect(page.getByTestId('scheme-C')).toContainText(/Trimmed scheme A.*6 to 4 storeys.*R8b/);
   await expect(page.getByTestId('check-row').filter({ hasText: 'Hotel use in ย.10' })).toHaveCount(1);
+  await expect(page.getByTestId('check-row').filter({ hasText: 'Hotel use in ย.10' })).toHaveAttribute('data-status','pass');
   await expect(page.getByTestId('type-facts')).toContainText('R8b');
   await expect(page.getByTestId('type-facts')).toContainText('R35');
   // Rooms are a fixed size, so the unit mix editor is hidden and the rooms and parking are shown instead.
@@ -123,7 +128,8 @@ test('assumptions panel: one click from the results, sorted, rule links, data it
   const item = (id: string) => panel.locator(`[data-testid=assumption-item][data-id="${id}"]`);
   await expect(panel.locator('[data-testid=assumption-item][data-id^="road-width:"]').first()).toContainText('BMA road register');
   await expect(item('parking-in-gfa')).toContainText('Parking floors count in GFA');
-  await expect(item('parking-in-gfa').getByTestId('assumption-if-wrong')).toContainText('If parking floor area were excluded from FAR (R13), scheme B could add about');
+  await expect(item('parking-in-gfa').getByTestId('assumption-if-wrong')).toContainText(/rejected same-mask\/podium trial.*fails R24/);
+  await expect(item('parking-in-gfa').getByTestId('assumption-if-wrong')).toContainText('No additional fitting area established');
   await expect(item('parking-in-gfa')).toContainText('conservative');
   await expect(item('unit-mix')).toContainText('Default mix');
   await expect(item('unit-mix').getByTestId('assumption-if-wrong')).toContainText('Scheme C requires');
@@ -153,6 +159,22 @@ test('assumptions panel: one click from the results, sorted, rule links, data it
   // A rule id in the basis opens its row in the rule list.
   await item('parking-in-gfa').getByTestId('assumption-rule-link').filter({ hasText: 'R13' }).first().click();
   await expect(page.locator('#rule-R13')).toBeInViewport();
+});
+
+test('width sensitivity does not confirm towers with frontage switched off', async ({ page }) => {
+  await openApp(page);
+  await setPlot(page);
+  await page.getByTestId('rule-toggle-R24').click();
+  await settled(page);
+  await page.getByTestId('part-site').click();
+  const row=page.getByTestId('road-row').filter({hasText:'Soi Phrom Chit'});
+  await row.getByText('Official BMA register width. What if it is off?').click();
+  const sensitivity=row.getByTestId('width-sens');
+  await expect(sensitivity).toBeVisible();
+  await expect(sensitivity.getByText('Counterfactual (checks off)',{exact:true}).first()).toBeVisible();
+  await expect(sensitivity.getByText('Confirmed',{exact:true})).toHaveCount(0);
+  await page.getByTestId('design-tab-B').click();
+  await expect(page.getByTestId('check-row').filter({hasText:'(R24)'})).toContainText('Not checked');
 });
 
 test('phone: assumptions tab and the unit mix fit at 390 px', async ({ page }) => {

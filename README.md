@@ -15,7 +15,7 @@ The compact **Concept screening** summary stays above the study tabs: the modell
 
 The gold volume models setbacks and height planes in the surrounding mapped buildings. Switch between the **low-rise** regime (roof deck below 23 m and gross GFA below 10,000 m²) and **high-rise / extra-large** regime (6 m from every boundary, including podium and basement). Numeric and eligibility rules constrain concepts, not the gold geometry. The displayed top may be a massing cutoff, not a legal height limit.
 
-Concept A is a mid-rise; B is a tower on a podium. If B fails, the bounded search tries a garden-oriented C with more open land. Failed attempts and conditional road-width trials are separate from fitting options. Some plots have fewer than two fitting designs. Gross GFA always includes parking; R13 off excludes parking only from zoning FAR-counted area.
+Concept A is a mid-rise; B is a tower on a podium. If B fails, the bounded search tries a garden-oriented C with more open land. If neither fits, it tries shorter stacks and progressively smaller blocks from the generated variants, including below the 10,000 m² extra-large and 2,000 m² large-building parking thresholds. The reduced C states what changed and why; parking, classification and all applicable checks are recalculated. Failed attempts and conditional road-width trials are separate from fitting options. Some plots have fewer than two fitting designs. Gross GFA always includes parking; R13 off excludes parking only from zoning FAR-counted area.
 
 ### Example
 
@@ -28,6 +28,8 @@ Concept A is a mid-rise; B is a tower on a podium. If B fails, the bounded searc
 | B · Tower | 19,594 m² | 8.00 | 277 | 20 | 183 / 164 | 1,016 m² | Fails R24 |
 
 C leaves about 429 m² more open land than A. A direct trial of a 10 m road (centreline fixed) gives B 19,594 m², FAR 8.00, 278 units, 20 storeys, 63 m top; R24 passes but R23/R25 need boundary verification. This is not a permit finding.
+
+On the same example with all rules on, office A fits 7,643 m² (5 storeys) and C fits 4,358 m² (4 storeys). For a hotel, the larger A and B fail the room-size gate (R8b); the reduced C fits 6,165 m², 64 rooms and 4 storeys, with 101 parking spaces provided / 52 required. It keeps A's footprint and removes two storeys. The tower attempts remain visible as rejected concepts.
 
 ### Road-facing sides
 
@@ -44,7 +46,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit 5344d9b, 526 unit tests in 47 files and the production build pass; all 66 browser tests in 10 files passed on this machine at 04:25 IST, 5 Dec 2026.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit 5344d9b, 526 unit tests in 47 files and the production build pass; all 66 browser tests in 10 files passed on this machine at 04:25 IST, 5 Dec 2026. Tenth-review local verification: 543 unit tests in 48 files and the production build pass, including the engine timing guards. Updated browser specs are discovered; execution was blocked by loopback listen permission in this session.
 
 ## Sources and implementation
 
@@ -64,7 +66,7 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 - Seven-decimal drawing-coordinate rounding can split a nearly collinear cleaned side after an unrelated corner edit; its saved manual choice can be lost. Check and reselect the frontage after such an edit. Choices are not transferred onto newly split sides.
 - Sun/shadow is approximate: footprint prisms, estimated neighbour heights and a 250 m neighbour search, not a certified daylight analysis.
 
-- Rule switches: every disabled rule is labelled **Not checked** in the study and report. Single-rule and paired restriction relaxations retain and recheck a better-fitting option from the stricter search; for larger sets the fallback search is bounded to the baseline and single-rule alternatives. R19/R20 off relax the A search, not the actual high-rise/extra-large classification; remaining R23/R24 and other applicable checks still apply. With R3 and R26 off, nominal FAR 10 remains an explicitly disclosed modelling search/coverage limit (not a legal cap). R10 and R18 grant allowances, so switching them off can tighten the result. R27 off removes the water setback mask; the independent water-overlap diagnostic remains. Treat these studies as counterfactuals, never permitted schemes.
+- Rule switches: every disabled rule is labelled **Not checked** in the study and report. Single-rule and paired restriction relaxations retain and recheck a better-fitting option from the stricter search; for larger sets the fallback search is bounded to the baseline and single-rule alternatives. R19/R20 off relax the A search, not the actual high-rise/extra-large classification; remaining R23/R24 and other applicable checks still apply. With R3 and R26 off, nominal base FAR 10 (up to FAR 12 with the enabled 20% bonus) is an explicitly disclosed modelling search/coverage limit, not a legal cap. Width sensitivity labels a tower that clears the enabled road/setback checks with any of those checks off as counterfactual, not confirmed. The parking-exclusion assumption checks the same-mask/podium R13 trial before claiming any fitting gain; a full search may find other alternatives. R10 and R18 grant allowances, so switching them off can tighten the result. R27 off removes the water setback mask; the independent water-overlap diagnostic remains. Treat these studies as counterfactuals, never permitted schemes.
 
 ## Performance
 

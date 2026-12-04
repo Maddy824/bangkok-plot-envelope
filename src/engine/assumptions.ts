@@ -1,6 +1,6 @@
 // SiteResult.assumptions: every assumption the result depends on, with what changes for THIS plot if it is
 // wrong. Cheap: arithmetic on the computed result, plus at most one re-run of design B (R13).
-import type { AssumptionItem, Design, Envelope, Floor, SiteInput, Totals, UnitMixEntry } from './types';
+import type { AssumptionItem, Design, Envelope, SiteInput, Totals, UnitMixEntry } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
 import { MASSING } from './massing';
@@ -21,7 +21,7 @@ export interface AssumptionInput {
   nearWater: LocalWaterway[];
   mix: { mix: UnitMixEntry[]; isDefault: boolean };
   /** Re-run design B's winning mask and podium with these extra rules switched off (used once, for R13). */
-  rerunB: (disabled: string[]) => { floors: Floor[]; required: number; provided: number } | null;
+  rerunB: (disabled: string[]) => Design | null;
 }
 
 const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -107,12 +107,17 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       if (d.binding?.ruleId !== 'R3') return `${capitalLabel(d)} is limited by ${d.binding?.label ?? 'other rules'} (${d.binding?.ruleId ?? '–'}), not by the FAR cap; excluding its ${about(parking)} m² of parking from FAR does not directly relax that limit.`;
       if (d.id !== 'B') return `${capitalLabel(d)} has ${about(parking)} m² of parking included in its FAR allowance; re-run with R13 off to assess any gain.`;
       const b2 = c.rerunB(['R13']);
-      const gain = b2 ? Math.max(0,b2.floors.filter(f=>f.use===c.def.floorUse).reduce((s,f)=>s+f.areaM2,0)-area(d,c.def.floorUse)) : 0;
-      const total = b2 ? b2.floors.reduce((s,f)=>s+f.areaM2,0) : d.gfaM2;
-      const short = b2 ? b2.required-b2.provided : 0;
+      if (!b2) return 'No same-mask/podium R13 trial is available for scheme B; re-run with R13 off to assess any gain.';
+      if (!b2.feasible) {
+        const failures = b2.checks.filter(c=>c.status==='fail').map(c=>c.ruleId);
+        const short = Math.max(0,b2.parkingRequired-b2.parkingProvided);
+        const best = Math.max(0,...c.designs.filter(x=>x.feasible).map(x=>x.gfaM2));
+        return `Excluding parking from FAR (R13) gives a rejected same-mask/podium trial of ${fmt(b2.gfaM2)} m² gross GFA: fails ${failures.join(', ')}${short ? ` (needs ${short} more parking spaces)` : ''}. No additional fitting area established by this trial${best ? `; current best fitting scheme is ${fmt(best)} m²` : ''}. Re-run with R13 off for a full search.`;
+      }
+      const gain = Math.max(0,area(b2,c.def.floorUse)-area(d,c.def.floorUse));
       const what = c.def.unitNoun === 'rooms' ? 'hotel rooms' : c.def.units.kind === 'none' ? `${c.def.label.en.toLowerCase()} floor area` : 'flats';
       severity = gain > 0.05 * d.gfaM2 ? 'high' : gain > 0 ? 'medium' : 'low';
-      return `If parking floor area were excluded from FAR (R13), scheme B could add about ${about(gain)} m² of ${what} (${fmt(d.gfaM2)} → ${fmt(total)} m² of total floor area; ${about(parking)} m² of parking)${short > 0 ? `, before adding the ${short} more parking spaces those ${what} need` : ''}${d.feasible ? '' : '; scheme B fails other checks here'}.`;
+      return `If parking floor area were excluded from FAR (R13), the checked same-mask/podium trial for scheme B could add about ${about(gain)} m² of ${what} (${fmt(d.gfaM2)} → ${fmt(b2.gfaM2)} m² of total floor area; ${about(parking)} m² of parking)${d.feasible ? '' : '; compared with the rejected current scheme B'}. No failed modelled checks in this trial; re-run with R13 off for a full search.`;
     });
     out.push({
       id: 'parking-in-gfa',

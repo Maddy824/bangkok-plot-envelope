@@ -53,6 +53,16 @@ function planeSummary(d: Design): string {
 
 const sumArea = (floors: Floor[]) => floors.reduce((s, f) => s + f.areaM2, 0);
 
+// Keep the already generated physical variants available for the no-fit
+// fallback, without repeating mask construction in the common fitting case.
+interface TrimSeed { id: 'A' | 'B'; floors: Floor[]; variant: string }
+const TRIM_SEEDS = new WeakMap<DesignContext, TrimSeed[]>();
+function rememberSeeds(ctx: DesignContext, seeds: TrimSeed[]) {
+  const existing = TRIM_SEEDS.get(ctx) ?? [];
+  existing.push(...seeds.filter(s => s.floors.length >= 2));
+  TRIM_SEEDS.set(ctx, existing);
+}
+
 /** Units (or rooms) on the type's floors. */
 function unitsOf(floors: Floor[], ctx: DesignContext): UnitCount {
   return countUnits(ctx.def, sumArea(floors.filter((f) => f.use === ctx.def.floorUse)), ctx.mix);
@@ -135,7 +145,10 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
 export function retainDesign(prior: Design, ctx: DesignContext): Design {
   const d = finish(prior.id, prior.name, prior.floors, ctx, '');
   d.summary = `Retained the fitting ${prior.floors.length}-storey option from the stricter search; all remaining checks reapplied. Roof deck ${fmt(d.roofDeckM, 1)} m, top ${fmt(d.heightM, 1)} m, ${planeSummary(d)}.`;
-  d.binding = {ruleId:'ASSUMPTION', label:'Retained fitting option', detail:'The relaxed bounded search did not find a larger fitting candidate for this option; this earlier geometry still passes the remaining checks.'};
+  if (prior.binding?.label==='Smaller fitting alternative') {
+    d.summary += ' ' + prior.binding.detail;
+    d.binding = prior.binding;
+  } else d.binding = {ruleId:'ASSUMPTION', label:'Retained fitting option', detail:'The relaxed bounded search did not find a larger fitting candidate for this option; this earlier geometry still passes the remaining checks.'};
   d.variant = prior.variant;
   d.variantsTried = prior.variantsTried;
   const hint = designBHint(prior);
@@ -424,7 +437,147 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   }
   const { d, why } = pick(done.filter((c) => c.floors!.length).map(build), ms.length);
   if (why && usable(d,ctx)) d.summary += ` Best variant shown; ${why}.`;
+  if (!d.feasible) rememberSeeds(ctx, done.map(c=>({id:'A',floors:c.floors!,variant:c.m.label})));
   return d;
+}
+
+/** Last resort when the ordinary search has no fitting concept. Search
+ * nested prefixes first (keeping the large ground plate helps parking), then
+ * smaller blocks from both ends of two axes. Include exact area breakpoints,
+ * rather than hoping a percentage cut lands on the right side of a rule.
+ * Every alternative is classified by its actual deck/GFA and fully checked. */
+export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | null {
+  if (attempts.some(d=>d.feasible)) return null;
+  if (ctx.def.ruleIds.includes('R31') && ruleEnabled(ctx.opts,'R31') &&
+      ctx.mix.some(e=>e.sizeM2 < RULES.R31.params.unitMinM2)) return null;
+  const seeds: TrimSeed[] = [
+    ...attempts.filter(d=>d.id==='A' || d.id==='B').map(d=>({id:d.id as 'A'|'B',floors:d.floors,variant:d.variant ?? d.name})),
+    ...(TRIM_SEEDS.get(ctx) ?? []),
+  ].filter(s=>s.floors.length>=2 &&
+    (ctx.def.units.kind==='none' || countUnits(ctx.def,sumArea(s.floors.slice(1)),ctx.mix).total>0));
+  const back = inwardNormal(ctx);
+  const axes: XY[] = [back,[-back[1],back[0]]];
+  const parkingThreshold = ctx.def.parking.kind==='rooms-or-area' ? RULES.R35.params.largeAboveM2
+    : ctx.def.parking.kind==='use-area-or-large' ? RULES.R36.params.largeAboveM2 : RULES.R29.params.appliesAboveM2;
+  const thresholds = [RULES.R24.params.largeGfaM2, RULES.R20.params.extraLargeM2-1, parkingThreshold,ctx.totals.gfaCapM2];
+  const g = ctx.def.zoneUse;
+  if (g.measure==='operatingArea' && g.limit) thresholds.push(g.limit/ctx.def.netToGross);
+  const maxRoad = Math.max(0,...ctx.edges.flatMap(e=>(e.frontageSpans ?? []).map(s=>s.widthM)));
+  const r24SmallFails = r24Check(ctx.edges,ctx.roads,ctx.roadNetwork,0,ctx.opts)?.status==='fail';
+  const r24LargeFails = r24Check(ctx.edges,ctx.roads,ctx.roadNetwork,RULES.R24.params.largeGfaM2+1,ctx.opts)?.status==='fail';
+  let tried = 0;
+  const tryStack = (seed: TrimSeed, stack: Floor[], allowSurplus: boolean): Design | null => {
+    if (stack.length<2) return null;
+    const gross = sumArea(stack);
+    const hr = regimeOf(stack.at(-1)!.zTop,gross)==='highrise';
+    if (hr && (r24SmallFails || (gross>RULES.R24.params.largeGfaM2 && r24LargeFails))) return null;
+    if (ruleEnabled(ctx.opts,'R3') && ruleEnabled(ctx.opts,'R13') && gross>ctx.totals.gfaCapM2+1e-6) return null;
+    if (ctx.A-stack[0].areaM2 < openLandMin(ctx.A,gross,ctx.def,ctx.opts)-1e-6) return null;
+    if (g.measure==='operatingArea' && ruleEnabled(ctx.opts,g.ruleId) &&
+        maxRoad < (g.roadMinM ?? Infinity) && zoneUseGate(ctx.def,{gfaM2:gross,units:0},ctx.opts.stationDistanceM).needsRoad) return null;
+    const floors = stack.map((f,i):Floor=>({...f,use:i===0?'lobby':ctx.def.floorUse}));
+    // A genuine podium can be shorter than a main-use floor. Do not turn
+    // those storeys into hotel rooms or offices without the required height.
+    let minPodium = 1;
+    for (let i=1;i<floors.length;i++) if (floors[i].zTop-floors[i].zBottom < ctx.def.floorM-1e-6) minPodium=i+1;
+    for (let i=1;i<minPodium;i++) floors[i].use='parking';
+    for (let podium=minPodium;podium<floors.length;podium++) {
+      if (podium>minPodium) floors[podium-1].use='parking';
+      if (parkingFor(floors,ctx)>floors.reduce((s,f)=>s+spacesOn(f),0)) continue;
+      if (ruleEnabled(ctx.opts,g.ruleId) && maxRoad < (g.roadMinM ?? Infinity) &&
+          zoneUseGate(ctx.def,{gfaM2:gross,units:unitsOf(floors,ctx).total},ctx.opts.stationDistanceM).needsRoad) {
+        // Prefer shortening the building to padding a full-size design with
+        // unnecessary parking just to get below the use-size limit.
+        if (!allowSurplus) return null;
+        continue;
+      }
+      tried++;
+      const d = finish('C',hr?'Reduced high-rise / extra-large':'Reduced low-rise',floors,ctx,'');
+      if (!d.feasible) continue;
+      const original = seed.floors;
+      const failures = attempts.find(a=>a.id===seed.id)?.checks.filter(c=>c.status==='fail').map(c=>c.ruleId) ?? [];
+      const reason = failures.length ? failures.join(', ') : 'the original checks';
+      const storeys = floors.length < original.length ? `from ${original.length} to ${floors.length} storeys` : `keeping ${floors.length} storeys`;
+      const footprint = d.footprintM2 < original[0].areaM2-1e-6 ? `reducing the footprint from ${fmt(original[0].areaM2)} to ${fmt(d.footprintM2)} m²` : `keeping the ${fmt(d.footprintM2)} m² footprint`;
+      const roofTrim = floors.at(-1)!.areaM2 < original[floors.length-1].areaM2-1e-6 && d.footprintM2 >= original[0].areaM2-1e-6
+        ? `, cutting the last plate to ${fmt(floors.at(-1)!.areaM2)} m²` : '';
+      const reduction = `Trimmed scheme ${seed.id} (${seed.variant}) ${storeys}, ${footprint}${roofTrim} (${fmt(sumArea(original))} → ${fmt(gross)} m² gross GFA) to find a fit after ${reason} prevented the larger search from fitting.`;
+      const limits = [
+        gross<=parkingThreshold && sumArea(original)>parkingThreshold ? 'at or below 2,000 m² (large-building parking threshold)' : '',
+        gross<RULES.R20.params.extraLargeM2 && sumArea(original)>=RULES.R20.params.extraLargeM2 ? 'below 10,000 m² (R20)' : '',
+        !hr && regimeOf(original.at(-1)!.zTop,sumArea(original))==='highrise' ? 'in the low-rise regime' : '',
+        g.measure!=='none' && failures.includes(g.ruleId) && !zoneUseGate(ctx.def,d,ctx.opts.stationDistanceM).needsRoad
+          ? `within the ${fmt(g.limit ?? 0)} ${g.measure==='units' ? ctx.def.unitNoun : 'm² operating area'} use-size limit (${g.ruleId})` : '',
+      ].filter(Boolean);
+      d.summary = `${reduction}${limits.length ? ' Now '+limits.join('; ')+'.' : ''} Roof deck ${fmt(d.roofDeckM,1)} m, top ${fmt(d.heightM,1)} m, ${planeSummary(d)}. Parking and all applicable checks recalculated.`;
+      d.variant = 'Reduced block / shorter floor stack';
+      d.binding = {ruleId:'ASSUMPTION',label:'Smaller fitting alternative',detail:reduction};
+      d.variantsTried = tried;
+      return d;
+    }
+    return null;
+  };
+  const prefixes = (seed:TrimSeed, floors:Floor[], trimmed = false, allowSurplus = false) => {
+    for (let n=floors.length-(trimmed?0:1);n>=2;n--) {
+      const fit=tryStack(seed,floors.slice(0,n),allowSurplus);
+      if (fit) return fit;
+    }
+    return null;
+  };
+  // Prefixes include the parking-exemption and extra-large boundaries even
+  // on a narrow road (B's reduced stack may actually be a low-rise).
+  for (const seed of seeds) {
+    const fit=prefixes(seed,seed.floors);
+    if (fit) return fit;
+  }
+  // A partial last storey can cross a threshold without losing ground-floor
+  // parking. Try these before reducing the entire block's footprint.
+  for (const seed of seeds) {
+    for (let n=seed.floors.length;n>=2;n--) {
+      const lower=seed.floors.slice(0,n-1);
+      const last=seed.floors[n-1];
+      const areaBelow=sumArea(lower);
+      for (const limit of thresholds) {
+        const rem=limit-areaBelow;
+        if (rem<MASSING.minPlateM2 || rem>=last.areaM2) continue;
+        const plate=multiToPaths(last.polygons);
+        for (const axis of axes) for (const end of [true,false]) {
+          const f=toFloor(last.index,last.use,last.zBottom,last.zTop,trimToArea(ctx.ring,plate,axis,rem,end));
+          if (f.areaM2<MASSING.minPlateM2) continue;
+          const fit=tryStack(seed,[...lower,f],false);
+          if (fit) return fit;
+        }
+      }
+    }
+  }
+  for (const seed of seeds) {
+    const base = multiToPaths(seed.floors[0].polygons);
+    const footprint = seed.floors[0].areaM2;
+    const plates = seed.floors.map(f=>multiToPaths(f.polygons));
+    const targets = new Set<number>();
+    // Threshold divided by a whole number of floors is conservative even
+    // when upper plates taper. Also try the minimum main-use plate.
+    for (let n=2;n<=seed.floors.length;n++) for (const limit of thresholds) {
+      if (limit/n<footprint && limit/n>MASSING.minPlateM2) targets.add(limit/n);
+    }
+    for (const fraction of [0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1]) if (footprint*fraction>MASSING.minPlateM2) targets.add(footprint*fraction);
+    targets.add(MASSING.minPlateM2+1);
+    for (const target of [...targets].sort((a,b)=>b-a)) {
+      if (target>=footprint) continue;
+      for (const axis of axes) for (const fromLow of [true,false]) {
+        const cut = trimToArea(ctx.ring,base,axis,target,fromLow);
+        const floors:Floor[]=[];
+        for (const f of seed.floors) {
+          const next = toFloor(f.index,f.use,f.zBottom,f.zTop,f.index===0?cut:inter(cut,plates[f.index]));
+          if (next.areaM2<(f.index ? MASSING.minPlateM2 : 1)) break;
+          floors.push(next);
+        }
+        const fit=prefixes(seed,floors,true,true);
+        if (fit) return fit;
+      }
+    }
+  }
+  return null;
 }
 
 /** A second, garden-oriented low-rise: give up part of the ground plate and
@@ -480,22 +633,18 @@ export interface DesignBHint {
 const B_HINTS = new WeakMap<Design, DesignBHint>();
 export const designBHint = (d: Design): DesignBHint | undefined => B_HINTS.get(d);
 
-export function designB(ctx: DesignContext): Design {
-  return designBCore(ctx, undefined, false) as Design;
+export function designB(ctx: DesignContext, collectSeeds = false): Design {
+  return designBCore(ctx, undefined, false, collectSeeds) as Design;
 }
 
-/** Floors of design B searched only around `hint` (same mask, podium fixed): a cheap what-if for assumptions. */
-export function designBFloors(ctx: DesignContext, hint: DesignBHint): Floor[] {
+/** Cheap assumptions trial: same mask/podium, but checked against the
+ * actual new gross GFA, parking demand, and all applicable rules. */
+export function designBTrial(ctx: DesignContext, hint: DesignBHint): Design {
   const r = designBCore(ctx, hint, true);
-  return Array.isArray(r) ? r : r.floors;
+  return Array.isArray(r) ? finish('B','Tower on podium',r,ctx,'') : r;
 }
 
-/** Parking required and provided for a set of floors. */
-export function parkingBalance(floors: Floor[], ctx: DesignContext): { required: number; provided: number } {
-  return { required: parkingFor(floors, ctx), provided: floors.reduce((s, f) => s + spacesOn(f), 0) };
-}
-
-function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: boolean): Design | Floor[] {
+function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: boolean, collectSeeds = false): Design | Floor[] {
   const name = 'Tower on podium';
   const typ = ctx.def.floorM;
   const resUse: FloorUse = ctx.def.floorUse;
@@ -679,6 +828,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     }
     done.sort((a, b) => b.gfa! - a.gfa!);
     if (lite) return done[0]?.floors ?? [];
+    if (collectSeeds) rememberSeeds(ctx,done.map(c=>({id:'B', floors:c.floors!,variant:c.m.label})));
     const bestC = done[0];
     if (!bestC) { p = 0; continue; }
     const bestParking = done.filter(c => parkingFor(c.floors!, ctx) <= prov);

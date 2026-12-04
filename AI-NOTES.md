@@ -114,3 +114,5 @@ A running list of things an AI is likely to get wrong in this domain, and mistak
 - Sat 05 Dec 03:45 IST: Added persistent concept-screening answer and user-respecting plot/volume framing; no engine changes, 522 tests and build pass, initial JS +0.30%, browser spec added for user execution.
 
 - Sat 05 Dec 04:04 IST: Three rule-toggle defects reproduced red-to-green; independent R25 clearance failures, R22 checks and retained-tower width sensitivity fixed; 4,760 single/pair scenarios audited, five all-on hashes unchanged, 526 tests and build pass, engine budgets met.
+
+- Sat 05 Dec 05:00 IST: Tenth review: four findings reproduced before fixes; added bounded smaller-stack/block recovery, checked parking sensitivity, counterfactual frontage label and nominal FAR clarification; 168 plot/type cases plus threshold tests, 543 unit tests and build pass, unchanged condo baseline and engine budgets met; updated browser specs, execution blocked by loopback permission.
