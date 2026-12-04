@@ -57,3 +57,10 @@ A running list of things an AI is likely to get wrong in this domain, and things
 | Fri 16:30 | Road width 0 was silently clamped to 2 m (from the first slice), which could detach a plot from its road without telling anyone. | Break-it pass; out-of-range widths are now refused with a reason. |
 | Fri 16:30 | Scheme B's variant search kept the first variant that reached the FAR cap even when it failed the 10 × 10 m roof check, so the tower "failed" at 12.5–13.5 m road width but passed at 12 and 14 m. | Found by plotting width sensitivity: a wider road should never make a scheme illegal for no legal reason. Fixed to keep the best variant that passes every check. |
 | Fri 16:45 | The UI agent kept Silicon Bricks' distinctive wording in the first slice; I flagged it but did not change it until asked. | Madhav asked for our own identity; replaced everywhere and grep-checked app and README for the borrowed phrases. |
+
+## Round takeover (Fri 4 Dec 18:49 IST)
+
+- The coding agent inherited a report labelled as a one-page study but with a forced appendix (two pages), and its assumptions omitted the site-data items. Reworked the printable layout and shared the assumptions derivation. Updated the browser spec to require exactly one page and all items.
+- The coding agent found the hash rounded a 59.999 m² unit to 60 m² and a 0.001% share to zero, changing parking after reload. Added a failing round-trip test first, then removed lossy rounding.
+- The coding agent found individually rounded grouped floor areas could differ from the rounded GFA, and the parking assumption still described parking as counted in FAR with R13 switched off. Added tests and corrected both presentation issues.
+- The coding agent found seasonal date presets could not select an arbitrary date, and sun-only refreshes rebuilt static massing geometry. Added calendar validation and a tested identity cache; old shadow contexts cannot replace a newer study. Actual browser frame timing and the final printed layout still need supervisor verification; no browser was launched in this sandbox.

@@ -4,7 +4,7 @@
 // Read-only use of the engine; nothing here changes engine behaviour.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { computeSite, type LngLat, type Ring, type SiteInput, type SiteResult, type XY } from '../../src/engine';
+import { computeSite, isPrivateLane, type LngLat, type Ring, type SiteInput, type SiteResult, type XY } from '../../src/engine';
 import { findRoads, nearWaterways, nearestStation, zoneShares } from '../../src/data/site';
 import type { BuildingFC, RoadFC, StationFC, WaterwayFC, ZoneFC } from '../../src/data/load';
 import { makeFrame } from '../../src/engine/geo';
@@ -228,7 +228,7 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
   const footprintInside = footprintOutsideM2 < 1 && maxIntrusion < 0.5;
 
   // height plane at the footprint vertices (same governing logic as the engine)
-  const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)) }));
+  const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) }));
   const planes = buildPlanes(ring, result.edges, localRoads);
   const gov = governing(ring, planes, input.options);
   let pMin = Infinity;

@@ -1,9 +1,39 @@
 // URL hash <-> app state, so a reload or a shared link restores the same study.
-// Format: #p=lon,lat;lon,lat;...&t=condo&w=roadId:12.0,...&off=R14,R21&b=10&d=A&r=lowrise
-import type { BuildingType, LngLat } from '../engine';
+// Format: #p=lon,lat;lon,lat;...&t=condo&w=roadId:12.0,...&off=R14,R21&b=10&d=A&r=lowrise&u=studio:28:30,1-bed:35:55
+// (u = unit mix, label:size m²:share %, labels percent-encoded; absent = the engine's default mix)
+import type { BuildingType, LngLat, UnitMixEntry } from '../engine/types';
+import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState, DesignId, Regime } from '../store';
+import { checkLabel, checkShare, checkSize, MAX_ROWS } from './assumptions/unitMix';
 
-type Saved = Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design'>>;
+type Saved = Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>;
+
+const isBuildingType = (t: string) => Object.prototype.hasOwnProperty.call(BUILDING_TYPES, t);
+
+export function encodeUnitMix(mix: readonly UnitMixEntry[]): string {
+  return mix.map((e) => `${encodeURIComponent(e.label)}:${e.sizeM2}:${e.sharePct}`).join(',');
+}
+
+/** Reads the raw (still percent-encoded) u= value; refuses the whole mix with a reason if any entry is unusable. */
+export function decodeUnitMix(raw: string): { mix: UnitMixEntry[] } | { problem: string } {
+  const why = (s: string) => ({ problem: `The unit mix in this link was not used (${s}); the default mix applies.` });
+  const parts = raw.split(',');
+  if (!raw || parts.length > MAX_ROWS) return why(raw ? `more than ${MAX_ROWS} unit types` : 'it is empty');
+  const mix: UnitMixEntry[] = [];
+  for (let k = 0; k < parts.length; k++) {
+    const f = parts[k].split(':');
+    if (f.length !== 3) return why(`entry ${k + 1} is not name:size:share`);
+    const label = checkLabel(decode(f[0]));
+    if (!label.ok) return why(`entry ${k + 1}: ${label.reason}`);
+    const size = checkSize(f[1]);
+    if (!size.ok) return why(`${label.value}: ${size.reason}`);
+    const share = checkShare(f[2]);
+    if (!share.ok) return why(`${label.value}: ${share.reason}`);
+    mix.push({ label: label.value, sizeM2: size.value, sharePct: share.value });
+  }
+  if (!mix.some((e) => e.sharePct > 0)) return why('every share is 0 %');
+  return { mix };
+}
 
 export function encodeHash(s: AppState): string {
   const parts: string[] = [];
@@ -15,12 +45,13 @@ export function encodeHash(s: AppState): string {
   if (s.farBonusPct) parts.push('b=' + s.farBonusPct);
   if (s.design !== 'A') parts.push('d=' + s.design);
   if (s.regime !== 'lowrise') parts.push('r=' + s.regime);
+  if (s.unitMix) parts.push('u=' + encodeUnitMix(s.unitMix));
   return '#' + parts.join('&');
 }
 
 /** Max corners accepted from a link (the engine refuses more; this stops a huge hash before any work). */
 export const MAX_HASH_CORNERS = 200;
-const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r'];
+const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u'];
 const decode = (x: string) => {
   try {
     return decodeURIComponent(x);
@@ -59,8 +90,19 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   } else if (raw.trim() !== '' && ![...params.keys()].some((k) => KNOWN.includes(k))) {
     problem = 'This link could not be read, so the study starts empty. Draw a plot or try the example.';
   }
+  const more: string[] = [];
   const t = params.get('t');
-  if (t === 'condo' || t === 'office') out.buildingType = t as BuildingType;
+  if (t != null) {
+    if (isBuildingType(t)) out.buildingType = t as BuildingType;
+    else more.push(`This link asks for a building type "${t}" that this tool does not know, so a condominium is shown.`);
+  }
+  // u= is read from the raw hash: URLSearchParams would decode the labels' escaped "," and ":" before the split.
+  const u = /(?:^|&)u=([^&]*)/.exec(raw);
+  if (u) {
+    const r = decodeUnitMix(u[1]);
+    if ('mix' in r) out.unitMix = r.mix;
+    else more.push(r.problem);
+  }
   const w = params.get('w');
   if (w) {
     out.widthOverrides = {};
@@ -78,5 +120,6 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   if (d === 'A' || d === 'B') out.design = d as DesignId;
   const r = params.get('r');
   if (r === 'lowrise' || r === 'highrise') out.regime = r as Regime;
+  if (more.length) problem = [problem, ...more].filter(Boolean).join(' ');
   return { saved: out, problem };
 }

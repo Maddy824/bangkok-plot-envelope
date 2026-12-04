@@ -100,18 +100,31 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       const gain = b2 ? Math.max(0, sum(b2.floors, c.def.floorUse) - area(B, c.def.floorUse)) : 0;
       const total = b2 ? b2.floors.reduce((s, f) => s + f.areaM2, 0) : B.gfaM2;
       const short = b2 ? b2.required - b2.provided : 0;
-      const what = c.def.unitNoun === 'rooms' ? 'hotel rooms' : 'flats';
+      const what = c.def.unitNoun === 'rooms' ? 'hotel rooms' : c.def.units.kind === 'none' ? `${c.def.label.en.toLowerCase()} floor area` : 'flats';
       ifWrong = `If parking floor area were excluded from FAR (R13), scheme B could add about ${about(gain)} m² of ${what} (${fmt(B.gfaM2)} → ${fmt(total)} m² of total floor area; ${about(pB)} m² of parking)${short > 0 ? `, before adding the ${short} more parking spaces those ${what} need` : ''}${B.feasible ? '' : '; scheme B fails other checks here'}.`;
       severity = gain > 0.05 * B.gfaM2 ? 'high' : gain > 0 ? 'medium' : 'low';
     }
     out.push({
       id: 'parking-in-gfa',
       label: 'Parking counts in floor area',
-      value: `Parking floors count in GFA and FAR: scheme A ${about(pA)} m², scheme B ${about(pB)} m² of parking floors`,
+      value: `Parking floors ${on('R13') ? 'count in GFA and FAR' : 'are included in GFA but excluded from FAR (R13 off)'}: scheme A ${about(pA)} m², scheme B ${about(pB)} m² of parking floors`,
       basis: 'R13: CP56 ข้อ 54 วรรคสอง exempts only extra public parking, implying normal parking counts (M); DECISIONS Q9',
       ifWrong,
-      ruleIds: ['R13', 'R3', 'R29'],
+      ruleIds: ['R13', 'R3', c.def.parking.ruleId],
       severity,
+    });
+  }
+
+  if (A && B) {
+    const parkingM2 = ASSUMPTIONS.parkingM2PerSpace;
+    out.push({
+      id: 'parking-efficiency',
+      label: 'Parking space and lobby allowance',
+      value: `${parkingM2} m² gross per parking space including aisles; ${ASSUMPTIONS.lobbyM2} m² reserved for the ground-floor lobby`,
+      basis: 'Design assumptions (ASSUMPTIONS.parkingM2PerSpace and lobbyM2); not law',
+      ifWrong: `At ${parkingM2 + 5} m² per space, providing the current required spaces would take about ${about(A.parkingRequired * 5)} m² (A) and ${about(B.parkingRequired * 5)} m² (B) more parking floor area, before any change to the unit count. A larger lobby also leaves fewer spaces on the ground floor.`,
+      ruleIds: ['R13', c.def.parking.ruleId],
+      severity: 'medium',
     });
   }
 

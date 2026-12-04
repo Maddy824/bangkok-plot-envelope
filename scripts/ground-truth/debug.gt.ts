@@ -1,9 +1,11 @@
 // Scratch: print planes for a case id given in GT_DEBUG. Not part of the table.
+// GT_DEBUG=be33 npx vitest run --config scripts/ground-truth/vitest.config.ts debug
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'vitest';
 import { evaluate, type GtCase } from './harness';
+import { isPrivateLane } from '../../src/engine';
 import { makeFrame } from '../../src/engine/geo';
-import { buildPlanes, governing, planeHeight } from '../../src/engine/heightPlane';
+import { buildPlanes, governing, pieceAt, planeHeight } from '../../src/engine/heightPlane';
 
 const id = process.env.GT_DEBUG;
 describe.skipIf(!id)('debug', () => {
@@ -13,14 +15,20 @@ describe.skipIf(!id)('debug', () => {
     const { result, input } = evaluate(c);
     const frame = makeFrame(result.origin);
     console.log('edges', JSON.stringify(result.edges.map((e) => [e.index, e.roadId, +e.lengthM.toFixed(1), e.centerlineDistM?.toFixed(1)])));
-    const roads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)) }));
+    for (const r of input.roads) console.log('road', r.id, r.name, r.osmClass, r.widthM, r.widthSource, isPrivateLane(r) ? 'PRIVATE' : '');
+    const roads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) }));
     const planes = buildPlanes(result.plotLocal, result.edges, roads);
-    for (const p of planes) console.log('plane', p.roadId, p.widthM, 'n', p.nx.toFixed(3), p.ny.toFixed(3), 'dir', p.dirX.toFixed(3), p.dirY.toFixed(3));
+    for (const p of planes) console.log('plane', p.roadId, p.widthM, p.frontage ? 'frontage' : 'NOT frontage', 'n', p.nx.toFixed(3), p.ny.toFixed(3));
     const gov = governing(result.plotLocal, planes, input.options);
     console.log('gov', gov.note, gov.pieces.length);
-    const fp = c.building.footprint[0].map((p) => frame.toLocal(p));
-    for (const q of fp) console.log('fp vertex', q.map((x) => x.toFixed(1)).join(','), planes.map((p) => `${p.roadId}:${planeHeight(p, q).toFixed(1)}`).join(' '));
-    for (const q of result.plotLocal) console.log('plot vertex', q.map((x) => x.toFixed(1)).join(','));
-    console.log(JSON.stringify(result.issues));
+    for (const ring of c.building.footprint) {
+      const fp = ring.map((p) => frame.toLocal(p));
+      for (const q of fp) {
+        const pc = pieceAt(gov, q);
+        const near = planes.map((p) => `${p.roadId}: near ${(p.nx * q[0] + p.ny * q[1] + p.s0 - p.widthM / 2).toFixed(1)} m, h ${planeHeight(p, q).toFixed(1)}`).join(' | ');
+        console.log('fp', q.map((x) => x.toFixed(1)).join(','), '->', pc?.plane.roadId, pc?.ruleId, pc ? planeHeight(pc.plane, q).toFixed(1) : '', '||', near);
+      }
+    }
+    console.log(JSON.stringify(result.issues.map((i) => i.code + ': ' + i.message)));
   });
 });

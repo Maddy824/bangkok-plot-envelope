@@ -123,6 +123,16 @@ export const RULES = {
     // Large building (GFA > largeAboveM2): at least 1 per m2PerSpace of floor area, whichever is more.
     params: { firstRooms: 30, firstSpaces: 10, midRooms: 100, perRoomsLow: 5, perRoomsHigh: 10, m2PerSpace: 120, largeAboveM2: 2000, hallM2PerSpace: 10 },
   }),
+  R36: rule({
+    id: 'R36',
+    title: 'Parking for an office',
+    clause: 'BMA44 ข้อ 83(6), 84(6), 84(16), 85; MR7 ข้อ 2(6), 3(1)(ฉ), (ซ)',
+    source: 'BMA44',
+    confidence: 'M',
+    // Office floor area ≥ appliesFromM2: 1 space per m2PerSpace of it, fractions up. Large building (GFA > largeAboveM2):
+    // at least 1 per largeM2PerSpace of GFA, whichever is more.
+    params: { m2PerSpace: 60, appliesFromM2: 300, largeM2PerSpace: 120, largeAboveM2: 2000 },
+  }),
 } as const;
 
 export type RuleId = keyof typeof RULES;
@@ -157,6 +167,10 @@ export const ASSUMPTIONS = {
   // frontage detection
   frontageExtraM: 3,
   frontageAngleDeg: 20,
+  /** Warn when a parallel road's centreline is this close to an edge that is not a frontage at its current width. */
+  frontageHintM: 15,
+  /** R17 uses non-frontage public roads whose centreline is within this distance of the plot (the UI's road search radius). */
+  planeRoadMaxM: 40,
   // validation
   minPlotM2: 100,
   maxPlotM2: 50000,
@@ -193,6 +207,7 @@ export type UnitCounting =
 export type ParkingKind =
   | 'units-or-area' // R29: max(units ≥ unitMinM2, ⌈GFA ÷ m2PerSpace⌉) above appliesAboveM2
   | 'rooms-or-area' // R35: banded per-room count, or ⌈GFA ÷ m2PerSpace⌉ for a large building, whichever is more
+  | 'use-area-or-large' // R36: ⌈area of the type's floors ÷ m2PerSpace⌉, or ⌈GFA ÷ largeM2PerSpace⌉ for a large building, whichever is more
   | 'not-researched'; // shown as a warning, nothing required
 
 export interface TypeAssumption {
@@ -220,7 +235,8 @@ export interface BuildingTypeDef {
   units: UnitCounting;
   /** Word for what `units` counts, in checks and assumptions. */
   unitNoun: string;
-  parking: { kind: ParkingKind; ruleId: 'R29' | 'R35'; note?: string };
+  /** note: the warning text for 'not-researched'; the floor-area noun for 'use-area-or-large' (e.g. 'office'). */
+  parking: { kind: ParkingKind; ruleId: 'R29' | 'R35' | 'R36'; note?: string };
   /** CP56 FAR-bonus clauses this type may use (ข้อ 52 residential use; 53/54 อาคารสาธารณะ only; 55/56 any building). */
   farBonusClauses: string[];
   /** Further rules that apply only to this type (e.g. R31 minimum unit size, R33 EIA flag). */
@@ -255,7 +271,7 @@ export const BUILDING_TYPES = {
     netToGross: ASSUMPTIONS.netToGross,
     units: { kind: 'none' },
     unitNoun: 'units',
-    parking: { kind: 'not-researched', ruleId: 'R29', note: 'Office parking ratio not researched' },
+    parking: { kind: 'use-area-or-large', ruleId: 'R36', note: 'office' },
     farBonusClauses: ['55', '56'],
     ruleIds: [],
     assumptions: [
@@ -266,6 +282,15 @@ export const BUILDING_TYPES = {
         basis: 'R8a: CP56 ข้อ 17 (๑๐) does not define how operating area maps to floor area',
         ifWrong: 'If operating area meant the whole floor area, the 10,000 m² limit of R8a would be reached at 10,000 m² of GFA instead of about 13,300 m².',
         ruleIds: ['R8a'],
+        severity: 'medium',
+      },
+      {
+        id: 'office-parking-area',
+        label: 'Office parking floor area',
+        value: `Parking counted on the gross area of the office floors (lobby and parking floors excluded): 1 space per ${RULES.R36.params.m2PerSpace} m²`,
+        basis: 'R36: BMA44 ข้อ 84(6) says "พื้นที่อาคาร" (building area); ข้อ 83 measures an office by its rooms, excluding toilets, lifts and vaults. Our reading, between the two',
+        ifWrong: `If parking floors counted too, each space (${ASSUMPTIONS.parkingM2PerSpace} m² of parking floor) would itself need half a space: about 1.5 times the spaces and parking floor area. If toilets, lifts and cores were left out, about 10–20% fewer.`,
+        ruleIds: ['R36', 'R13'],
         severity: 'medium',
       },
     ],

@@ -4,12 +4,12 @@
 // to the drawn ring. Otherwise plotLocal is the cleaned, counter-clockwise ring and every edge index
 // (EdgeInfo.index, Issue.edgeIndices, frontageOverride, blankWallEdges) refers to its edges;
 // EdgeInfo.sourceIndex maps back to the drawn edge.
-import type { Envelope, Issue, LngLat, RuleEval, SiteInput, SiteResult, XY } from './types';
+import type { Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, SiteResult, XY } from './types';
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue } from './buildingType';
 import { makeFrame } from './geo';
 import { cleanRing, ensureCCW, polylineCrossesInterior, ringArea, validateRing } from './polygon';
-import { detectFrontage, type LocalRoad } from './frontage';
+import { detectFrontage, frontageHints, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
@@ -34,6 +34,11 @@ function originOf(raw: LngLat[]): LngLat {
   const pts = Array.isArray(raw) ? raw.filter(finitePt) : [];
   return pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : DEFAULT_ORIGIN;
 }
+
+/** An OSM service lane that is not in the BMA road register: most likely a private lane. A crossing one is ignored
+ * (with a warning) rather than refusing the plot, and none counts as a public road for the R17 height plane
+ * unless the plot fronts it. */
+export const isPrivateLane = (r: Pick<RoadInput, 'osmClass' | 'widthSource'>) => r.osmClass === 'service' && r.widthSource === 'class-default';
 
 /** Never throws: unexpected errors inside the engine become an 'internal' error issue. */
 export function computeSite(input: SiteInput): SiteResult {
@@ -109,12 +114,9 @@ function computeSiteInner(input: SiteInput): SiteResult {
       issues.push({ code: 'road-width-clamped', severity: 'warning', message: `Road ${r.name} width ${w} m is outside ${minM}–${maxM} m; using ${c} m.` });
       w = c;
     }
-    return { id: r.id, widthM: w, line: r.centerline.filter(finitePt).map((p) => frame.toLocal(p)) };
+    return { id: r.id, widthM: w, line: r.centerline.filter(finitePt).map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) };
   });
   const through = input.roads.filter((r, k) => allRoads[k].line.length >= 2 && polylineCrossesInterior(allRoads[k].line, ring));
-  // An OSM service lane that is not in the BMA road register is most likely a private lane inside
-  // the land being studied: warn and leave it out, rather than refuse the plot.
-  const isPrivateLane = (r: SiteInput['roads'][number]) => r.osmClass === 'service' && r.widthSource === 'class-default';
   const lanes = through.filter(isPrivateLane);
   const crossing = through.filter((r) => !isPrivateLane(r));
   const roads = allRoads.filter((_, k) => !lanes.includes(input.roads[k]));
@@ -135,6 +137,15 @@ function computeSiteInner(input: SiteInput): SiteResult {
 
   // frontage overrides are keyed by cleaned edge index
   const edgesRaw = detectFrontage(ring, roads, input.frontageOverride);
+  for (const h of frontageHints(ring, roads, edgesRaw, input.frontageOverride)) {
+    const name = input.roads.find((r) => r.id === h.roadId)?.name || h.roadId;
+    issues.push({
+      code: 'frontage-width-dependent',
+      severity: 'warning',
+      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${+h.widthM.toFixed(1)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or mark the edge as facing the road.`,
+      edgeIndices: [h.edge],
+    });
+  }
   if (!edgesRaw.some((e) => e.roadId)) {
     return fail(origin, ring, [
       ...issues,
@@ -205,7 +216,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     origin,
     plotLocal: ring,
     edges: outEdges,
-    rules: ruleEvals(input, def, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope, water.near),
+    rules: ruleEvals(input, def, edges, gov.widerRoadId, planes.filter((p) => p.frontage).length > 1, gov.pieces.some((p) => p.ruleId === 'R17'), totals.gfaCapM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
@@ -218,7 +229,10 @@ function ruleEvals(
   def: BuildingTypeDef,
   edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null }[],
   widerRoad: string | null,
+  /** the plot fronts two or more roads (MR55 ข้อ 45–46 can apply) */
   multiRoad: boolean,
+  /** some points take their own nearest road's plane even though a wider road governs the fronted ones */
+  mixed: boolean,
   gfaCap: number,
   low: Envelope,
   high: Envelope,
@@ -241,8 +255,8 @@ function ruleEvals(
     R15: [`Open space ≥ ${RULES.R15.params.pct}% of plot`, true],
     R15a: [`Open space ≥ ${RULES.R15a.params.pct}% of plot`, true],
     R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, true],
-    R17: [`Height ≤ ${RULES.R17.params.slope} × distance to far road boundary`, true],
-    R18: [widerRoad ? `Wider road (${widerRoad}) governs everywhere` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
+    R17: [`Height ≤ ${RULES.R17.params.slope} × distance to the far boundary of the nearest public road (frontage or not, centreline within ${ASSUMPTIONS.planeRoadMaxM} m)`, true],
+    R18: [widerRoad ? `Wider road (${widerRoad}) governs ${mixed ? 'next to the roads the plot fronts' : 'everywhere'}` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
     R19: [`High-rise if roof deck ≥ ${RULES.R19.params.highRiseM} m`, true],
     R20: [`Extra-large if GFA ≥ ${RULES.R20.params.extraLargeM2.toLocaleString('en-US')} m²`, true],
     R21: [`${RULES.R21.params.lowSetback} m up to ${RULES.R21.params.lowM} m, ${RULES.R21.params.midSetback} m above (low-rise)`, true],
@@ -259,6 +273,7 @@ function ruleEvals(
     R33: ['Unverified flag only', true],
     R34: ['Right-of-way width', true],
     R35: [parkingText('rooms-or-area'), true],
+    R36: [def.parking.ruleId === 'R36' ? parkingRuleText(def) : parkingText('use-area-or-large'), true],
   };
   // a rule owned by some building type applies only to the types that own it
   const typeRules = typeSpecificRuleIds();

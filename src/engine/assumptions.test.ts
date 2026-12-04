@@ -129,3 +129,11 @@ describe('assumptions list', () => {
     expect(A(wide.designs).units).toBeGreaterThan(0);
   });
 });
+
+it('describes parking efficiency and the actual FAR treatment when R13 is off', () => {
+  const res = computeSite(input(rectXY(30, 40), [roadEW('sukhumvit', 31, -15.5)], {}, ['R13']));
+  expect(item(res.assumptions, 'parking-in-gfa')!.value).toMatch(/excluded from FAR/i);
+  const efficiency = item(res.assumptions, 'parking-efficiency')!;
+  expect(efficiency.value).toContain('30 m²');
+  expect(efficiency.ifWrong).toMatch(/more.*floor area/i);
+});

@@ -4,7 +4,7 @@
 // in a worker (src/worker): at most one request in flight, only the latest waiting input is kept,
 // and a result is applied only if it is newer than the one shown, so the plot never rolls back.
 import { create } from 'zustand';
-import type { BuildingType, LngLat, RoadInput, SiteInput, SiteResult } from './engine';
+import type { BuildingType, LngLat, RoadInput, SiteInput, SiteResult, UnitMixEntry } from './engine';
 import { siteChannel, Superseded, type EnginePayload } from './worker/client';
 import type { SiteData } from './data/load';
 import {
@@ -46,6 +46,8 @@ export interface AppState {
   widthOverrides: Record<string, number>;
   disabledRules: string[];
   farBonusPct: number;
+  /** Residential unit mix (SiteOptions.unitMix); null = the engine default (ASSUMPTIONS.unitMix). */
+  unitMix: UnitMixEntry[] | null;
   regime: Regime;
   design: DesignId;
   hoverRule: string | null;
@@ -69,11 +71,13 @@ export interface AppState {
   setRoadWidth(id: string, w: number | null): void;
   toggleRule(id: string): void;
   setFarBonus(p: number): void;
+  /** A validated mix (src/ui/assumptions/unitMix.ts), or null for the default. */
+  setUnitMix(m: UnitMixEntry[] | null): void;
   setRegime(r: Regime): void;
   setDesign(d: DesignId): void;
   setHoverRule(id: string | null): void;
   setDrawMessage(m: string | null): void;
-  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design'>>): void;
+  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>): void;
 }
 
 // Dev-only preview result (?mock) for reviewing the UI while the engine is pending.
@@ -131,6 +135,7 @@ function buildInput(s: AppState, rows: RoadRow[], site: Derived): SiteInput | nu
       farBonusPct: s.farBonusPct,
       blankWallEdges: [],
       stationDistanceM: site.station ? site.station.distM : null,
+      ...(s.unitMix ? { unitMix: s.unitMix } : {}),
     },
     waterways: site.water.inputs,
     zoneOverlaps: site.zoneShares.map((z) => ({ code: z.code, sharePct: z.sharePct })),
@@ -211,6 +216,7 @@ export const useApp = create<AppState>((set, get) => {
     widthOverrides: {},
     disabledRules: [],
     farBonusPct: 0,
+    unitMix: null,
     regime: 'lowrise',
     design: 'A',
     hoverRule: null,
@@ -237,6 +243,7 @@ export const useApp = create<AppState>((set, get) => {
       update({ disabledRules: cur.includes(id) ? cur.filter((r) => r !== id) : [...cur, id] }, false);
     },
     setFarBonus: (p) => update({ farBonusPct: Math.min(20, Math.max(0, p)) }, false),
+    setUnitMix: (unitMix) => update({ unitMix }, false),
     setRegime: (regime) => set({ regime }),
     setDesign: (design) => {
       // Design A is the mid-rise, B the tower: follow with the matching envelope.

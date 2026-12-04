@@ -26,7 +26,7 @@ Add an entry to `BUILDING_TYPES` in `rules.ts`; no engine code changes if it reu
 | `openSpaceRuleId` | building-law open space, % of plot | `R15` 30% residential, `R16` 10%, `R15a` hotel 30% |
 | `floorM`, `floorUse` | typical floor-to-floor height; `FloorUse` of those floors (the UI colours `FloorUse`, so a new use needs a UI change) | `'residential'`, `'office'` |
 | `netToGross`, `units`, `unitNoun` | how units are counted | `unit-mix` (SiteOptions.unitMix), `fixed-size` (e.g. 32 m² hotel rooms), `none` |
-| `parking` | parking formula and rule id | `units-or-area` (R29), `rooms-or-area` (R35), `not-researched` (warning) |
+| `parking` | parking formula and rule id | `units-or-area` (R29), `rooms-or-area` (R35), `use-area-or-large` (R36: per m² of the type's own floors, `note` names them), `not-researched` (warning) |
 | `farBonusClauses` | CP56 bonus clauses shown as eligible | ข้อ 52 residential use only; 53/54 อาคารสาธารณะ only; 55/56 any building |
 | `ruleIds` | other rules that apply only to this type | `R31` minimum unit size, `R33` EIA flag |
 | `assumptions` | type-specific items for `SiteResult.assumptions` | |
@@ -37,7 +37,7 @@ Then:
 2. A rule named in any type's `zoneUse`, `openSpaceRuleId`, `parking` or `ruleIds` is shown as applying only to the types that name it (`ruleEvals` in `index.ts`).
 3. A genuinely new formula (say, parking per bed for a hospital) is a new *kind*: add it to the union in `rules.ts` and one `case` in `requiredParking` / `parkingText` (`buildingType.ts`), never an `if (type === …)`. The test "no engine source outside rules.ts names a building type id" in `buildingTypes.test.ts` enforces this.
 4. **Tests**: copy the hotel block in `buildingTypes.test.ts`: use check pass/fail, parking against a hand-written formula, open space, floor heights, bonus eligibility.
-5. **UI** (owned separately): the type picker in `src/ui/sections.tsx` and the hash parser in `src/ui/hash.ts` list types by id; `BuildingType` is a string, and an unknown id comes back as an `unknown-building-type` error.
+5. **UI** (owned separately): the type picker in `src/ui/assumptions/TypePicker.tsx` and the hash parser in `src/ui/hash.ts` read the type registry; `BuildingType` is a string, and an unknown id comes back as an `unknown-building-type` error.
 
 ## Add a zone
 
@@ -48,3 +48,9 @@ The engine accepts ย.10 only (`zoneIssue` in `index.ts`); the FAR and OSR numb
 3. Building-type use gates differ by zone (condos above 10,000 m² need a 30 m road in ย.5–ย.7): move `zoneUse` to a per-zone map inside each type entry.
 4. index.ts `zoneIssue`: accept the new prefix; keep refusing plots that straddle zones with different rules.
 5. Tests: totals for a plot in the new zone and the straddling rule.
+
+## Study outputs
+
+- The assumptions panel and report share `useAssumptions` (engine and site-data items). Add new design assumptions in the engine, or data-only assumptions in `src/ui/assumptions/dataItems.ts`.
+- The A4 report groups consecutive floor uses and reconciles whole-m² rounding to the total GFA. Add rules/checks to the engine, not to the PDF markup. The report prints the same sheet as the preview using CSS; long studies are fitted to the printable area.
+- The sun controller has a separate latest-wins worker; time updates reuse static map layers, and only the latest pending moment is computed. Date presets and custom dates are Bangkok local time (UTC+7). Neighbours are represented as footprint prisms within 250 m of the plot bounds; this is approximate, especially at low sun angles and for courtyards.

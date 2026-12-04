@@ -181,7 +181,6 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   }
 
   const tiers: Tier[] = levels.map((zTo, k) => ({ zFrom: k === 0 ? 0 : levels[k - 1], zTo, polygons: footprints[k] }));
-  const slopeRule = gov.widerRoadId ? 'R18' : 'R17';
   const stepRule = (z: number) => (z === RULES.R22.params.lowM && opts.blankWallEdges.length ? 'R22' : 'R21');
 
   // cells
@@ -207,7 +206,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         1e-6,
       );
       if (flat.length) cells.push({ polys: flat, f: flatF, kind: 'roof', ruleId: topRule });
-      if (slope.length) cells.push({ polys: slope, f: h, kind: 'slope', ruleId: slopeRule, roadId: pc.plane.roadId });
+      if (slope.length) cells.push({ polys: slope, f: h, kind: 'slope', ruleId: pc.ruleId, roadId: pc.plane.roadId });
     }
   }
 
@@ -433,13 +432,15 @@ function envelopeBinding(a: {
   const slopeTotal = Object.values(slopeBy).reduce((s, x) => s + x, 0);
   if (F0 > 0 && slopeTotal / F0 > 0.5) {
     const [rid] = Object.entries(slopeBy).sort((x, y) => y[1] - x[1])[0];
-    const pl = ctx.gov.pieces.find((p) => p.plane.roadId === rid)!.plane;
+    const pc = ctx.gov.pieces.find((p) => p.plane.roadId === rid)!;
+    const pl = pc.plane;
     const back = Math.max(0, cap / 2 - pl.widthM);
-    const ruleId = ctx.gov.widerRoadId ? 'R18' : 'R17';
+    const ruleId = pc.ruleId;
+    const why = ruleId === 'R18' ? ', the wider road, MR55 ข้อ 45–46' : pl.frontage ? '' : '; the plot does not front it, but it is the nearest public road, MR55 ข้อ 44';
     return {
       ruleId,
       label: `Height plane from ${name(rid)} (2:1)`,
-      detail: `Height may be at most 2 × the distance to the far side of ${name(rid)} (${pl.widthM} m wide${ruleId === 'R18' ? ', the wider road, MR55 ข้อ 45–46' : ''}), which keeps the envelope below its ${fmt0(cap)} m top over ${Math.round((slopeTotal / F0) * 100)}% of the footprint; it reaches ${fmt0(cap)} m only ${back.toFixed(1)} m behind the road boundary.`,
+      detail: `Height may be at most 2 × the distance to the far side of ${name(rid)} (${pl.widthM} m wide${why}), which keeps the envelope below its ${fmt0(cap)} m top over ${Math.round((slopeTotal / F0) * 100)}% of the footprint; it reaches ${fmt0(cap)} m only ${back.toFixed(1)} m behind the road boundary.`,
     };
   }
   if (regime === 'lowrise' && ruleEnabled(opts, 'R19')) {

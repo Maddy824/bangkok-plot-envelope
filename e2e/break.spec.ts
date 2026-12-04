@@ -23,7 +23,7 @@ const BIG: P = [
   [100.5869, 13.723],
   [100.5857, 13.723],
 ];
-// 72% ย.10-9, 27% ย.9-24.
+// Whole block, 48,825 m², 100% in ย.10-8 (checked with zoneShares).
 const STRADDLE: P = [
   [100.54975, 13.7186],
   [100.55025, 13.7186],
@@ -113,6 +113,15 @@ test('huge plot just under the cap: no main-thread long task over 200 ms while i
   // WebGL); that is not the plot's computation, so draw a small plot first.
   await setPlot(page, EXAMPLE);
   await page.waitForFunction(() => Number(document.body.dataset.envelopeVersion ?? 0) > 0, null, { timeout: 30_000 });
+  // MapLibre compiles a basemap shader program the first time a layer type is drawn in a new area
+  // (profiled: renderLayer → useProgram → getProgram, ~180 ms in software WebGL, a few ms on a real GPU).
+  // That is map start-up cost, not the plot's computation, so visit the big plot once and come back.
+  await setPlot(page, BIG);
+  await page.waitForFunction(() => window.__app.isSettled() && !document.querySelector('[data-testid="limits-loading"]'), null, { timeout: 60_000 });
+  await page.evaluate(() => new Promise((r) => window.__app.map!.once('idle', r)));
+  await setPlot(page, EXAMPLE);
+  await page.waitForFunction(() => window.__app.isSettled(), null, { timeout: 60_000 });
+  await page.evaluate(() => new Promise((r) => window.__app.map!.once('idle', r)));
   // From setPlot until the envelope is drawn and the lazy analyses are done: record long tasks and frame times.
   const m = await page.evaluate(
     (plot) =>

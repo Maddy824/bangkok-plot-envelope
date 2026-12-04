@@ -7,6 +7,8 @@ export interface LocalRoad {
   id: string;
   widthM: number;
   line: XY[]; // centreline polyline in local metres
+  /** An OSM service lane not in the BMA register: most likely private, so not a public road for R17. */
+  privateLane?: boolean;
 }
 
 export function nearestSegment(p: XY, line: XY[]): { i: number; d: number } {
@@ -26,6 +28,43 @@ function angleBetween(a: XY, b: XY, c: XY, d: XY): number {
   let t = Math.abs(u - v) % Math.PI;
   if (t > Math.PI / 2) t = Math.PI - t;
   return (t * 180) / Math.PI;
+}
+
+export interface FrontageHint {
+  edge: number;
+  roadId: string;
+  centerlineDistM: number;
+  widthM: number;
+  /** smallest width at which the edge would be detected as a frontage of this road */
+  widthNeededM: number;
+}
+
+/**
+ * Edges that are not a frontage only because of the road's width: a road runs along the edge (direction within
+ * frontageAngleDeg) with its centreline within frontageHintM of the edge midpoint, but beyond W/2 + frontageExtraM.
+ * Edges the user has set by hand, and private lanes, are skipped. One hint per edge (the nearest such road).
+ */
+export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[], override: Record<number, string | null> | undefined): FrontageHint[] {
+  const n = ring.length;
+  const out: FrontageHint[] = [];
+  for (const e of edges) {
+    if (e.roadId || (override && Object.prototype.hasOwnProperty.call(override, e.index))) continue;
+    const a = ring[e.index];
+    const b = ring[(e.index + 1) % n];
+    const mid: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    let best: FrontageHint | null = null;
+    for (const r of roads) {
+      if (r.line.length < 2 || r.privateLane) continue;
+      const ns = nearestSegment(mid, r.line);
+      if (ns.d > ASSUMPTIONS.frontageHintM || ns.d <= r.widthM / 2 + ASSUMPTIONS.frontageExtraM) continue;
+      if (angleBetween(a, b, r.line[ns.i], r.line[ns.i + 1]) > ASSUMPTIONS.frontageAngleDeg) continue;
+      if (!best || ns.d < best.centerlineDistM) {
+        best = { edge: e.index, roadId: r.id, centerlineDistM: ns.d, widthM: r.widthM, widthNeededM: 2 * (ns.d - ASSUMPTIONS.frontageExtraM) };
+      }
+    }
+    if (best) out.push(best);
+  }
+  return out;
 }
 
 /**
