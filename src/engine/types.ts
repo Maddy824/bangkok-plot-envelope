@@ -1,0 +1,155 @@
+// Shared contract between the rules engine (src/engine) and the UI (src/ui).
+// All engine geometry is in a local metric frame (metres east/north of `origin`),
+// heights in metres above ground. The UI renders it with deck.gl METER_OFFSETS
+// around `origin`.
+
+export type LngLat = [number, number]; // [lon, lat], WGS84
+export type XY = [number, number]; // metres, local east/north
+export type XYZ = [number, number, number];
+export type Ring = XY[]; // open ring (first vertex not repeated), counter-clockwise for outer rings
+
+export type BuildingType = 'condo' | 'office';
+
+export type WidthSource = 'bma' | 'class-default' | 'user';
+
+export interface RoadInput {
+  id: string;
+  name: string;
+  centerline: LngLat[]; // polyline
+  widthM: number; // right-of-way (เขตทาง), boundary to boundary
+  widthSource: WidthSource;
+  osmClass?: string;
+}
+
+export interface SiteOptions {
+  /** Rule ids (from src/engine/rules.ts) switched off by the user to see their effect. */
+  disabledRules: string[];
+  /** FAR bonus in percent of base FAR, 0..20 (CP56 ข้อ 57 cap). */
+  farBonusPct: number;
+  /** Plot edge indices whose walls are blank (no openings). Default: none. */
+  blankWallEdges: number[];
+  /** Distance (m) from the plot to the nearest mass-transit platform, if known. */
+  stationDistanceM: number | null;
+}
+
+export interface SiteInput {
+  plot: LngLat[]; // open ring as drawn
+  roads: RoadInput[]; // candidate roads near the plot
+  /** Optional manual override: plot edge index -> road id (or null = not a frontage). */
+  frontageOverride?: Record<number, string | null>;
+  buildingType: BuildingType;
+  zoneCode: string | null; // e.g. 'ย.10-4'; null if outside known zones
+  options: SiteOptions;
+}
+
+export type Severity = 'error' | 'warning' | 'info';
+
+export interface Issue {
+  code: string; // e.g. 'self-intersection', 'outside-zone', 'no-frontage'
+  severity: Severity;
+  message: string; // client-readable sentence
+  edgeIndices?: number[];
+}
+
+export interface EdgeInfo {
+  index: number; // edge i runs from vertex i to vertex i+1
+  lengthM: number;
+  roadId: string | null; // frontage road, or null for a side/rear boundary
+  /** Distance from this edge to the road centreline (m), if a frontage. */
+  centerlineDistM: number | null;
+}
+
+export interface RuleEval {
+  id: string; // matches src/engine/rules.ts and RULES.md (e.g. 'R3')
+  title: string;
+  value: string; // human-readable value as applied to this plot, e.g. '6.0 m from boundary'
+  clause: string; // e.g. 'MR55 ข้อ 44'
+  confidence: 'H' | 'M' | 'L';
+  enabled: boolean; // false if switched off by the user
+  applies: boolean; // false if not relevant here (e.g. waterway rule with no waterway)
+}
+
+export interface Face {
+  points: XYZ[]; // planar polygon in local metres
+  kind: 'roof' | 'slope' | 'wall';
+  ruleId: string | null; // rule that creates this face (for highlight), if any
+}
+
+export interface Tier {
+  zFrom: number;
+  zTo: number; // Infinity allowed only internally; capped for display
+  polygons: Ring[][]; // multipolygon: each entry is [outer, ...holes]
+}
+
+export interface Envelope {
+  regime: 'lowrise' | 'highrise';
+  maxHeightM: number; // display cap
+  tiers: Tier[]; // footprint allowed by setbacks per height band
+  faces: Face[]; // closed solid, exact, for rendering
+  volumeM3: number;
+  empty: boolean;
+  emptyReason: string | null;
+}
+
+export type FloorUse = 'lobby' | 'parking' | 'residential' | 'office' | 'amenity';
+
+export interface Floor {
+  index: number; // 0 = ground
+  use: FloorUse;
+  zBottom: number;
+  zTop: number;
+  polygons: Ring[][];
+  areaM2: number;
+}
+
+export type CheckStatus = 'pass' | 'fail' | 'warn';
+
+export interface Check {
+  ruleId: string;
+  label: string;
+  required: string;
+  actual: string;
+  status: CheckStatus;
+}
+
+export interface Design {
+  id: 'A' | 'B';
+  name: string; // e.g. 'Mid-rise below 23 m'
+  summary: string; // one sentence on what limits it
+  floors: Floor[];
+  gfaM2: number; // = sum of floors[].areaM2
+  far: number; // = gfaM2 / plotAreaM2
+  footprintM2: number;
+  openLandM2: number; // = plotAreaM2 - footprintM2
+  heightM: number; // to highest point
+  roofDeckM: number; // to roof-deck floor (high-rise test)
+  isHighRise: boolean;
+  units: number;
+  parkingRequired: number;
+  parkingProvided: number;
+  checks: Check[];
+  feasible: boolean; // true if no check fails
+}
+
+export interface Totals {
+  plotAreaM2: number;
+  farBase: number;
+  farCap: number; // incl. bonus
+  gfaCapM2: number;
+  osrPct: number;
+  openSpacePctOfPlot: number; // building-law minimum (30 / 10)
+  coverageMaxAtCapM2: number; // max footprint if GFA reaches cap
+  bindingNote: string; // which rule binds floor area
+}
+
+export interface SiteResult {
+  ok: boolean; // false if an error-level issue prevents computing
+  issues: Issue[];
+  origin: LngLat; // local frame origin
+  plotLocal: Ring; // plot in local metres, CCW
+  edges: EdgeInfo[];
+  rules: RuleEval[];
+  totals: Totals | null;
+  envelopes: { lowrise: Envelope; highrise: Envelope } | null;
+  designs: Design[];
+}
