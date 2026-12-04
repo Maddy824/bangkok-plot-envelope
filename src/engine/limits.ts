@@ -1,5 +1,70 @@
-// STUB (v2): ranking of what limits the plot. Implemented by the engine strand.
-import type { LimitsResult, SiteInput } from './types';
-export function computeLimits(_input: SiteInput): LimitsResult {
-  return { baselineBestGfaM2: 0, rows: [], computeMs: 0 };
+// What limits this plot: for each rule that can be switched off and could bind, recompute with only
+// that rule off and report the extra floor area (best design) and envelope volume it would release.
+import type { Design, LimitRow, LimitsResult, SiteInput, SiteResult } from './types';
+import { RULES } from './rules';
+import { computeSite } from './index';
+
+const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
+
+/** Best feasible design, else best design overall. */
+export function bestDesign(designs: Design[]): { design: Design | null; feasible: boolean } {
+  const f = designs.filter((d) => d.feasible);
+  const pool = f.length ? f : designs;
+  const design = pool.reduce<Design | null>((a, b) => (!a || b.gfaM2 > a.gfaM2 ? b : a), null);
+  return { design, feasible: f.length > 0 };
+}
+
+const PLAIN: Record<string, string> = {
+  R3: 'the zoning FAR cap of 8',
+  R5: 'the 4% open-space ratio',
+  R15: 'the 30% open-space rule',
+  R16: 'the 10% open-space rule',
+  R14: 'the road setback',
+  R17: 'the height plane',
+  R18: 'the wider-road rule for several roads',
+  R21: 'the 2 m / 3 m side and rear setbacks',
+  R23: 'the 6 m high-rise distance from every boundary',
+  R24: 'the high-rise frontage and road-width rule',
+  R29: 'the parking requirement',
+  R27: 'the waterway setback',
+};
+
+function candidates(input: SiteInput, base: SiteResult): string[] {
+  const ids = ['R3', 'R5', input.buildingType === 'office' ? 'R16' : 'R15', 'R14', 'R17', 'R21', 'R23', 'R24', 'R29'];
+  if (base.rules.find((r) => r.id === 'R18')?.applies) ids.push('R18');
+  if (base.rules.find((r) => r.id === 'R27')?.applies) ids.push('R27');
+  return ids.filter((id) => !input.options.disabledRules.includes(id));
+}
+
+export function computeLimits(input: SiteInput): LimitsResult {
+  const t0 = performance.now();
+  const base = computeSite(input);
+  if (!base.ok || !base.envelopes) return { baselineBestGfaM2: 0, rows: [], computeMs: performance.now() - t0 };
+  const b = bestDesign(base.designs);
+  const baseGfa = b.design?.gfaM2 ?? 0;
+  const regime: 'lowrise' | 'highrise' = b.design?.isHighRise ? 'highrise' : 'lowrise';
+  const baseVol = base.envelopes[regime].volumeM3;
+  const which = b.feasible ? 'best feasible design' : 'best design (none is feasible as drawn)';
+  const regimeWord = regime === 'highrise' ? 'high-rise' : 'low-rise';
+
+  const rows: LimitRow[] = candidates(input, base).map((id) => {
+    const rule = RULES[id as keyof typeof RULES];
+    const off = computeSite({ ...input, options: { ...input.options, disabledRules: [...input.options.disabledRules, id] } });
+    const ob = off.ok ? bestDesign(off.designs) : { design: null, feasible: false };
+    const offGfa = ob.design?.gfaM2 ?? 0;
+    const gfaGainM2 = Math.max(0, offGfa - baseGfa);
+    const volumeGainM3 = Math.max(0, (off.envelopes?.[regime].volumeM3 ?? baseVol) - baseVol);
+    const what = PLAIN[id] ?? rule.title;
+    let note: string;
+    if (gfaGainM2 < 0.5 && volumeGainM3 < 0.5) {
+      note = `Not binding here: without ${what} (${id}) the ${which} stays at ${fmt(baseGfa)} m² and the ${regimeWord} envelope does not grow.`;
+    } else {
+      const g = gfaGainM2 >= 0.5 ? `the ${which} would gain ${fmt(gfaGainM2)} m² of floor area (${fmt(baseGfa)} → ${fmt(offGfa)} m²${ob.design ? `, design ${ob.design.id}` : ''})` : `the ${which} would gain no floor area (it is limited elsewhere)`;
+      const v = volumeGainM3 >= 0.5 ? `and the ${regimeWord} envelope would grow by ${fmt(volumeGainM3)} m³` : `with no change to the ${regimeWord} envelope`;
+      note = `Without ${what} (${id}), ${g}, ${v}.`;
+    }
+    return { ruleId: id, title: rule.title, clause: rule.clause, gfaGainM2, volumeGainM3, note };
+  });
+  rows.sort((x, y) => y.gfaGainM2 - x.gfaGainM2 || y.volumeGainM3 - x.volumeGainM3);
+  return { baselineBestGfaM2: baseGfa, rows, computeMs: performance.now() - t0 };
 }

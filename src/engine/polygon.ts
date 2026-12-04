@@ -164,3 +164,55 @@ export function validateRing(ring: Ring): Issue[] {
   }
   return issues;
 }
+
+function pointInRingXY(p: XY, r: Ring): boolean {
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i];
+    const [xj, yj] = r[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Distance from p to the ring's boundary. */
+export function distToRing(p: XY, r: Ring): number {
+  let d = Infinity;
+  for (let i = 0; i < r.length; i++) d = Math.min(d, distToSegment(p, r[i], r[(i + 1) % r.length]));
+  return d;
+}
+
+/**
+ * True if the polyline passes through the ring's interior, i.e. some part of it lies inside the
+ * ring more than `tolM` from the boundary (a line running along an edge or touching a corner does not).
+ */
+export function polylineCrossesInterior(line: XY[], r: Ring, tolM = 1): boolean {
+  for (let k = 0; k + 1 < line.length; k++) {
+    const a = line[k];
+    const b = line[k + 1];
+    const ts = [0, 1];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    for (let i = 0; i < r.length; i++) {
+      const c = r[i];
+      const d = r[(i + 1) % r.length];
+      const ex = d[0] - c[0];
+      const ey = d[1] - c[1];
+      const den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / den;
+      const s = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / den;
+      if (t > 0 && t < 1 && s >= 0 && s <= 1) ts.push(t);
+    }
+    ts.sort((x, y) => x - y);
+    for (let j = 0; j + 1 < ts.length; j++) {
+      // the deepest point of a sub-segment inside a polygon is not always its midpoint; sample a few
+      for (const f of [0.25, 0.5, 0.75]) {
+        const t = ts[j] + (ts[j + 1] - ts[j]) * f;
+        const p: XY = [a[0] + dx * t, a[1] + dy * t];
+        if (pointInRingXY(p, r) && distToRing(p, r) > tolM) return true;
+      }
+    }
+  }
+  return false;
+}

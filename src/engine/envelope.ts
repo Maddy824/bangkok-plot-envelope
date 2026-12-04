@@ -16,11 +16,14 @@
 // tower — 300 m² plates, typical floor heights — that would exhaust the FAR cap). Above that height
 // no legal design gains floor area, so the solid is cut there for display.
 import earcut from 'earcut';
-import type { EdgeInfo, Envelope, Face, Ring, Tier, XY, XYZ } from './types';
+import type { Binding, EdgeInfo, Envelope, Face, Ring, Tier, XY, XYZ } from './types';
+import { ringArea } from './polygon';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
 import { edgeDistances, setbackFootprint, type Regime, type SetbackOpts } from './setbacks';
 import { type Governance, type Lin, planeLin, ceilingAt, clipHalf, bigBox } from './heightPlane';
-import { toPath, multiToPaths, pathsToMulti, intersect, difference, union } from './clip';
+import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea } from './clip';
+import type { Paths64 } from 'clipper2-ts';
+import { distToPaths } from './waterway';
 
 export interface EnvContext {
   ring: Ring;
@@ -30,6 +33,10 @@ export interface EnvContext {
   gfaCap: number;
   /** typical upper floor height (residential or office) for the display cap */
   floorM?: number;
+  /** R27 forbidden zone around waterways (mm paths), subtracted from every tier; empty if none */
+  water?: Paths64;
+  /** road id -> display name, for binding labels */
+  roadNames?: Record<string, string>;
 }
 
 export interface EnvModel {
@@ -108,6 +115,7 @@ interface Cell {
   f: Lin; // T on this cell
   kind: 'roof' | 'slope';
   ruleId: string | null;
+  roadId?: string;
 }
 
 function tierLevels(regime: Regime, cap: number, opts: SetbackOpts): number[] {
@@ -150,10 +158,16 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   let levels = tierLevels(regime, provisionalCap, opts);
   const footprints: Ring[][][] = [];
   const tierDistances: number[][] = [];
+  let waterLossM2 = 0;
   for (let k = 0; k < levels.length; k++) {
     const d = edgeDistances(ctx.edges, regime, levels[k], opts);
     tierDistances.push(d);
     let F = setbackFootprint(ring, d);
+    if (ctx.water?.length) {
+      const before = multiArea(F);
+      F = pathsToMulti(difference(multiToPaths(F), ctx.water));
+      if (k === 0) waterLossM2 = before - multiArea(F);
+    }
     if (k > 0) F = pathsToMulti(intersect(multiToPaths(F), multiToPaths(footprints[k - 1])));
     footprints.push(F);
   }
@@ -193,7 +207,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         1e-6,
       );
       if (flat.length) cells.push({ polys: flat, f: flatF, kind: 'roof', ruleId: topRule });
-      if (slope.length) cells.push({ polys: slope, f: h, kind: 'slope', ruleId: slopeRule });
+      if (slope.length) cells.push({ polys: slope, f: h, kind: 'slope', ruleId: slopeRule, roadId: pc.plane.roadId });
     }
   }
 
@@ -242,6 +256,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         best = edgeRule[i];
       }
     }
+    if (!best && ctx.water?.length && distToPaths(m, ctx.water) < 0.05) return 'R27';
     return best;
   };
 
@@ -330,6 +345,8 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
       : `The height plane (R17) leaves no usable height above the setback footprint.`;
   }
 
+  const binding = envelopeBinding({ ctx, regime, cap, empty, footprints, tierDistances, cells, waterLossM2, edgeRule });
+
   const envelope: Envelope = {
     regime,
     maxHeightM: cap,
@@ -338,6 +355,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
     volumeM3: empty ? 0 : volume,
     empty,
     emptyReason,
+    binding,
   };
 
   const tierAt = (z: number) => {
@@ -356,4 +374,80 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   };
 
   return { envelope, tierDistances, cap, regionAt, tierAt, ceiling };
+}
+
+const fmt0 = (x: number) => Math.round(x).toLocaleString('en-US');
+
+/** The rule that shapes most of this envelope's top or sides, in words. */
+function envelopeBinding(a: {
+  ctx: EnvContext;
+  regime: Regime;
+  cap: number;
+  empty: boolean;
+  footprints: Ring[][][];
+  tierDistances: number[][];
+  cells: Cell[];
+  waterLossM2: number;
+  edgeRule: string[];
+}): Binding {
+  const { ctx, regime, cap, cells } = a;
+  const opts = ctx.opts;
+  const A0 = Math.abs(ringArea(ctx.ring));
+  const F0 = multiArea(a.footprints[0] ?? []);
+  const name = (id: string) => ctx.roadNames?.[id] ?? id;
+
+  // setback losses per rule (edge length × distance, the rule's own share), for the sides
+  const d = regime === 'lowrise' ? a.tierDistances[a.tierDistances.length - 1] : a.tierDistances[0];
+  const loss: Record<string, number> = {};
+  ctx.edges.forEach((e, i) => {
+    const r = a.edgeRule[i];
+    loss[r] = (loss[r] ?? 0) + e.lengthM * (d?.[i] ?? 0);
+  });
+  if (a.waterLossM2 > 0) loss.R27 = a.waterLossM2;
+  const sides = (): Binding => {
+    const [rid] = Object.entries(loss).sort((x, y) => y[1] - x[1])[0] ?? ['R21', 0];
+    const lost = Math.max(0, A0 - F0);
+    const share = A0 > 0 ? Math.round((lost / A0) * 100) : 0;
+    switch (rid) {
+      case 'R23':
+        return { ruleId: 'R23', label: '6 m from every boundary (high-rise)', detail: `Every part of a high-rise, podium and basements included, must be 6 m from each boundary (R23, MR33 ข้อ 4); the setbacks take ${fmt0(lost)} m² (${share}%) of the plot at every height.` };
+      case 'R14':
+        return { ruleId: 'R14', label: 'Road setback', detail: `The road setback (R14, MR55 ข้อ 41) keeps the building back from the road; with the other setbacks it takes ${fmt0(lost)} m² (${share}%) of the plot.` };
+      case 'R27':
+        return { ruleId: 'R27', label: 'Waterway setback', detail: `The waterway setback (R27, MR55 ข้อ 42) takes ${fmt0(a.waterLossM2)} m² of the plot at every height.` };
+      case 'R22':
+        return { ruleId: 'R22', label: 'Blank-wall boundary distance', detail: `Blank walls must be 1 m from the boundary up to 15 m and 2 m above (R22); the setbacks take ${fmt0(lost)} m² (${share}%) of the plot.` };
+      default:
+        return { ruleId: 'R21', label: 'Side and rear setbacks (low-rise)', detail: `Walls with openings must be 2 m from the side and rear boundaries up to 9 m and 3 m above (R21, MR55 ข้อ 50); the setbacks take ${fmt0(lost)} m² (${share}%) of the plot.` };
+    }
+  };
+
+  if (a.empty) {
+    if (!a.footprints[0]?.length) return sides();
+    return { ruleId: 'R17', label: 'Height plane', detail: 'The height plane (R17) leaves no usable height above the setback footprint.' };
+  }
+
+  // top: share of the footprint where the height plane is below the envelope's flat top
+  const slopeBy: Record<string, number> = {};
+  for (const c of cells) if (c.kind === 'slope' && c.roadId) slopeBy[c.roadId] = (slopeBy[c.roadId] ?? 0) + multiArea(c.polys);
+  const slopeTotal = Object.values(slopeBy).reduce((s, x) => s + x, 0);
+  if (F0 > 0 && slopeTotal / F0 > 0.5) {
+    const [rid] = Object.entries(slopeBy).sort((x, y) => y[1] - x[1])[0];
+    const pl = ctx.gov.pieces.find((p) => p.plane.roadId === rid)!.plane;
+    const back = Math.max(0, cap / 2 - pl.widthM);
+    const ruleId = ctx.gov.widerRoadId ? 'R18' : 'R17';
+    return {
+      ruleId,
+      label: `Height plane from ${name(rid)} (2:1)`,
+      detail: `Height may be at most 2 × the distance to the far side of ${name(rid)} (${pl.widthM} m wide${ruleId === 'R18' ? ', the wider road, MR55 ข้อ 45–46' : ''}), which keeps the envelope below its ${fmt0(cap)} m top over ${Math.round((slopeTotal / F0) * 100)}% of the footprint; it reaches ${fmt0(cap)} m only ${back.toFixed(1)} m behind the road boundary.`,
+    };
+  }
+  if (regime === 'lowrise' && ruleEnabled(opts, 'R19')) {
+    return {
+      ruleId: 'R19',
+      label: '23 m high-rise line (low-rise top)',
+      detail: `A low-rise building's roof deck must stay below 23.00 m (R19, MR33 ข้อ 1), so the envelope is flat at 23 m over ${Math.round(100 - (F0 > 0 ? (slopeTotal / F0) * 100 : 0))}% of its footprint; going higher makes it a high-rise with 6 m setbacks all round (R23).`,
+    };
+  }
+  return sides();
 }
