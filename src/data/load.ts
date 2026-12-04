@@ -2,6 +2,7 @@
 // files can be absent with a visible warning and retry.
 import type { FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 import { assignFeatureIds, rememberSource } from './siteWire';
+import { perfStart, perfEnd } from '../perfTrace';
 
 export interface BuildingProps {
   h: number;
@@ -60,7 +61,9 @@ async function getJSON<T>(file: string, geometries: string[]): Promise<T | null>
     // The dev server answers unknown paths with index.html; treat that as missing.
     if (type.includes('text/html')) return null;
     const bytes = await res.arrayBuffer();
+    const start = perfStart();
     const json = JSON.parse(new TextDecoder().decode(bytes)) as T & { type?: unknown; features?: unknown };
+    perfEnd('site-data-parse', start, { file, bytes: bytes.byteLength });
     if (json?.type !== 'FeatureCollection' || !Array.isArray(json.features)) return null;
     const valid = json.features.every(f => f?.type === 'Feature' && f.properties && f.geometry && geometries.includes(f.geometry.type) && Array.isArray(f.geometry.coordinates));
     if (!valid) return null;

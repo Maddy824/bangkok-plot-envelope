@@ -9,7 +9,8 @@ export class RenderQuality {
   private frames = 0;
   private late = 0;
 
-  reset() {
+  reset(level: Quality = this.level) {
+    this.level = level;
     this.last = undefined;
     this.frames = 0;
     this.late = 0;

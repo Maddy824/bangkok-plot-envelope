@@ -20,6 +20,7 @@ import { cacheByKeys } from './layerCache';
 import { shadowLayerData, subscribeShadows } from './sun/bridge';
 import { bboxOf } from '../data/geo';
 import { contextOpacity, pixelRatioFor, RenderQuality, type Quality } from './renderQuality';
+import { perfMark, perfStart, perfEnd } from '../perfTrace';
 
 setWorkerUrl(workerUrl);
 
@@ -161,12 +162,42 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     const nativeRatio = map.getPixelRatio();
     let appliedQuality: Quality = 0;
     let qualityFrame = 0;
-    // Sample actual moving-map renders; idle gaps are not frame timings.
-    map.on('movestart', () => quality.reset());
-    map.on('moveend', () => quality.reset());
+    let plotFit = false;
+    let canvasWidth = map.getContainer().clientWidth;
+    let canvasHeight = map.getContainer().clientHeight;
+    map.on('resize', () => {
+      canvasWidth = map.getContainer().clientWidth;
+      canvasHeight = map.getContainer().clientHeight;
+      perfMark('map-resize', { width: map.getCanvas().width, height: map.getCanvas().height, ratio: map.getPixelRatio() });
+    });
+    map.on('webglcontextlost', () => perfMark('webgl-context-lost'));
+    map.on('webglcontextrestored', () => perfMark('webgl-context-restored'));
+    const resetQuality = () => {
+      if (qualityFrame) cancelAnimationFrame(qualityFrame);
+      qualityFrame = 0;
+      // A proposed level is not committed until the resize actually happens.
+      quality.reset(appliedQuality);
+    };
+    map.on('movestart', (e) => {
+      plotFit = (e as typeof e & { plotFit?: boolean }).plotFit === true;
+      resetQuality();
+      perfMark('map-move-start', { plotFit });
+    });
+    map.on('moveend', () => {
+      perfMark('map-move-end', { plotFit });
+      plotFit = false;
+      resetQuality();
+    });
+    const canAdapt = () => {
+      const s = useApp.getState();
+      return loaded && map.isMoving() && !plotFit && !document.hidden && s.inputVersion === s.resultVersion;
+    };
+    // A short automatic fit includes tile uploads, new layer/shader work and result
+    // updates; it is not a representative sample of sustained navigation speed.
+    // Do not reset the shared drawing buffer in the middle of that work.
     map.on('render', () => {
-      if (!loaded || !map.isMoving() || document.hidden) {
-        quality.reset();
+      if (!canAdapt()) {
+        resetQuality();
         return;
       }
       const next = quality.frame(performance.now());
@@ -174,12 +205,17 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       // Resize outside the render callback: deck.gl shares this canvas.
       qualityFrame = requestAnimationFrame(() => {
         qualityFrame = 0;
-        if (disposed) return;
+        if (disposed || !canAdapt()) {
+          resetQuality();
+          return;
+        }
+        const start = perfStart();
         appliedQuality = next;
         map.setPixelRatio(pixelRatioFor(nativeRatio, next));
         if (map.getLayer('ctx-buildings')) map.setPaintProperty('ctx-buildings', 'fill-extrusion-opacity', contextOpacity(next));
         useApp.getState().setMapQuality(next);
-        quality.reset();
+        perfEnd('adaptive-quality', start, { level: next, ratio: map.getPixelRatio() });
+        quality.reset(appliedQuality);
       });
     });
 
@@ -204,6 +240,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         lastResult = s.result;
         if (s.result?.envelopes) pendingEnvelope = true;
       }
+      const start = perfStart();
       overlay.setProps({
         layers: [
           ...layerModule.buildShadowLayers(shadowLayerData(s.result)),
@@ -211,6 +248,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         ],
       });
       map.triggerRepaint();
+      perfEnd('overlay-update', start);
     };
     refreshRef.current = refresh;
 
@@ -229,6 +267,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (!data || !loaded) {
         return;
       }
+      const start = perfStart();
       const beforeId = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
       if (data.waterways && !map.getSource('water-src')) {
         map.addSource('water-src', { type: 'geojson', data: data.waterways });
@@ -306,6 +345,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         });
       }
       updateFilters();
+      perfEnd('map-data-layers', start);
     };
 
     const pushPlotToDraw = (plot: LngLat[] | null) => {
@@ -463,22 +503,36 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
     mapCtl.fitPlot = (p, animate = true) => {
       const b = bboxOf(p);
-      map.resize();
+      // MapLibre's resize() writes both canvas dimensions even when unchanged.
+      // Preserve the drawing buffer unless the layout really changed.
+      resetQuality();
+      const c = map.getContainer();
+      if (canvasWidth !== c.clientWidth || canvasHeight !== c.clientHeight) {
+        const start = perfStart();
+        map.resize();
+        perfEnd('fit-layout-resize', start);
+      }
+      const start = perfStart();
       map.fitBounds(
         [
           [b.minX, b.minY],
           [b.maxX, b.maxY],
         ],
         { padding: padFor(map), maxZoom: map.getContainer().clientWidth < 600 ? 17.2 : 17.8, pitch: 55, bearing: map.getBearing(), duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 700 : 0 },
+        { plotFit: true },
       );
+      perfEnd('fit-plot', start);
     };
 
     const ensureOverlay = async () => {
       if (overlay || overlayLoading || disposed) return;
       overlayLoading = true;
+      const preloadStart = perfStart();
       try {
         const [deck, layers] = await Promise.all([import('@deck.gl/maplibre'), import('./layers')]);
+        perfEnd('renderer-import', preloadStart);
         if (disposed) return;
+        const attachStart = perfStart();
         layerModule = layers;
         overlay = new deck.MapLibreOverlay({
           interleaved: true,
@@ -493,6 +547,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           },
         });
         map.addControl(overlay);
+        perfEnd('renderer-attach', attachStart);
         performance.mark('volume-renderer-ready');
         refresh();
       } catch {

@@ -1,5 +1,7 @@
 // Hostile-review attacks through the real UI ("What we tried to break" in README.md).
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 type P = [number, number][];
 const EXAMPLE: P = [
@@ -107,8 +109,45 @@ test.describe('plots the rules do not cover', () => {
   });
 });
 
-test('huge plot just under the cap: no main-thread long task over 200 ms while it computes, the map keeps drawing; over the cap is refused', async ({ page }) => {
+// Optional Chrome thread trace: use the User Timing breadcrumbs to align the
+// renderer's RunTask/animation frames with the worker, GPU and observer entries.
+async function captureHugeTrace<T>(page: Page, info: TestInfo, action: () => Promise<T>): Promise<T> {
+  if (!process.env.E2E_PERF_TRACE) return action();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Tracing.start', {
+    categories: 'toplevel,devtools.timeline,disabled-by-default-devtools.timeline,blink.user_timing,gpu,viz',
+    transferMode: 'ReturnAsStream',
+  });
+  try {
+    return await action();
+  } finally {
+    const complete = new Promise<{ stream?: string }>(resolve => cdp.once('Tracing.tracingComplete', resolve));
+    await cdp.send('Tracing.end');
+    const { stream } = await complete;
+    if (stream) {
+      const chunks: Buffer[] = [];
+      try {
+        let eof = false;
+        while (!eof) {
+          const r = await cdp.send('IO.read', { handle: stream });
+          chunks.push(Buffer.from(r.data, r.base64Encoded ? 'base64' : 'utf8'));
+          eof = r.eof;
+        }
+      } finally {
+        await cdp.send('IO.close', { handle: stream });
+      }
+      const path = info.outputPath('huge-plot-chrome-trace.json');
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, Buffer.concat(chunks));
+      console.log('Chrome renderer/GPU trace: ' + path);
+    }
+    await cdp.detach();
+  }
+}
+
+test('huge plot just under the cap: no main-thread long task over 200 ms while it computes, the map keeps drawing; over the cap is refused', async ({ page }, testInfo) => {
   const problems = watchProblems(page);
+  await page.addInitScript(() => { (window as Window & { __perfTrace?: boolean }).__perfTrace = true; });
   await openApp(page);
   // The first envelope ever drawn compiles deck.gl's shaders on the main thread (0.5–3 s in software
   // WebGL); that is not the plot's computation, so draw a small plot first.
@@ -124,33 +163,54 @@ test('huge plot just under the cap: no main-thread long task over 200 ms while i
   await page.waitForFunction(() => window.__app.isSettled(), null, { timeout: 60_000 });
   await page.evaluate(() => new Promise((r) => window.__app.map!.once('idle', r)));
   // From setPlot until the envelope is drawn and the lazy analyses are done: record long tasks and frame times.
-  const m = await page.evaluate(
+  const m = await captureHugeTrace(page, testInfo, () => page.evaluate(
     (plot) =>
-      new Promise<{ ms: number; envMs: number; long: number[]; frames: number; maxGapMs: number; renders: number; beatGapMs: number }>((resolve) => {
-        const long: number[] = [];
-        const obs = new PerformanceObserver((l) => l.getEntries().forEach((e) => long.push(Math.round(e.duration))));
+      new Promise<{
+        ms: number; envMs: number; long: number[]; frames: number; maxGapMs: number;
+        renders: number; beatGapMs: number; diagnostics: unknown;
+      }>((resolve) => {
+        // Keep the original assertion and observer (including its delivery tail).
+        // Record timestamps/attribution separately to establish whether a task
+        // occurred in the computation, the 300 ms tail, or straddled either.
+        const tasks: ReturnType<PerformanceEntry['toJSON']>[] = [];
+        const taskJSON = (e: PerformanceEntry) => ({
+          ...e.toJSON(),
+          attribution: (e as PerformanceEntry & { attribution?: PerformanceEntry[] }).attribution?.map(a => a.toJSON()),
+        });
+        const obs = new PerformanceObserver(l => l.getEntries().forEach(e => tasks.push(taskJSON(e))));
         obs.observe({ type: 'longtask' });
+        const loaf: ReturnType<PerformanceEntry['toJSON']>[] = [];
+        const loafObs = PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')
+          ? new PerformanceObserver(l => l.getEntries().forEach(e => loaf.push(e.toJSON())))
+          : null;
+        loafObs?.observe({ type: 'long-animation-frame' });
         const map = window.__app.map!;
         let renders = 0;
-        const onRender = () => renders++;
+        const renderTimes: number[] = [];
+        const onRender = () => { renders++; renderTimes.push(performance.now()); };
         map.on('render', onRender);
         const ts: number[] = [];
+        const rafTimes: number[] = [];
         let on = true;
         const tick = (t: number) => {
           ts.push(t);
+          rafTimes.push(performance.now());
           if (on) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
-        // Main-thread heartbeat: frame pacing also depends on the (software) GPU, this does not.
+        // Main-thread heartbeat: frame pacing also depends on the GPU, this does not.
         let beat = performance.now();
         let beatGapMs = 0;
+        const beats: number[] = [beat];
         const hb = window.setInterval(() => {
           const t = performance.now();
-          beatGapMs = Math.max(beatGapMs, t - beat);
+          if (on) beatGapMs = Math.max(beatGapMs, t - beat);
           beat = t;
+          beats.push(t);
         }, 10);
         const v0 = Number(document.body.dataset.envelopeVersion ?? 0);
         const t0 = performance.now();
+        performance.mark('app:huge-plot-start');
         let envMs = 0;
         window.__app.setPlot(plot);
         const poll = () => {
@@ -159,22 +219,57 @@ test('huge plot just under the cap: no main-thread long task over 200 ms while i
           const busy = !window.__app.isSettled() || !envMs || document.querySelector('[data-testid="limits-loading"]');
           if (busy && now - t0 < 30_000) return void setTimeout(poll, 20);
           on = false;
-          window.clearInterval(hb);
+          performance.mark('app:huge-plot-settled');
           map.off('render', onRender);
+          const drainBeatGap = now - beat;
           setTimeout(() => {
+            const observedUntil = performance.now();
+            performance.mark('app:huge-plot-observer-end');
+            const undelivered = obs.takeRecords().map(taskJSON);
+            loaf.push(...(loafObs?.takeRecords().map(e => e.toJSON()) ?? []));
             obs.disconnect();
+            loafObs?.disconnect();
+            window.clearInterval(hb);
+            beats.push(observedUntil);
             const gaps = ts.slice(1).map((t, i) => t - ts[i]);
-            resolve({ ms: Math.round(now - t0), envMs: Math.round(envMs), long, frames: ts.length, maxGapMs: Math.round(Math.max(0, ...gaps)), renders, beatGapMs: Math.round(beatGapMs) });
+            const relative = (t: number) => Math.round(t - t0);
+            const beatGaps = beats.slice(1).map((t, i) => ({
+              start: relative(beats[i]), end: relative(t), duration: Math.round(t - beats[i]),
+            }));
+            const timeline = [...performance.getEntriesByType('mark'), ...performance.getEntriesByType('measure')]
+              .filter(e => e.name.startsWith('app:') || /^(map-ready|volume-renderer-ready|envelope-rendered-)/.test(e.name))
+              .sort((a, b) => a.startTime - b.startTime)
+              .map(e => ({ name: e.name, start: relative(e.startTime), end: relative(e.startTime + e.duration), detail: (e as PerformanceMark | PerformanceMeasure).detail }));
+            resolve({
+              ms: Math.round(now - t0), envMs: Math.round(envMs),
+              long: tasks.map(e => Math.round(e.duration)), frames: ts.length,
+              maxGapMs: Math.round(Math.max(0, ...gaps)), renders, beatGapMs: Math.round(beatGapMs),
+              diagnostics: {
+                timeOrigin: performance.timeOrigin, t0, settledAt: relative(now), observedUntil: relative(observedUntil),
+                frameCount: window.frames.length, isTop: window === window.top, visibility: document.visibilityState,
+                tasks: tasks.map(e => ({ ...e, start: relative(e.startTime), end: relative(e.startTime + e.duration) })),
+                undelivered: undelivered.map(e => ({ ...e, start: relative(e.startTime), end: relative(e.startTime + e.duration) })),
+                loaf: loaf.map(e => ({ ...e, start: relative(e.startTime), end: relative(e.startTime + e.duration) })),
+                // Report gaps crossing the endpoint and during the drain too, without
+                // silently reclassifying any of the observed long tasks.
+                lastBeatToSettled: Math.round(drainBeatGap),
+                largestBeatGaps: beatGaps.sort((a, b) => b.duration - a.duration).slice(0, 10),
+                rafTimes: rafTimes.map(relative), renderTimes: renderTimes.map(relative), timeline,
+              },
+            });
           }, 300);
         };
         poll();
       }),
     BIG,
-  );
+  ));
   console.log(
     `big plot: envelope ${m.envMs} ms, settled ${m.ms} ms after setPlot; ${m.frames} frames (longest gap ${m.maxGapMs} ms), ${m.renders} map renders; ` +
       `longest main-thread gap ${m.beatGapMs} ms; long tasks (ms): ${m.long.join(', ') || 'none'}`,
   );
+  if (process.env.E2E_PERF_TRACE || Math.max(0, ...m.long) > 200) {
+    console.log('huge plot timing (start/end relative to setPlot, ms; raw startTime in navigation clock): ' + JSON.stringify(m.diagnostics));
+  }
   expect(await page.evaluate(() => window.__app.getResult()?.ok)).toBe(true);
   expect(m.envMs).toBeGreaterThan(0);
   expect(Math.max(0, ...m.long)).toBeLessThanOrEqual(200);

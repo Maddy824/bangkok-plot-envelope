@@ -5,6 +5,8 @@
 // - Request ids increase, so callers can tell which input version a reply belongs to.
 // - A failed or timed-out worker is terminated; the next job starts a fresh worker. No inline computation.
 
+import { perfMark, perfStart, perfEnd } from '../perfTrace';
+
 export interface WorkerLike {
   postMessage(msg: unknown): void;
   onmessage: ((e: { data: unknown }) => void) | null;
@@ -56,10 +58,13 @@ export class LatestWinsChannel {
 
   /** Fetch and evaluate the module in advance. A real request still owns the deadline and retry. */
   start(): void {
+    const start = perfStart();
     try {
       this.worker ??= this.attach(this.makeWorker());
     } catch {
       // Speculative start: the next request reports a failure if construction still fails.
+    } finally {
+      perfEnd('worker-start', start);
     }
   }
 
@@ -76,12 +81,15 @@ export class LatestWinsChannel {
   private post(job: Job) {
     this.inFlight = job;
     const msg: WireRequest = { id: job.id, slot: job.slot, payload: job.payload };
+    const start = perfStart();
     try {
       this.worker ??= this.attach(this.makeWorker());
       this.timer = setTimeout(() => this.fail('The calculation timed out. Try again or simplify the plot.'), this.timeoutMs);
       this.worker.postMessage(msg);
     } catch {
       this.fail('The calculation worker could not start. Try again or reload the page.');
+    } finally {
+      perfEnd('worker-post', start, { slot: job.slot, id: job.id });
     }
   }
 
@@ -107,6 +115,7 @@ export class LatestWinsChannel {
       const r = e.data as WireReply;
       const job = this.inFlight;
       if (!job || r?.id !== job.id) return;
+      perfMark('worker-reply', { slot: job.slot, id: job.id, workerMs: r.ms, ok: r.ok });
       if (r.ok) job.resolve({ id: r.id, value: r.value, ms: r.ms });
       else job.reject(new Error(r.error));
       this.next();
