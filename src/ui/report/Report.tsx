@@ -223,6 +223,9 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                       <li key={i.code + i.message}>{i.message}</li>
                     ))}
                   </ul>
+                  {rules.length > 0 && <ul className="rp-rule-list" data-testid="report-rules">
+                    {rules.map(r=><li key={r.id} data-testid="report-rule"><b>{r.id} · {r.title}</b> — {r.value}</li>)}
+                  </ul>}
                 </section>
               ) : (
                 <>
@@ -477,7 +480,7 @@ export function Scheme({ d, area, farCap, shown, buildingType }: { d: Design; ar
           <span style={{ color: STATUS_COLOUR.fail }}>{c.fail} Fails</span>
         </p>
         {passes.length > 0 && <p className="rp-pass-list">{passes.map((x,i)=><span key={i}>{i>0?'; ':''}{x.label} (<RuleIdLink id={x.ruleId} />)</span>)}</p>}
-        {water && water.status !== 'fail' && <p className="rp-pass-list"><b>Waterway setback (<RuleIdLink id="R27" />)</b>: {STATUS_LABEL[water.status]} — {water.actual}.</p>}
+        {water && water.status !== 'fail' && <p className="rp-pass-list" data-rule-id="R27"><b>Waterway setback (<RuleIdLink id="R27" />)</b>: {water.notChecked ? 'Not checked' : STATUS_LABEL[water.status]} — {water.actual}.</p>}
         {notPass.length > 0 && (
           <ul>
             {fails.map((x, i) => (
@@ -495,7 +498,7 @@ export function Scheme({ d, area, farCap, shown, buildingType }: { d: Design; ar
                 <span className="rp-st" style={{ color: STATUS_COLOUR.warn }}>
                   {STATUS_LABEL.warn}
                 </span>
-                <span>{warns.map((x,i) => <span key={i}>{i>0?'; ':''}{x.label} (<RuleIdLink id={x.ruleId} />){x.ruleId==='R25' || x.ruleId==='R27' ? ': '+x.actual : ''}</span>)}</span>
+                <span>{warns.map((x,i) => <span key={i} data-rule-id={x.ruleId}>{i>0?'; ':''}{x.label} (<RuleIdLink id={x.ruleId} />){x.notChecked || x.ruleId==='R25' || x.ruleId==='R27' ? ': '+x.actual : ''}</span>)}</span>
               </li>
             )}
           </ul>

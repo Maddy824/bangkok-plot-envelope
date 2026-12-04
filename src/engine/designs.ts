@@ -26,6 +26,7 @@ export interface DesignContext {
   roads: RoadInput[];
   roadNetwork: RoadNetwork;
   roadOverlap: boolean;
+  roadForbidden?: Paths;
   waterKnown?: boolean;
   water?: WaterAnalysis;
   ring: Ring;
@@ -121,11 +122,46 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
   };
   if (u.byEntry.length) d.unitBreakdown = u.byEntry;
   d.farShareOfCap = d.far / ctx.totals.farCap;
-  const frontage = id === 'B' ? r24Check(ctx.edges, ctx.roads, ctx.roadNetwork, gfa, ctx.opts) : null;
-  d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, id === 'B' ? 'highrise' : 'lowrise', ctx, plane)];
+  const regime = id === 'B' || d.isHighRise ? 'highrise' : 'lowrise';
+  const frontage = regime === 'highrise' ? r24Check(ctx.edges, ctx.roads, ctx.roadNetwork, gfa, ctx.opts) : null;
+  d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, regime, ctx, plane)];
   if (!usable(d,ctx)) d.checks.unshift({ruleId:'ASSUMPTION',label:'Usable building concept',required:ctx.def.units.kind === 'none' ? 'At least one office floor' : `At least one of the proposed ${ctx.def.unitNoun}`,actual:noUseReason(d,ctx),status:'fail'});
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
+}
+
+/** Recheck a candidate from a stricter search, without changing its geometry
+ * or parking layout. A relaxed bounded search must not discard that option. */
+export function retainDesign(prior: Design, ctx: DesignContext): Design {
+  const d = finish(prior.id, prior.name, prior.floors, ctx, '');
+  d.summary = `Retained the fitting ${prior.floors.length}-storey option from the stricter search; all remaining checks reapplied. Roof deck ${fmt(d.roofDeckM, 1)} m, top ${fmt(d.heightM, 1)} m, ${planeSummary(d)}.`;
+  d.binding = {ruleId:'ASSUMPTION', label:'Retained fitting option', detail:'The relaxed bounded search did not find a larger fitting candidate for this option; this earlier geometry still passes the remaining checks.'};
+  d.variant = prior.variant;
+  d.variantsTried = prior.variantsTried;
+  const hint = designBHint(prior);
+  if (hint) B_HINTS.set(d, hint);
+  return d;
+}
+
+/** Add explicit non-checks after selection, so diagnostics do not affect search. */
+export function discloseDisabledChecks(d: Design, opts: SiteOptions): void {
+  const disabled = new Set(opts.disabledRules);
+  if (!disabled.size) return;
+  if (disabled.has('R3') && d.binding?.ruleId === 'R3') {
+    d.binding = {ruleId:'ASSUMPTION',label:'FAR search limit',detail:'The nominal FAR search limit bounds the generated massing; it is not a zoning compliance check.'};
+    d.summary = d.summary.replace('stops at the FAR cap (R3)', 'stops at the nominal FAR search limit').replace('the FAR cap (R3)', 'the nominal FAR search limit');
+  }
+  d.checks = d.checks.filter(c=>!disabled.has(c.ruleId));
+  const threshold = (id: string) => id === 'R19'
+    ? `; roof deck ${fmt(d.roofDeckM, 2)} m is ${d.roofDeckM >= RULES.R19.params.highRiseM ? 'at or above' : 'below'} 23 m`
+    : id === 'R20' ? `; gross GFA ${fmt(d.gfaM2)} m² is ${d.gfaM2 >= RULES.R20.params.extraLargeM2 ? 'at or above' : 'below'} 10,000 m²` : '';
+  for (const r of Object.values(RULES)) if (disabled.has(r.id)) {
+    d.checks.push({ruleId:r.id,label:r.title,required:'Switched off',actual:`Not checked (switched off)${threshold(r.id)}`,status:'warn',notChecked:true});
+  }
+  if (d.isHighRise && (disabled.has('R19') || disabled.has('R20'))) {
+    if (d.id==='A') d.name = 'Threshold-relaxed study: high-rise / extra-large';
+    d.summary += ` Actual classification: ${d.roofDeckM >= RULES.R19.params.highRiseM ? 'high-rise (roof deck ≥ 23 m)' : 'roof deck below 23 m'}; ${d.gfaM2 >= RULES.R20.params.extraLargeM2 ? 'extra-large (gross GFA ≥ 10,000 m²)' : 'gross GFA below 10,000 m²'}. Remaining high-rise / extra-large rules checked.`;
+  }
 }
 
 /** Turn bottom floors into parking until the parking rule is met. GFA is unchanged (parking counts, R13), but each
@@ -886,7 +922,7 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   if (zc && on(zc.ruleId)) out.push(zc);
   const counted = farArea(d.floors, opts);
   const exempt = counted < d.gfaM2 - 1e-6 ? `; ${fmt(d.gfaM2 - counted)} m² of parking not counted (R13 switched off)` : '';
-  out.push({ ruleId: 'R3', label: 'Floor area ratio', required: `FAR-counted area ≤ ${fmt(totals.gfaCapM2)} m² (FAR ${fmt(totals.farCap, 2)})`, actual: `${fmt(counted)} m² (FAR ${fmt(counted / A, 2)})${exempt}`, status: st(counted <= totals.gfaCapM2 + 1e-6) });
+  if (on('R3')) out.push({ ruleId: 'R3', label: 'Floor area ratio', required: `FAR-counted area ≤ ${fmt(totals.gfaCapM2)} m² (FAR ${fmt(totals.farCap, 2)})`, actual: `${fmt(counted)} m² (FAR ${fmt(counted / A, 2)})${exempt}`, status: st(counted <= totals.gfaCapM2 + 1e-6) });
   if (on('R5')) {
     const need = (totals.osrPct / 100) * d.gfaM2;
     out.push({ ruleId: 'R5', label: 'Open space ratio (OSR)', required: `Open land ≥ ${totals.osrPct}% of GFA = ${fmt(need)} m²`, actual: `${fmt(d.openLandM2)} m²`, status: st(d.openLandM2 >= need - 1e-6) });
@@ -937,7 +973,9 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   if (on('R14') && variable.some(Boolean)) out.push({ruleId:'R14',label:'Road setback',required:`Each frontage stretch: up to ${fmt(Math.max(maxStretch,reqRoad),2)} m from the drawn edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`,actual:stretchIntrusion || worstRoad < -1e-3 ? 'A plate intrudes into a required setback' : 'Every plate clears the setback for its frontage stretch',status:st(!stretchIntrusion && worstRoad >= -1e-3)});
   else if (on('R14') && isFinite(worstRoad)) out.push({ ruleId: 'R14', label: 'Road setback', required: `≥ ${fmt(reqRoad, 2)} m from the drawn plot edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`, actual: `${fmt(reqRoad + worstRoad, 2)} m`, status: st(worstRoad >= -1e-3) });
   if (r23On) {
-    // All high-rise plates have also been clipped against every mapped public road buffer.
+    // A relaxed threshold can generate A from the low-rise envelope. Unlike
+    // B, its plates were not necessarily clipped against every public road.
+    if (d.id !== 'B' && ctx.roadForbidden?.length && d.floors.some(f=>pathsArea(inter(multiToPaths(f.polygons),ctx.roadForbidden!)) > 0.01)) worstR23 = -1;
     out.push({ ruleId: 'R23', label: '6 m from public roads and other plot boundaries', required: '≥ 6 m from actual road boundaries and other owners’ land', actual: worstR23 < -1e-3 ? 'A plate intrudes into the required setback' : ctx.roadOverlap ? '6 m clearance modelled from the road boundary, but the drawn plot overlaps the right-of-way; verify the boundary' : '6 m clearance from mapped road boundaries and plot boundaries (by construction)', status: worstR23 < -1e-3 ? 'fail' : ctx.roadOverlap ? 'warn' : 'pass' });
   } else if (partialSide && on('R21')) out.push({ruleId:'R21',label:'Boundary distance (including unfronted stretches)',required:`Each neighbouring boundary stretch: up to ${fmt(Math.max(maxSide,reqSide),2)} m`,actual:sideIntrusion || worstSide < -1e-3 ? 'A plate intrudes into a required neighbour setback' : 'Every plate clears the required neighbour setbacks',status:st(!sideIntrusion && worstSide >= -1e-3)});
   else if (on('R21') && isFinite(worstSide)) out.push({ ruleId: 'R21', label: 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });

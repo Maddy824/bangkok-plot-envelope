@@ -151,6 +151,8 @@ export interface Check {
   required: string;
   actual: string;
   status: CheckStatus;
+  /** A disabled rule is disclosed as a warning, not a performed check. */
+  notChecked?: true;
 }
 
 export interface Design {

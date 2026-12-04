@@ -90,4 +90,5 @@ export function roundedGroupAreas(groups: { total: number }[], gfaM2: number): n
 }
 
 /** Reserve two CSS pixels against print pagination / fractional-mm rounding. */
-export const printScale = (height: number, printable: number) => height > 0 ? Math.min(1, (printable - 2) / height) : 1;
+// Print layout measures a few pixels differently from the screen; keep about 6 mm spare so the sheet never spills.
+export const printScale = (height: number, printable: number) => height > 0 ? Math.min(1, (printable - 24) / height) : 1;
