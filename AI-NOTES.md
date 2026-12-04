@@ -1,0 +1,44 @@
+# AI-NOTES
+
+A running list of things an AI is likely to get wrong in this domain, and things I (or my agents) got wrong and corrected, with how each was caught. Feeds part 4 of the submission ("what did the AI miss").
+
+## Domain: what an AI would likely get wrong
+
+| # | Likely mistake | Reality | How it was caught |
+|---|---|---|---|
+| 1 | "Bangkok's new comprehensive plan is in force." | Still a draft on 4 Dec 2026 (posting ended 9 Nov 2026, ~5,000 petitions, expected late 2027). The 2013 plan stays in force under TPA 2019 s.111. | Agent read TPA s.111 and dated news; BMA's GIS still serves the 2013 plan. |
+| 2 | Mixing draft and current zone codes. | The draft renumbers: its "ย.10" is orange with FAR 5.5; the current ย.10 is brown with FAR 8. Recent press often quotes draft numbers. | Compared the draft summary table with the 2013 text. |
+| 3 | "OSR 4% means 4% of the plot is open." | OSR is open land ÷ **total floor area**: at FAR 8, 4% means **32% of the plot**. | Read the definition in CP56 ข้อ 4 (spot-checked by me in the Thai text). |
+| 4 | Counting podium or roof gardens as OSR open space. | OSR open space must be uncovered **land**; at least half of it permeable and planted. | CP56 ข้อ 4 and ข้อ 17 (๒). |
+| 5 | "Height ≤ 2 × road width." | Height at **each point** ≤ 2 × horizontal distance to the **far boundary** of the nearest road: a sloped plane. Setting back raises the limit. | MR55 ข้อ 44 text (spot-checked). |
+| 6 | "Setbacks are always from the road centreline." | Only for roads < 10 m (and the 3 m rule under 6 m). For 10–20 m roads it is W/10 from the road boundary; above 20 m, 2 m. | MR55 ข้อ 41 / BMA44 ข้อ 50. |
+| 7 | High-rise = taller than 23 m, measured to the top. | **≥ 23.00 m**, measured from ground to the **roof-deck floor**. The 2× height plane, by contrast, measures to the highest point. | MR33 ข้อ 1 vs MR55 ข้อ 44. |
+| 8 | Applying the 6 m high-rise setback only to the tower floors. | MR33 ข้อ 4: **every part** of a high-rise or extra-large building, above and below ground, 6 m from roads and neighbours. The podium and basement move in too. | MR33 ข้อ 4 text; this is what makes "mid-rise vs tower" the key design fork. |
+| 9 | "Open space is 30% of the plot" everywhere. | MR55 ข้อ 33 bases it on the building's largest floor; the Bangkok ordinance and MR 33 use plot area. In Bangkok the stricter plot basis applies. | BMA44 ข้อ 52 (spot-checked) vs MR55 ข้อ 33. |
+| 10 | "The Bangkok ordinance replaces MR 55 in Bangkok." | It supplements it (BCA s.10(1)); apply the stricter. Only area ordinances under s.10(2) override. | BMA44's own stated rationale. |
+| 11 | FAR depends on road width in the zoning plan. | Not in the 2013 plan. Road width only gates uses (e.g. offices > 10,000 m² in ย.10 need a ≥ 12 m road) and drives building-law setbacks and height. | CP56 ข้อ 8–36. |
+| 12 | Condos get the transit or public-open-space FAR bonus. | Those (ข้อ 53–54) are for public buildings only; condos can use affordable housing, water retention, energy certification; +20% combined cap. | CP56 ข้อ 50–57 with MR55's definition of อาคารสาธารณะ. |
+| 13 | Station distance measured from the station centre. | From the **platform boundary** (CP56 ข้อ 37). | Clause text. |
+| 14 | Citing MR 41 for parking ratios; "1 space per unit". | Ratios are MR 7 / BMA44 ข้อ 84; 1 per unit only for units ≥ 60 m²; large buildings also need 1 per 120 m² (the larger governs). | Clause text. |
+| 15 | "Waterway setback is 6 m." | 3 m (< 10 m wide), 6 m (≥ 10 m), 12 m (lakes, sea). | MR55 ข้อ 42. |
+| 16 | Quoting the condo EIA threshold (80 units / 4,000 m²) as fact. | Not verified: the 2023 ONEP notification is in force but its PDF was unreachable. Shown as an unverified flag only. | The BCA agent admitted it came from memory. |
+| 17 | Trusting FAR/OSR fields in the official BMA zoning GIS. | Wrong for พ.3-16, ย.9-4 and ศ.2 (OSR "75" for 7.5). Read the zone code; take numbers from the regulation. | Agent cross-checked every polygon against the regulation text. |
+| 18 | "OSM has road widths" or "the gap between buildings ≈ road width." | 0 `width` tags on 1,115 central ways; Soi 23's median building gap is 58.8 m vs a 12 m right-of-way. Use the BMA register `ROAD_WIDTH` (76% filled); not `RC_RWIDTH` (all zeros). | Measured with Overpass and BMA services. |
+| 19 | "Overpass is fine for a live app." | 502 "at capacity" on 3 of 4 tries today; policy discourages app use. Prefetch. | Measured. |
+| 20 | "Microsoft footprints have heights" / "Google Open Buildings has no Thailand heights." | Microsoft: height −1 everywhere in Bangkok. Google 2.5D does cover Thailand but caps at 100 m and reads towers 20–50% low. | Measured against OSM heights in Asok. |
+| 21 | Computing FAR with `@turf/area` or Web Mercator metres. | +0.37% and +6.6% area error in Bangkok; a local ellipsoidal tangent plane is within 1 mm. | Measured against geodesic ground truth. |
+| 22 | Per-edge setbacks with Clipper's delta callback, butt-ended strips, or `turf.buffer(-d)`. | Callback is per vertex (skewed); butt strips left a 3 m violation at an acute corner; turf buffer is uniform and collapses. Use mitred per-edge zones subtracted from the plot. | Experiments on an L-shaped and an acute plot. |
+| 23 | Using `MapboxOverlay` from `@deck.gl/mapbox` with MapLibre 6. | It reads `map.transform`, removed in MapLibre 6; npm gives no warning. Use `MapLibreOverlay` from `@deck.gl/maplibre`. | Agent read deck.gl source after a bundle test. |
+| 24 | Picking "latest" npm versions. | Several latest releases are under two weeks old (maplibre-gl 6.20.0, deck.gl 9.4.2, clipper2-ts 3.0.0, two days old); version sorting picked a 2013 three.js tag and clipper prereleases. | Checked release dates with `npm view`. |
+
+## Process: what I or the AI got wrong, and how it was caught
+
+| When (IST) | What happened | How it was caught / fixed |
+|---|---|---|
+| Fri, before 14:10 | Asked to quote the `start_assignment` warning, I said the tool wasn't available and offered the `get_assignment` text as "the warning". The real tool carried a different, specific warning. | Madhav supplied the tool's text; when the tool loaded I checked its description and the warning matched word for word before starting. |
+| Fri 14:10 | Saving the brief "exactly as returned" would have committed the access key, which also appears inside the personal PDF link. | Noticed while writing BRIEF.md; redacted both occurrences, grep-verified, said so. |
+| Fri 14:1x (approx.) | First research run lost: four background agents were stopped when the turn ended, before writing files. | Relaunched in the foreground and waited; partial downloads were reused. Lesson: keep long research inside the turn. |
+| Fri 14:3x | Agents' own slips (from their notes): wrong Gazette issue number (39 vs 41 ก); assuming a condo ban in ย.10; calling ข้อ 54 a general transit bonus; assuming MR 55 ข้อ 33 uses plot area; quoting the EIA threshold from memory; planning UTM via proj4; the bogus three.js version. | Each was caught by re-reading the clause text or measuring; recorded above. |
+| Fri 14:4x | I hadn't checked whether offices are allowed in ย.10 before picking office as the second building type. | Read CP56 ข้อ 17 (๑๐) in Thai: allowed, but > 10,000 m² needs a ≥ 12 m road or a station within 500 m. Added as R8a. |
+| Fri 14:4x | While drafting, I wrote a reason for rejecting zone พ.5 ("towers mostly on 30 m+ roads") that no source supported. | Caught on re-read; replaced with a supported reason. |
+| Fri 14:4x | Spot-checked the load-bearing clauses myself instead of trusting agent summaries: CP56 ข้อ 4 definitions, ข้อ 17 (๑)(๒) FAR 8 / OSR 4%, MR55 ข้อ 44 (2×), BMA44 ข้อ 52 (30% of plot). All matched. | Grep of the downloaded Thai texts. |
