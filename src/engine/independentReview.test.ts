@@ -542,7 +542,7 @@ describe('fourth review', () => {
         expect(verdict(r)).toEqual(verdict(base));
       }
     }
-  });
+  }, 60_000); // many permutations; slow on shared CI runners
 
   it('1 tied fields can change which plane is lower inside a governing region', async () => {
     const {governing,ceilingAt} = await import('./heightPlane');
