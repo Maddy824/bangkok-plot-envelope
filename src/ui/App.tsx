@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useApp } from '../store';
+import { useApp, type DesignId } from '../store';
 import { loadSiteData } from '../data/load';
 import { encodeHash, restoreHash } from './hash';
 import { MapView, mapCtl, useDrawMode } from './MapView';
@@ -10,6 +10,7 @@ import { AssumptionsSection } from './assumptions/AssumptionsSection';
 const SunControl = lazy(() => import('./sun/SunControl').then(m => ({ default: m.SunControl })));
 import { ShareStudyButton } from './report';
 import { LoadBoundary } from './LoadBoundary';
+import { StudySummary } from './StudySummary';
 
 // The panel follows the order a developer works in: the land, the law, the volume, the schemes.
 const PARTS = [
@@ -38,6 +39,7 @@ export function App() {
   const [showMassing, setShowMassing] = useState(true);
   const [part, setPart] = useState<PartId>('site');
   const panelRef = useRef<HTMLDivElement>(null);
+  const panelHeaderRef = useRef<HTMLDivElement>(null);
   const plot = useApp((s) => s.plot);
 
   // Boot: restore the hash, load site data.
@@ -88,6 +90,19 @@ export function App() {
     if (!plot) setPart('site');
   }, [plot]);
 
+  // The sticky summary varies with the number of fitting schemes. Keep scroll targets
+  // and focus navigation clear of it as it updates.
+  useEffect(() => {
+    const header = panelHeaderRef.current;
+    const panel = panelRef.current;
+    if (!header || !panel || mobile) return;
+    const measure = () => panel.style.scrollPaddingTop = `${header.offsetHeight}px`;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => { observer.disconnect(); panel.style.scrollPaddingTop = ''; };
+  }, [mobile, !!plot]);
+
   // Desktop: highlight the part in view.
   useEffect(() => {
     const el = panelRef.current;
@@ -96,7 +111,7 @@ export function App() {
       let cur: PartId = 'site';
       for (const s of PARTS) {
         const sec = el.querySelector<HTMLElement>(`#${s.id}`);
-        if (sec && sec.offsetTop - el.offsetTop <= el.scrollTop + 80) cur = s.id;
+        if (sec && sec.offsetTop - el.offsetTop <= el.scrollTop + (panelHeaderRef.current?.offsetHeight ?? 40) + 39) cur = s.id;
       }
       setPart(cur);
     };
@@ -109,10 +124,18 @@ export function App() {
     const el = panelRef.current;
     if (!mobile) {
       const sec = el?.querySelector<HTMLElement>(`#${id}`);
-      if (el && sec) el.scrollTo({ top: sec.offsetTop - el.offsetTop - 41, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      if (el && sec) el.scrollTo({ top: sec.offsetTop - el.offsetTop - (panelHeaderRef.current?.offsetHeight ?? 40), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     } else {
       el?.scrollTo({ top: 0 });
     }
+  };
+
+  const openScheme = (id: DesignId) => {
+    useApp.getState().setDesign(id);
+    setShowMassing(true);
+    goPart('schemes');
+    // On a narrow screen the selected card may be below the other options.
+    if (mobile) requestAnimationFrame(() => document.querySelector(`[data-testid="scheme-${id}"]`)?.scrollIntoView({ block: 'start' }));
   };
 
   const sections: Record<PartId, ReactNode> = {
@@ -177,7 +200,7 @@ export function App() {
           <div className="relative flex h-[52%] flex-none flex-col">{map}</div>
           <div id="panel" tabIndex={-1} aria-label="Study panel" className="flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
             <div id="sun-mobile-details" className="max-h-[55%] flex-none overflow-y-auto" />
-            {plot && <div className="flex-none">{tabs}</div>}
+            {plot && <div className="flex-none"><StudySummary onOpen={openScheme} />{tabs}</div>}
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto">
               {panelBody}
             </div>
@@ -193,7 +216,7 @@ export function App() {
             aria-label="Study panel"
             className="relative w-[clamp(450px,40vw,620px)] flex-none overflow-y-auto border-r border-[var(--c-line-strong)] bg-[var(--c-bg)]"
           >
-            {plot && <div className="sticky top-0 z-10">{tabs}</div>}
+            {plot && <div ref={panelHeaderRef} className="sticky top-0 z-10"><StudySummary onOpen={openScheme} />{tabs}</div>}
             {panelBody}
           </aside>
           <div className="flex min-w-0 flex-1 flex-col">{map}</div>
