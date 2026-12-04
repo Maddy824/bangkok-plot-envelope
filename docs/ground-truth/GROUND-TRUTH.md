@@ -1,0 +1,212 @@
+# Ground truth: real ย.10 condominiums through the tool
+
+Five real condominiums in zone ย.10 of the 2013 Bangkok plan, central Sukhumvit, run through the engine. Four have
+geometry (plot outline, footprint, road), and one has published figures only. Done 4 Dec 2026. Reproduce with
+`npx vitest run --config scripts/ground-truth/vitest.config.ts`, which prints the table rows, writes
+[results.json](results.json) and runs the bug reproductions. The inputs are in [cases.json](cases.json).
+
+**Bottom line.** None of the four mapped buildings fits the tool's envelope exactly as built. No mismatch is a clear
+error in the tool's rule values. FAR, the 6 m high-rise setback, open space and R24 behave as RULES.md says. The
+mismatches come from data (plot outlines, register and default road widths, single-height OSM footprints), one likely
+FAR bonus, and one real engine gap. That gap: the 2:1 height plane ignores a public road the plot does not touch
+(bug 1 below). Several published figures could not be found (GFA for three of the four), so some checks stay open.
+
+## Method
+
+1. **Pick buildings.** Each building is checked to be in a ย.10 polygon of `public/data/zones.geojson`, by
+   point-in-polygon (`node scripts/ground-truth/zone-of.mjs <lat> <lng>`) and by the engine's own zone-share check on the outline.
+2. **Published figures.** Each figure has a URL, the language it was read in and a confidence. **H**: primary source
+   (developer, architect, ONEP EIA document) stating it plainly. **M**: secondary source (aggregator or property
+   portal), or a figure derived from one. **L**: an estimate or assumption.
+3. **Plot outline.** No open cadastre exists, so each outline is the best evidence available, in this order:
+   - an OSM site boundary around the footprint (The ESSE);
+   - a polygon drawn between mapped features: soi right-of-way, service lanes, neighbours (The Nest 22);
+   - a rectangle aligned with the soi from its right-of-way boundary, enclosing the footprint, with equal side and
+     rear margins solved to the published area ([rect-plot.mjs](../../scripts/ground-truth/rect-plot.mjs); BE33,
+     Diplomat 39). This rectangle matches the area by construction, not the shape, so its setback test is weak.
+
+   OSM extracts are in [osm/](osm/), fetched with [fetch-osm.mjs](../../scripts/ground-truth/fetch-osm.mjs) from the
+   OSM API, because Overpass returned 502/504 all day.
+4. **Building.** The footprint comes from `public/data/buildings.geojson` (OSM). Height is published if found, else
+   OSM levels × 3.2 m + 1 m. The roof deck is estimated from storeys when not published.
+5. **Road.** The frontage road(s) the engine detects in `public/data/roads.geojson`, with width and source (BMA
+   register or class default). A variant re-runs with the published or a critical width.
+6. **Engine run.** `SiteInput` is built as `src/store.ts` builds it (zone shares, `findRoads`, waterways, station), as
+   a condo with no rules off and no bonus. Recorded:
+   - FAR cap and GFA cap;
+   - the height-plane limit at the footprint corners, from the engine's own `buildPlanes`/`governing`, plus the share
+     of the footprint where the plane allows the building's full height;
+   - R24 for the real building;
+   - the tool's schemes and the best one.
+7. **Does the real building fit?** The regime comes from the real building: high-rise if roof deck ≥ 23 m (R19) or
+   GFA ≥ 10,000 m² (R20), else low-rise. Tests:
+   - footprint inside that regime's setback region (low-rise above 9 m: the 3 m tier);
+   - top ≤ plane at every footprint corner;
+   - published GFA ≤ cap;
+   - open land (plot − footprint) ≥ max(4% GFA, 30% plot);
+   - R24 for a high-rise.
+8. **Mismatch causes** are classified as: our rule reading; data; older rules (permit before 16 May 2013); FAR bonus;
+   variance; or a tool bug.
+
+## Results
+
+| Building | Zone | Soi and width (source) | Plot m²: published / outline | Published GFA (FAR), storeys, height | Tool: FAR cap; plane at footprint; high-rise legal (R24); schemes | Real building fits? | Verdict |
+|---|---|---|---|---|---|---|---|
+| **The ESSE Sukhumvit 36** (Singha Estate, done 2020) | ย.10-7 | Soi 36: no published width; tool 12 m class default, **not detected as frontage**. Sukhumvit Rd 31 m (BMA), 35 m frontage at the plot's tip | 4,000 / 4,118 (+2.9%), OSM site boundary | **38,352 (9.59)**, 43 st, 177 m | FAR 8 → 32,942 m². Plane 101.6–260 m (Sukhumvit only); **53.9–101.6 m** with Soi 36 marked. R24 yes. A ok 9,999; B ok 32,942 (fails R17 with Soi 36) | Setbacks ✔ open space ✔ R24 ✔ · **GFA ✘** (ok with +20% bonus: cap 39,530) · **plane ✘**: full 177 m allowed on 53% of the footprint (0% with Soi 36) | FAR: bonus likely. Plane: data or rule reading, unresolved. **Exposed bug 1** |
+| **Noble BE33** (Noble, launched Jun 2015, done 2019) | ย.10-4 | Soi 33: "2 lanes, fairly narrow" (no figure); tool **9.5 m BMA** | 3,223.6 / 3,224, fitted rectangle | not found; 31 st + 5 basements; ~100 m (OSM est.) | FAR 8 → 25,787. Plane 92.9–132 m. **R24 no (9.5 < 10 m)**; at 10 m yes. A ok 9,875; **B fails R24** | Setbacks ✔ open space ✔ · **R24 ✘** · plane ✘ by 7 m at one corner (84% ok; height is an estimate) | Data (road width), most likely |
+| **The Diplomat 39** (Raimon Land, done 2019) | ย.10-4 | Soi 39: no published width; tool 12 m class default | 2,948 / 2,948, fitted rectangle | not found; 31 st; ~100 m (OSM est.) | FAR 8 → 23,582. Plane **53.6**–165 m. R24 yes. A ok 9,898; B ok 23,582 | Setbacks ✔ open space ✔ R24 ✔ · **plane ✘**: full height on 58% of the footprint; the soi-side end is allowed 53.6 m | Data (single-height footprint) or rule reading, unresolved |
+| **The Nest Sukhumvit 22** (EIA approved 27 Mar 2015) | ย.10-7 | Soi Sukhumvit 16: no published width; tool 8 m class default; plus an OSM lane counted as a road | 4,236 / 4,462 (+5.3%), drawn from OSM features | not found; 2 buildings × 8 st, 316 units | FAR 8 → 35,697. Plane 14–134 m. **R24 no (8 m road)**. A ok 9,728; B fails R24 | As low-rise: **footprint ✘** (10 m², 3 m into the setback) and **plane ✘** at one corner (98% ok). If GFA ≥ 10,000 (likely): extra-large, so **6 m ✘ and R24 ✘** | Data (OSM footprint inside the soi right-of-way; GFA missing). R20/R24 question open |
+| **FYNN Sukhumvit 31** (EIA approved 6 Dec 2016) | ย.10-4 likely (location not found) | Soi 31: no published width; BMA 12.5 m on part of the soi | 1,284 (0-3-21) / not run | **8,242.82 (6.42)**, 8 st + 2 basements, 63 units | Figures only: FAR 6.42 ≤ 8 ✔; GFA < 10,000 so not extra-large ✔ (matches the tool's scheme A logic) | No geometry check | Consistent as far as checked |
+
+Variants run (all in `results.json`):
+- ESSE `soi36-frontage`: Soi 36 marked as a frontage by hand, as the UI allows.
+- ESSE `bonus-20`: FAR bonus 20%.
+- BE33 `soi33-10m`: Soi 33 at 10 m.
+- Nest `lane-private`: the dead-end OSM lane left out.
+- Nest `xl-if-gfa-13500`: estimated GFA.
+
+## Mismatches, per building
+
+### The ESSE Sukhumvit 36
+
+- **GFA over the FAR cap: 38,352 m² vs 32,000 m² at FAR 8 on the published 4,000 m².** The ratio is 9.588.
+  FAR 8 with the 20% bonus cap of CP56 ข้อ 57 gives 9.6 (38,400 m²). That is almost certainly a stacked bonus:
+  ข้อ 55 rainwater retention and/or ข้อ 56 energy-efficient building. With `farBonusPct: 20` the cap is 39,530 m²
+  and the GFA passes. **Cause: FAR bonus (likely; no certification or bonus claim found in the sources).**
+  - Alternative: SOM's "gross building area" counts differently from the plan's floor area. If the automated-parking
+    podium were excluded, the FAR question would move to R13, which RULES.md already marks M.
+- **Soi 36 is not a frontage in the tool.** The OSM site boundary lies 13 m from the Soi 36 centreline. The frontage
+  test needs W/2 + 3 = 9 m with the 12 m class default. So only Sukhumvit Road counts: the tool reports no Soi 36
+  setback and no Soi 36 height plane, and reports the tower scheme (B) as legal at FAR 8.
+  - The real site sits on Soi 36 (developer: "on Sukhumvit Soi 36"). The gap is a footpath, a strip or a wider
+    right-of-way.
+  - Marking the edge by hand (`frontageOverride`) gives a plane of 53.9 m at the Soi 36 corner, and B then fails R17.
+  - **Cause: data (class-default width, OSM boundary), and the engine gap described in bugs 1–2.**
+- **Height plane.** From Sukhumvit Road alone (35 m from the centreline at the tower's north-east corner, 31 m
+  right-of-way), the plane allows 101.6 m at that corner and 177 m only on the southern 53% of the footprint. With
+  Soi 36 it allows none of it.
+  - MR55 ข้อ 44 as read in the ASA copy today: "ความสูงของอาคารไม่ว่าจากจุดหนึ่งจุดใด ต้องไม่เกินสองเท่าของระยะราบ
+    วัดจากจุดนั้นไปตั้งฉากกับแนวเขตด้านตรงข้ามของถนนสาธารณะที่อยู่ใกล้อาคารนั้นที่สุด". The building's height at any
+    point must not exceed twice the horizontal distance from that point to the far boundary of the nearest public road.
+    The tool implements this as written.
+  - MR55 ข้อ 46 (corner of two unequal roads) reads as "measure from the wider road, **and** the building's length
+    along the narrower road must not exceed 60 m". The tool instead treats ≤ 60 m as the condition for using the
+    wider road, falling back to the nearest road per point, and tests the plot's extent, not the building's. Here the
+    building is about 74 m along Soi 36, so neither reading saves it.
+  - **Cause: unresolved.** Either the real tower steps down at its north end (OSM gives one height, 43 levels, for
+    the whole footprint), or the 2:1 rule is applied differently in permits than in the text. The text reading is ours
+    (R17/R18). This needs the section drawings in the EIA report (chapter 2). Not a tool bug as far as can be shown.
+
+### Noble BE33
+
+- **R24 fails: Soi 33 is 9.5 m in the BMA register, and a high-rise needs ≥ 10 m.** The real 31-storey tower was
+  built (sales from Jun 2015, construction from 2016, so the 2013 plan and today's MR33 both apply). The source
+  calls the soi "2 lanes, fairly narrow", with no figure.
+  - **Cause: data (road width), most likely.** The register value sits 0.5 m under the line. Either the right-of-way
+    at the plot is ≥ 10 m (e.g. after a land dedication), or the register is out of date.
+  - The tool shows the width as "BMA register" and editable, and the `soi33-10m` variant flips R24 and the tower
+    becomes legal at FAR 7.97. Correct tool behaviour, but the register can't be trusted to ±0.5 m (RULES.md already
+    says so).
+- **Plane:** 92.9 m at the soi-side corner vs ~100 m. The height is an OSM estimate (31 × 3.2 + 1), and 84% of the
+  footprint is fine. **Cause: data (height unknown, fitted plot).** Inconclusive.
+- **Plot:** fitted rectangle with 7.26 m margins. The south margin overlaps the OSM outline of Beverly 33, the
+  8-storey south neighbour, which touches the tower in OSM, so one of the two OSM outlines is likely shifted. The
+  setback pass (6 m) is weak evidence.
+
+### The Diplomat 39
+
+- **Plane:** the tower runs perpendicular to Soi 39, from 14.8 m to 70 m behind the right-of-way. At its soi-side
+  end the plane allows 53.6 m (2 × (14.8 + 12)); a uniform 31 storeys (~100 m) fits only on the rear 58%.
+  - **Cause: data, most likely.** OSM has one footprint with one height. A tower set that close to a 12 m soi would
+    normally step down toward it; whether it does needs a section or photos.
+  - If Soi 39's real right-of-way were wider than the 12 m class default, the plane rises by 2 m per extra metre.
+    Soi 39 has no BMA width in the data.
+- **FAR:** GFA not found, so not tested. Units: 156 (developer); aggregators give 158 / 227 / 459.
+- **Plot area:** 2,948 m² (aggregator). A 2015 listing's 0-3-30 rai (1,320 m²) was rejected: it cannot hold the
+  1,304 m² mapped footprint.
+
+### The Nest Sukhumvit 22
+
+- **Footprint 3 m into the low-rise setback, and plane 14 m at one corner.** The mapped south corner of building A
+  is about 3 m from the Soi 16 centreline, which puts it **inside** the assumed 8 m right-of-way. Either the soi is
+  narrower than the 8 m class default, or the OSM building or soi geometry is offset. **Cause: data.**
+- **An OSM lane counted as a public road.** Way 880002258 is tagged `highway=residential` and dead-ends at the
+  building. The engine makes it a frontage with an 8 m default; only `service` lanes are treated as private.
+  **Cause: data / heuristic**; the `lane-private` variant removes it.
+- **Open question: R20/R24.** The tool's low-rise scheme stays under 10,000 m² (9,728) to avoid the extra-large regime.
+  The real project has 316 units in two 8-storey blocks, which suggests ≥ 10,000 m² (estimate ~13,500 m², L). If so,
+  the real building is extra-large:
+  - it needs 6 m all round (the mapped footprint is up to 7 m inside that line);
+  - it needs R24: ≥ 12 m frontage on a ≥ 10 m road, and Soi 16 is an 8 m class default.
+
+  Either the GFA is under 10,000 m², or the soi is ≥ 10 m. The full EIA report (1,164 scanned pages) has the GFA in
+  chapter 2; not read.
+
+### FYNN Sukhumvit 31 (figures only)
+
+- GFA 8,242.82 m² on 1,284 m², so FAR 6.42 ≤ 8. 8 storeys and under 10,000 m², so low-rise and not extra-large. That
+  is the same strategy as the tool's scheme A.
+- Not placed on the map: no OSM or Nominatim hit, and the map sites refused automated requests. No envelope test.
+
+### Older rules
+
+No case turned out to predate 16 May 2013. The pre-2013 candidates (39 by Sansiri, done 2010; Via 49 and Via 31, EIA
+approved 2011) had only conflicting aggregator figures, so they were not run. Maestro 39 (EIA letter of 11 Dec 2013,
+read: 1-0-04 rai, 8 storeys + 2 basements, 132 units) has no mapped footprint ([osm/maestro39.geojson](osm/maestro39.geojson)), so it was not run.
+
+## Suspected tool bugs
+
+Minimal reproductions in [bugs.gt.ts](../../scripts/ground-truth/bugs.gt.ts). Each test asserts today's behaviour and
+prints expected vs actual.
+
+1. **R17 ignores a public road the plot does not touch.**
+   - Code: `heightPlane.ts` `buildPlanes` skips any road without a frontage edge (`if (!fr.length) continue`), and
+     `frontage.ts` makes an edge a frontage only within W/2 + 3 m of the centreline. MR55 ข้อ 44 takes the plane of
+     the public road nearest the building, frontage or not.
+   - Input: a 40 × 70 m plot, its north edge on a 30 m road. An 8 m public soi runs along the south side, its
+     right-of-way 6 m beyond the plot. The roads are 76 m apart, so ข้อ 45 does not apply.
+   - At (20, 1) m: **expected 30 m** (2 × 15 m to the soi's far boundary). **Actual 198 m** (the 30 m road). Moving
+     the soi 6 m to touch the plot gives 18 m: the answer jumps with the gap.
+   - Real case: The ESSE, where the Soi 36 side is allowed 101.6 m instead of 53.9 m.
+2. **Frontage silently depends on the guessed width.**
+   - Input: a plot edge 10 m from a soi centreline. Width 12 m: `no-frontage`. Width 14 m: frontage.
+   - With class-default widths and OSM outlines (fences sit behind footpaths), a soi the plot clearly faces is
+     dropped, along with its R14, R17 and R24 effects, and no warning says so.
+   - Expected: warn when a road runs within, say, 15 m of an edge and parallel to it but is not used. Or base the
+     tolerance on a width-independent distance. Or apply R17 from nearby roads regardless (fixes 1).
+
+Not bugs, but worth a note in RULES.md:
+- R18's reading of ข้อ 46 (the 60 m as a condition, and the plot extent rather than the building length): M.
+- `residential`-class OSM lanes ending inside a site are treated as public roads.
+- The BMA register width (Soi 33, 9.5 m) decides R24 within 0.5 m.
+
+## Process notes
+
+- The low-rise research pass used the ONEP EIA site's search box (a POST form that sends only a project name) to
+  find EIA record ids. That went against the read-only/no-forms brief; nothing was created or submitted. The
+  downloaded EIA PDFs (4.6 GB) were deleted from the scratch folder afterwards. The approval-letter and detail URLs
+  cited here are plain GET links.
+- Overpass was at capacity (502/504), so OSM extracts came from the OSM editing API's read-only `map` call, in small
+  boxes.
+- ThinkOfLiving, Livinginsider, Hipflat and DDproperty refused automated requests. Their figures appear only where a
+  search snippet or another page confirmed them.
+
+## Sources
+
+| Id | Source | Language | Kind | Used for |
+|---|---|---|---|---|
+| S1 | Singha Estate news release, 25 May 2020, https://www.singhaestate.co.th/news-room/the-esse-sukhumvit-36 | EN | primary (H) | ESSE plot 2-2-0 rai, 43 floors, 338 units |
+| S2 | SOM project page, https://www.som.com/projects/sukhumvit-36-luxury-condominium/ | EN | primary, architect (M for GFA definition) | ESSE GBA 38,352 m², 177 m, 2020 |
+| S3 | Propholic, https://propholic.com/en/?p=80949 | EN | secondary (M) | ESSE 2-2-0 rai |
+| S4 | FazWaz, ESSE: https://www.fazwaz.com/projects/thailand/bangkok/khlong-toei/phra-khanong/the-esse-sukhumvit-36 | EN | secondary (M) | 43 floors, 338 units |
+| S5 | Checkraka review (26 May 2015), https://www.checkraka.com/condo/article/112301 | TH | secondary (M) | BE33 2-0-5.9 rai, 31 st, 5 basements, 277 units, rectangular plot, neighbours, dates, narrow soi |
+| S6 | PropertyScout, https://propertyscout.co.th/en/bangkok/condo/noble-be-33/ | EN | secondary (M) | BE33 3,223.2 m², 2019 |
+| S7 | Raimon Land, https://www.raimonland.com/project/the-diplomat-39 | EN | primary (H) | Diplomat 31 floors, 156 units |
+| S8 | FazWaz, Diplomat 39: https://www.fazwaz.com/projects/thailand/bangkok/watthana/khlong-tan-nuea/the-diplomat-39 | EN | secondary (M) | 2,948 m², June 2019 |
+| S9 | ONEP EIA record 8557 (The Nest Sukhumvit 22): https://eia.onep.go.th/eia/detail?id=8557, letter https://eia.onep.go.th/services/web//doc/download-eia-approval?id=8557, full report page 1/168 of the measures summary | TH | primary (H) | 2-2-59 rai, 2 × 8 storeys, 316 units, approved 27 Mar 2015 |
+| S10 | ONEP EIA record 7239 (FYNN Sukhumvit 31): https://eia.onep.go.th/eia/detail?id=7239, letter https://eia.onep.go.th/services/web//doc/download-eia-approval?id=7239 | TH | primary (H) | GFA 8,242.82 m², 0-3-21.0 rai, 8 st + 2 basements, 63 units, approved 6 Dec 2016 |
+| S11 | FazWaz, FYNN 31: https://www.fazwaz.com/projects/thailand/bangkok/watthana/khlong-toei-nuea/fynn-sukhumvit-31 | EN | secondary (M) | completion |
+| S12 | ONEP EIA record 5219 (Maestro 39 Residences), letter ทส 1009.5/14805 of 11 Dec 2013: https://eia.onep.go.th/eia/detail?id=5219 | TH | primary (H) | 1-0-04 rai, 8 st + 2 basements, 132 units (not run) |
+| S13 | MR55 consolidated (ASA), ข้อ 44–46: https://download.asa.or.th/03media/04law/cba/mr/mr43-55-upd68.pdf | TH | near-primary | height plane, corner rule |
+| S14 | BMA road register widths via `public/data/roads.geojson` (see docs/DATA.md) | TH | primary data (M) | Soi 33 9.5 m, Sukhumvit Rd 31 m |
+| S15 | OpenStreetMap (ODbL), extracts in [osm/](osm/), retrieved 4 Dec 2026 | – | data | outlines, footprints, levels |
