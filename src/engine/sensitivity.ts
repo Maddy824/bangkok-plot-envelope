@@ -39,7 +39,7 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
   if (!road) return { roadId, currentWidthM: 0, widthSource: 'class-default', rangeM: [0, 0], samples: [], flips: [], computeMs: performance.now() - t0 };
   const rangeM = plausibleRange(road.widthM, road.widthSource, road.osmClass);
   const samples: WidthSample[] = sampleWidths(rangeM[0], rangeM[1], road.widthM).map((w) => {
-    const res = computeSite({ ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) });
+    const res = computeSite({ ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) }, false);
     if (!res.ok) return { widthM: w, bestGfaM2: 0, bestFar: 0, towerAllowed: false, lowriseGfaM2: 0, highriseGfaM2: 0 };
     const A = res.designs.find((d) => d.id === 'A');
     const B = res.designs.find((d) => d.id === 'B');
@@ -50,7 +50,7 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
       bestGfaM2,
       bestFar: best?.far ?? 0,
       towerAllowed: !!B?.feasible && B.gfaM2 > 0 && B.isHighRise &&
-        ['R23', 'R24'].every(id => !ruleEnabled(input.options, id) || B.checks.find(c => c.ruleId === id)?.status === 'pass'),
+        ['R23', 'R24', 'R25'].every(id => !ruleEnabled(input.options, id) || B.checks.find(c => c.ruleId === id)?.status === 'pass'),
       lowriseGfaM2: A?.gfaM2 ?? 0,
       highriseGfaM2: B?.feasible ? B.gfaM2 : 0,
     };

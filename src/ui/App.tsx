@@ -295,11 +295,11 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
         {plot && (
           <div className={`pointer-events-auto flex items-center gap-2 ${compact ? '' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`}>
             <div className="seg" role="group" aria-label="Volume shown">
-              <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')} disabled={!hasEnv}>
-                Under 23 m
+              <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')} disabled={!hasEnv} title="Roof deck below 23 m and GFA below 10,000 m²">
+                Low-rise
               </button>
-              <button aria-pressed={regime === 'highrise'} onClick={() => setRegime('highrise')} disabled={!hasEnv}>
-                High-rise
+              <button aria-pressed={regime === 'highrise'} onClick={() => setRegime('highrise')} disabled={!hasEnv} title="Roof deck at least 23 m or GFA at least 10,000 m²">
+                High-rise / XL
               </button>
             </div>
             <label className="flex items-center gap-1.5 pr-1.5 text-[13px] text-[var(--c-ink-2)]">
@@ -353,7 +353,7 @@ function ResultNotice() {
   const regime = useApp(s => s.regime);
   const d = result?.designs.find(x => x.id === design);
   return <div role="status" aria-live="polite" aria-atomic="true" data-testid="result-status" className={pending || !result ? 'px-5 py-2 text-sm text-[var(--c-muted)]' : 'sr-only'}>
-    {!data || !data.roads || !data.zones ? 'Waiting for site data. Retry loading if it fails.' : pending ? 'Updating the study. Previous results may still be shown.' : result?.ok ? `Study updated. ${regime === 'lowrise' ? 'Under 23 m' : 'High-rise'} volume. Scheme ${design}${d ? ', ' + Math.round(d.gfaM2).toLocaleString('en-US') + ' square metres' : ''}. Revision ${version}.` : result ? 'Calculation could not complete. Read the problem above for next steps.' : 'Preparing the plot study…'}
+    {!data || !data.roads || !data.zones ? 'Waiting for site data. Retry loading if it fails.' : pending ? 'Updating the study. Previous results may still be shown.' : result?.ok ? `Study updated. ${regime === 'lowrise' ? 'Low-rise' : 'High-rise / extra-large'} volume. Scheme ${design}${d ? ', ' + Math.round(d.gfaM2).toLocaleString('en-US') + ' square metres' : ''}. Revision ${version}.` : result ? 'Calculation could not complete. Read the problem above for next steps.' : 'Preparing the plot study…'}
   </div>;
 }
 
@@ -362,7 +362,7 @@ function MapCaption({ showMassing }: { showMassing: boolean }) {
   const hasPlot = useApp(s => !!s.plot);
   const quality = useApp(s => s.mapQuality);
   return <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
-    {hasPlot && showMassing && design?.floors.length ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
+    {hasPlot && showMassing && design?.floors.length ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
     <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
       {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;

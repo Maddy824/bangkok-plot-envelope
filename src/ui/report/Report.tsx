@@ -1,5 +1,8 @@
 // One A4 feasibility summary; the browser prints the same sheet shown in the preview.
 import './report.css';
+import { RuleSource, RuleIdLink } from '../RuleSource';
+import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE } from '../schemeOptions';
+import { NUMERIC_RULE_LIMITS } from '../../engine/rules';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AssumptionItem, Design, Envelope, Ring } from '../../engine';
 import { formatRaiNganWa } from '../../data/geo';
@@ -113,6 +116,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   const place = fronts.length ? fronts.map(roadName).join(' and ') : 'Plot without a mapped frontage road';
   const zoneCode = site.zone?.code ?? 'zone not mapped';
   const designs = result?.designs ?? [];
+  const rejectedTower = designs.find(d=>d.id==='B' && !d.feasible);
   const shownDesign = showMassing ? designs.find((d) => d.id === selected) : undefined;
   const rules = useMemo(() => (result ? rulesToPrint(result, !!data && !data.waterways) : []), [result, data]);
   const ok = !!result?.ok && !!t;
@@ -193,7 +197,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                   </li>
                   <li>
                     <i style={{ background: 'var(--c-volume)' }} />
-                    Buildable volume, {regime === 'highrise' ? 'high-rise' : 'under 23 m'}
+                    Buildable volume, {regime === 'highrise' ? 'high-rise / extra-large' : 'low-rise'}
                   </li>
                   {shownDesign && (
                     <li>
@@ -233,28 +237,35 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                         <thead>
                           <tr>
                             <th>Regime</th>
-                            <th className="r">Max height</th>
+                            <th className="r">Modelled top*</th>
                             <th className="r">Footprint at ground</th>
                             <th className="r">Volume</th>
                             <th>Shaped mostly by</th>
                           </tr>
                         </thead>
                         <tbody>
-                          <VolumeRow label="Under 23 m" e={result.envelopes.lowrise} />
-                          <VolumeRow label="High-rise, 23 m and over" e={result.envelopes.highrise} />
+                          <VolumeRow label="Low-rise (&lt;23 m, &lt;10,000 m²)" e={result.envelopes.lowrise} />
+                          <VolumeRow label="High-rise / extra-large" e={result.envelopes.highrise} />
                         </tbody>
                       </table>
                     )}
+                    <p className="rp-note">*Display/massing cutoff, not a legal height cap. Numeric and eligibility rules constrain designs, not this volume.</p>
                   </section>
 
                   {/* Schemes */}
                   <section className="rp-block" aria-labelledby="rp-sch">
-                    <h2 id="rp-sch">Two schemes</h2>
+                    <h2 id="rp-sch">Design options</h2>
                     <div className="rp-schemes">
-                      {designs.map((d) => (
+                      {designs.filter(d=>d!==rejectedTower).map((d) => (
                         <Scheme key={d.id} d={d} area={area} farCap={t.farCap} shown={d.id === shownDesign?.id} />
                       ))}
                     </div>
+                    {rejectedTower && <div className="rp-conditional" data-testid="report-conditional-tower">
+                      <h3>{towerScenarioTitle(result?.towerScenario)}</h3>
+                      <p className="rp-note">{towerScenarioSummary(result?.towerScenario)}</p>
+                      <p className="rp-note">{TOWER_SCENARIO_NOTE}</p>
+                      <Scheme d={rejectedTower} area={area} farCap={t.farCap} shown={rejectedTower.id===shownDesign?.id} />
+                    </div>}
                   </section>
 
                   <div className="rp-detail-grid">
@@ -265,7 +276,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                           <li key={r.id} data-testid="report-rule">
                             <b>{r.id} · {r.title}</b> — {r.value}
                             {!r.enabled && <b className="rp-off"> (Switched off)</b>}
-                            <small>{r.clause} · {CONFIDENCE_WORD[r.confidence]}</small>
+                            <small><RuleSource clause={r.clause} /> · {CONFIDENCE_WORD[r.confidence]}{NUMERIC_RULE_LIMITS[r.id] && <> · Gold volume unchanged. {NUMERIC_RULE_LIMITS[r.id]}</>}</small>
                           </li>
                         ))}
                       </ul>
@@ -281,7 +292,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                 </>
               )}
               <footer className="rp-foot">
-                <p><b>Concept-stage feasibility, not legal advice.</b> Special-area ordinances, airport heights and EIA thresholds are flagged, not resolved.</p>
+                <p><b>Concept-stage feasibility, not legal advice.</b> Parking geometry (R30), fire stairs (R32), special-area ordinances, airport heights and EIA thresholds are not checked or resolved.</p>
                 <p>CP56: Bangkok Comprehensive Plan B.E. 2556. MR: Building Control Act ministerial regulations. BMA44: Bangkok Building Control Ordinance B.E. 2544. Data: © OpenStreetMap contributors (ODbL), BMA, OpenFreeMap.</p>
               </footer>
             </div>
@@ -390,8 +401,9 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
   const total = groups.reduce((s, g) => s + g.total, 0);
   const rounded = roundedGroupAreas(groups);
   const fails = d.checks.filter((x) => x.status === 'fail');
-  const warns = d.checks.filter((x) => x.status === 'warn');
-  const passes = d.checks.filter((x) => x.status === 'pass');
+  const warns = d.checks.filter((x) => x.status === 'warn' && x.ruleId !== 'R27');
+  const passes = d.checks.filter((x) => x.status === 'pass' && x.ruleId !== 'R27');
+  const water = d.checks.find(x=>x.ruleId==='R27');
   const notPass = [...fails, ...warns];
   const mix = d.unitBreakdown?.filter((u) => u.count > 0);
   return (
@@ -454,7 +466,8 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
           <span style={{ color: STATUS_COLOUR.warn }}>{c.warn} Needs a check</span>
           <span style={{ color: STATUS_COLOUR.fail }}>{c.fail} Fails</span>
         </p>
-        {passes.length > 0 && <p className="rp-pass-list">{passes.map(x => `${x.label} (${x.ruleId})`).join("; ")}</p>}
+        {passes.length > 0 && <p className="rp-pass-list">{passes.map((x,i)=><span key={i}>{i>0?'; ':''}{x.label} (<RuleIdLink id={x.ruleId} />)</span>)}</p>}
+        {water && water.status !== 'fail' && <p className="rp-pass-list"><b>Waterway setback (<RuleIdLink id="R27" />)</b>: {STATUS_LABEL[water.status]} — {water.actual}.</p>}
         {notPass.length > 0 && (
           <ul>
             {fails.map((x, i) => (
@@ -463,7 +476,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
                   {STATUS_LABEL.fail}
                 </span>
                 <span>
-                  <b>{x.label}</b> ({x.ruleId}): needs {x.required}; the scheme has {x.actual}
+                  <b>{x.label}</b> (<RuleIdLink id={x.ruleId} />): needs {x.required}; the scheme has {x.actual}
                 </span>
               </li>
             ))}
@@ -472,7 +485,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
                 <span className="rp-st" style={{ color: STATUS_COLOUR.warn }}>
                   {STATUS_LABEL.warn}
                 </span>
-                <span>{warns.map((x) => `${x.label} (${x.ruleId})`).join('; ')}</span>
+                <span>{warns.map((x,i) => <span key={i}>{i>0?'; ':''}{x.label} (<RuleIdLink id={x.ruleId} />){x.ruleId==='R25' || x.ruleId==='R27' ? ': '+x.actual : ''}</span>)}</span>
               </li>
             )}
           </ul>

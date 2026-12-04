@@ -1,6 +1,6 @@
 // Per-edge setbacks: required distance d_i per plot edge, and the footprint left after
 // removing every edge's forbidden zone (mitred quad ∪ square-capped strip) from the plot.
-import type { Ring, XY } from './types';
+import type { FrontageSpan, Ring, XY } from './types';
 import { RULES, ruleEnabled } from './rules';
 import { toPath, pathsToMulti, union, difference, squareStrip, multiArea } from './clip';
 import type { Paths64 } from 'clipper2-ts';
@@ -27,6 +27,26 @@ export interface EdgeRoad {
   roadId: string | null;
   centerlineDistM: number | null;
   widthM: number | null;
+  lengthM?: number;
+  frontageSpans?: FrontageSpan[];
+}
+
+/** Distance brackets for each measured stretch. A single mapped stretch retains
+ * the existing whole-edge interpretation; adjoining width changes are local. */
+export function roadSetbackStretches(e: EdgeRoad, tall: boolean): { fromM: number; toM: number; requiredM: number }[] {
+  if (e.widthM === null || e.centerlineDistM === null) return [];
+  const fallback = roadSetback(e.widthM, e.centerlineDistM, tall);
+  const length = e.lengthM ?? 0;
+  const spans = e.frontageSpans ?? [];
+  if (spans.length < 2) return [{ fromM: 0, toM: length, requiredM: fallback }];
+  const points = [...new Set([0, length, ...spans.flatMap(s => [s.fromM, s.toM])])].sort((a,b)=>a-b);
+  return points.slice(1).flatMap((toM,i) => {
+    const fromM = points[i];
+    if (toM - fromM < 1e-6) return [];
+    const mid = (fromM + toM) / 2;
+    const covering = spans.filter(s => s.fromM <= mid && s.toM >= mid);
+    return [{ fromM, toM, requiredM: covering.length ? Math.max(...covering.map(s => roadSetback(s.widthM, s.distanceM ?? e.centerlineDistM!, tall))) : fallback }];
+  });
 }
 
 export interface SetbackOpts {
@@ -45,7 +65,9 @@ export function edgeDistances(edges: EdgeRoad[], regime: Regime, zTop: number, o
   return edges.map((e, i) => {
     let d: number;
     if (e.roadId !== null && e.widthM !== null && e.centerlineDistM !== null) {
-      d = ruleEnabled(opts, 'R14') ? roadSetback(e.widthM, e.centerlineDistM, tallBuilding) : 0;
+      d = !ruleEnabled(opts, 'R14') ? 0 : (e.frontageSpans?.length ?? 0) > 1
+        ? Math.max(...roadSetbackStretches(e, tallBuilding).map(s=>s.requiredM))
+        : roadSetback(e.widthM,e.centerlineDistM,tallBuilding);
     } else if (opts.blankWallEdges.includes(i)) {
       d = ruleEnabled(opts, 'R22') ? (zTop <= r22.lowM ? r22.lowSetback : r22.highSetback) : 0;
     } else {
@@ -120,4 +142,33 @@ export function setbackFootprint(ring: Ring, d: number[]): Ring[][] {
   const zones = forbiddenZones(ring, d);
   if (zones.length === 0) return pathsToMulti([toPath(ring)]);
   return pathsToMulti(difference([toPath(ring)], union(zones)));
+}
+
+/** R14 variable-width edges keep their uniform minimum setback (mitred at plot
+ * corners) plus the extra inset on each measured interval, without extending
+ * the wide-road bracket along the neighbouring narrow stretch. */
+export function stretchStrip(ring: Ring, i: number, fromM: number, toM: number, d: number): Ring {
+  const a = ring[i], b = ring[(i + 1) % ring.length];
+  const length = Math.hypot(b[0]-a[0], b[1]-a[1]);
+  const u: XY = [(b[0]-a[0])/length,(b[1]-a[1])/length];
+  const normal: XY = [-u[1],u[0]];
+  const p = add(a,mul(u,fromM < 1e-6 ? -d : fromM)), q = add(a,mul(u,toM > length-1e-6 ? length+d : toM));
+  return [p,q,add(q,mul(normal,d)),add(p,mul(normal,d))];
+}
+
+export function setbackFootprintByStretch(ring: Ring, edges: EdgeRoad[], d: number[], regime: Regime, opts: SetbackOpts, tall: boolean): Ring[][] {
+  if (!ruleEnabled(opts,'R14')) return setbackFootprint(ring,d);
+  const base = [...d];
+  const extra: Paths64 = [];
+  for (let i=0;i<edges.length;i++) {
+    const e = edges[i], stretches = roadSetbackStretches(e,tall);
+    if (stretches.length < 2) continue;
+    const highMin = regime === 'highrise' && ruleEnabled(opts,'R23') ? RULES.R23.params.setbackM + Math.max(0,e.widthM!/2-e.centerlineDistM!) : 0;
+    const min = Math.max(highMin, Math.min(...stretches.map(s=>s.requiredM)));
+    if (min >= d[i] - 1e-9) continue;
+    base[i] = min;
+    for (const s of stretches) if (s.requiredM > min) extra.push(toPath(stretchStrip(ring,i,s.fromM,s.toM,s.requiredM)));
+  }
+  if (!extra.length) return setbackFootprint(ring,d);
+  return pathsToMulti(difference([toPath(ring)],union([...forbiddenZones(ring,base),...extra])));
 }

@@ -94,8 +94,8 @@ export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[],
 
 /**
  * An edge fronts a public road wherever its projected stretch lies within the
- * W/2 + 3 m band and 20° direction tolerance. Choose the nearest adjoining
- * stretch for the edge's setback road; retain all stretches for width gates.
+ * W/2 + 3 m band and 20° direction tolerance. Choose a deterministic representative road for the edge label; retain measured
+ * stretches for setbacks and width gates.
  * Public-road overrides win even without an automatic adjoining stretch.
  */
 export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<number, string | null> | undefined): EdgeInfo[] {
@@ -105,14 +105,14 @@ export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<
     const a = ring[i], b = ring[(i + 1) % n];
     const lengthM = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const marked = override && Object.prototype.hasOwnProperty.call(override, i) ? override[i] : undefined;
-    const spans = adjoiningSpans(a, b, lengthM, roads, marked);
-    const closest = spans.reduce<MeasuredSpan | null>((best, s) => !best || s.distanceM < best.distanceM ? s : best, null);
+    const spans = adjoiningSpans(a, b, lengthM, roads, marked).sort((a,b) => a.fromM - b.fromM || a.toM - b.toM || a.roadId.localeCompare(b.roadId));
+    const closest = spans.reduce<MeasuredSpan | null>((best, s) => !best || s.distanceM < best.distanceM - 1e-6 || (Math.abs(s.distanceM - best.distanceM) <= 1e-6 && s.roadId < best.roadId) ? s : best, null);
     const manual = marked != null ? roads.find(r => r.id === marked && !r.privateLane && r.line.length >= 2) : undefined;
     const roadId = manual?.id ?? closest?.roadId ?? null;
     const centerlineDistM = manual
       ? Math.min(nearestSegment(a, manual.line).d, nearestSegment(b, manual.line).d, nearestSegment([(a[0]+b[0])/2,(a[1]+b[1])/2], manual.line).d)
       : closest?.distanceM ?? null;
-    out.push({ index: i, lengthM, roadId, centerlineDistM, frontageSpans: spans.map(({ distanceM: _, ...span }) => span) });
+    out.push({ index: i, lengthM, roadId, centerlineDistM, frontageSpans: spans });
   }
   return out;
 }

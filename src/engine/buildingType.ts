@@ -80,14 +80,23 @@ export function averageUnitM2(mix: UnitMixEntry[]): number {
   return mix.reduce((a, e) => a + e.sizeM2 * e.sharePct, 0) / s;
 }
 
-/** Split `total` units by share, largest remainder (counts sum to total). */
-function splitByShare(total: number, mix: UnitMixEntry[]): number[] {
+/** Split a nominal total by share. Allocate the leftover units by largest
+ * remainder only if their net area fits; skip an oversized remainder rather
+ * than allocating imaginary net area or repeating an unbounded search. */
+function splitByShare(total: number, mix: UnitMixEntry[], net: number): number[] {
   const s = mix.reduce((a, e) => a + e.sharePct, 0);
   const exact = mix.map((e) => (total * e.sharePct) / s);
   const counts = exact.map(Math.floor);
   let left = total - counts.reduce((a, b) => a + b, 0);
   const order = exact.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-  for (const [, i] of order) { if (left <= 0) break; counts[i]++; left--; }
+  let remaining = net - counts.reduce((a,n,i)=>a+n*mix[i].sizeM2,0);
+  for (const [, i] of order) {
+    if (left <= 0) break;
+    if (mix[i].sizeM2 > remaining + 1e-9) continue;
+    counts[i]++;
+    remaining -= mix[i].sizeM2;
+    left--;
+  }
   return counts;
 }
 
@@ -100,8 +109,9 @@ export function countUnits(def: BuildingTypeDef, grossM2: number, mix: UnitMixEn
     const total = Math.floor(net / u.sizeM2 + 1e-9);
     return { total, bigUnits: u.sizeM2 >= RULES.R29.params.unitMinM2 ? total : 0, byEntry: [{ label: 'room', sizeM2: u.sizeM2, count: total }] };
   }
-  const total = Math.floor(net / averageUnitM2(mix) + 1e-9);
-  const counts = splitByShare(total, mix);
+  const nominal = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(net / averageUnitM2(mix) + 1e-9));
+  const counts = splitByShare(nominal, mix, net);
+  const total = counts.reduce((s,n)=>s+n,0);
   const byEntry = mix.map((e, i) => ({ label: e.label, sizeM2: e.sizeM2, count: counts[i] }));
   return { total, bigUnits: byEntry.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((a, e) => a + e.count, 0), byEntry };
 }
@@ -147,7 +157,7 @@ export function parkingRuleText(def: BuildingTypeDef): string {
 export function parkingText(kind: ParkingKind, note?: string): string {
   switch (kind) {
     case 'units-or-area':
-      return `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`;
+      return `Above ${RULES.R29.params.appliesAboveM2.toLocaleString("en-US")} m² gross GFA: max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉); at or below that threshold, exempt`;
     case 'rooms-or-area': {
       const p = RULES.R35.params;
       return `${p.firstSpaces} for the first ${p.firstRooms} rooms, +1 per ${p.perRoomsLow} rooms to ${p.midRooms}, +1 per ${p.perRoomsHigh} above; at least ⌈GFA ÷ ${p.m2PerSpace}⌉ above ${p.largeAboveM2.toLocaleString('en-US')} m²`;

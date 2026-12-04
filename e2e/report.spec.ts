@@ -91,7 +91,15 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   await expect(vol).toContainText(`${n0(result.envelopes!.highrise.volumeM3)} m³`);
   await expect(vol).toContainText(n0(result.totals!.gfaCapM2));
 
-  // Both schemes side by side, numbers from the result; floor schedules add up to the GFA.
+  // Passing alternatives are side by side, failed tower is in a separate counterfactual section.
+  await expect(page.getByTestId('report-conditional-tower')).toContainText('What a 10 m road would allow');
+  await expect(page.getByTestId('report-conditional-tower')).toContainText('Recomputed with Soi Phrom Chit at 10 m ROW');
+  await expect(page.getByTestId('report-scheme-C')).toBeVisible();
+  await expect(page.getByTestId('report-rules')).toContainText('Gold volume unchanged');
+  await expect(page.getByTestId('report-rules')).toContainText('Parking geometry (not checked)');
+  await expect(page.getByTestId('report-rules')).toContainText('fire stairs (not checked)');
+  await expect(page.getByTestId('report-rules').locator('a[href="https://download.asa.or.th/03media/04law/cpa/mr56-bma.pdf"]').first()).toBeVisible();
+  // Numbers from the result; floor schedules add up to the GFA.
   for (const d of result.designs) {
     const s = page.getByTestId(`report-scheme-${d.id}`);
     await expect(s.getByTestId('report-gfa')).toHaveText(n0(d.gfaM2));

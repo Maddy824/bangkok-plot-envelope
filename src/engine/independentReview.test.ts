@@ -356,3 +356,151 @@ describe('third review', () => {
     expect(check(res, 'R29', 'A').required).not.toContain('max(');
   });
 });
+
+describe('audit', () => {
+  it('1 equal opposite roads use the nearest plane, not a wider-road exemption', () => {
+    const roads = [road(10), road(10,45,'north')];
+    for (const order of [roads, [...roads].reverse()]) {
+      const r = computeSite(input(rect(40,40), order));
+      expect(r.envelopes!.highrise.maxHeightM).toBeCloseTo(60,3);
+      expect(r.envelopes!.highrise.volumeM3).toBeCloseTo(36064,0);
+      expect(scheme(r,'B').heightM).toBeLessThanOrEqual(60);
+    }
+  });
+  it('1 equal corner roads are order independent and both constrain B', () => {
+    const roads = [road(10),road(10,-5,'west',[[-5,-200],[-5,300]])];
+    const a = computeSite(input(rect(30,40),roads));
+    const b = computeSite(input(rect(30,40),[...roads].reverse()));
+    expect(scheme(a,'B').gfaM2).toBeCloseTo(scheme(b,'B').gfaM2,6);
+    expect(a.envelopes!.highrise.volumeM3).toBeCloseTo(b.envelopes!.highrise.volumeM3,6);
+    const x = Math.min(...a.plotLocal.map(p=>p[0])), y = Math.min(...a.plotLocal.map(p=>p[1]));
+    for (const f of scheme(a,'B').floors) for (const poly of f.polygons) for (const p of poly[0]) {
+      expect(f.zTop+1.5).toBeLessThanOrEqual(2*Math.min(p[0]-x+10,p[1]-y+10)+0.002);
+    }
+    expect(a.rules.find(r=>r.id==='R18')!.value).toBe('Nearest road governs per point');
+  });
+  it('2 R14 applies the actual wide stretch, in either input order', async () => {
+    const { intersect, multiToPaths, toPath, pathsToMulti, multiArea } = await import('./clip');
+    const roads = [road(10,-7.5,'left',[[-200,-7.5],[20,-7.5]]),road(15,-7.5,'right',[[20,-7.5],[300,-7.5]])];
+    const runs = [roads,[...roads].reverse()].map(rs=>computeSite(input(rect(40,40),rs)));
+    for (const r of runs) {
+      const x = Math.min(...r.plotLocal.map(p=>p[0])), y = Math.min(...r.plotLocal.map(p=>p[1]));
+      const prohibited = toPath([[x+20,y],[x+40,y],[x+40,y+1.499],[x+20,y+1.499]]);
+      const allowedNarrow = toPath([[x+5,y],[x+15,y],[x+15,y+1.499],[x+5,y+1.499]]);
+      const upperTier = r.envelopes!.lowrise.tiers.at(-1)!;
+      expect(multiArea(pathsToMulti(intersect(multiToPaths(upperTier.polygons),[allowedNarrow])))).toBeCloseTo(14.99,1);
+      const a = scheme(r,'A');
+      expect(a.floors.length).toBeGreaterThan(2);
+      for (const f of a.floors) expect(multiArea(pathsToMulti(intersect(multiToPaths(f.polygons),[prohibited])))).toBeLessThan(0.01);
+      expect(check(r,'R14','A').required).toContain('1.50 m');
+    }
+    expect(scheme(runs[0],'A').gfaM2).toBeCloseTo(scheme(runs[1],'A').gfaM2,6);
+  });
+  it('3 R25 cannot pass a fire lane through a 4 m flag-lot neck', () => {
+    const plot: XY[] = [[12,0],[28,0],[28,8],[22,8],[22,25],[40,25],[40,65],[0,65],[0,25],[18,25],[18,8],[12,8]];
+    const r = computeSite(input(plot,[road(12),road(12,-6,'junction',[[300,-6],[300,-100]])]));
+    expect(check(r,'R24').status).toBe('pass');
+    expect(check(r,'R25').status).not.toBe('pass');
+    expect(check(r,'R25').actual).toMatch(/access|neck/i);
+    const wide = plot.map(([x,y]):XY=>[x===22?24:x===18?16:x,y]);
+    const connected = computeSite(input(wide,[road(12),road(12,-6,'junction',[[300,-6],[300,-100]])]));
+    expect(check(connected,'R25').status).toBe('pass');
+    const almost = plot.map(([x,y]):XY=>[x===22?22.9995:x===18?17.0005:x,y]);
+    expect(check(computeSite(input(almost,[road(12),road(12,-6,'junction',[[300,-6],[300,-100]])])),'R25').status).not.toBe('pass');
+  });
+  it('4 integer unit allocation fits the actual net residential area', () => {
+    const i = input(rect(50,20),[road(6)]);
+    i.options.unitMix = [{label:'studio',sizeM2:25,sharePct:65},{label:'three-bed',sizeM2:125,sharePct:35}];
+    const a = scheme(computeSite(i),'A');
+    const net = a.floors.filter(f=>f.use==='residential').reduce((s,f)=>s+f.areaM2,0)*0.75;
+    expect(a.unitBreakdown!.reduce((s,u)=>s+u.count*u.sizeM2,0)).toBeLessThanOrEqual(net+1e-6);
+    expect(a.unitBreakdown!.reduce((s,u)=>s+u.count,0)).toBe(a.units);
+  });
+  it('5 on-screen whole-m² floor rows reconcile to headline GFA', async () => {
+    const { vi } = await import('vitest');
+    vi.stubGlobal('window',{location:{search:''}});
+    try {
+      const { createElement } = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { SchemeDetail } = await import('../ui/sections');
+      const a = scheme(computeSite(input(rect(30,40),[road(9.5)])),'A');
+      const html = renderToStaticMarkup(createElement(SchemeDetail,{d:a,plotArea:1200}));
+      const body = html.match(/<tbody>(.*?)<\/tbody>/s)![1];
+      const rows = [...body.matchAll(/<td class="r">([\d,]+) m²<\/td>/g)].map(m=>Number(m[1].replaceAll(',','')));
+      expect(rows).toHaveLength(a.floors.length);
+      expect(rows.reduce((s,n)=>s+n,0)).toBe(Math.round(a.gfaM2));
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('6 assumptions respect the R29 small-condo exemption', () => {
+    const r = computeSite(input(rect(50,24),[road(10)]));
+    expect(scheme(r,'B').parkingRequired).toBe(0);
+    expect(r.assumptions!.find(a=>a.id==='unit-mix')!.ifWrong).toMatch(/0 spaces|exempt/i);
+  });
+});
+
+describe('audit legal alternatives', () => {
+  it('the actual example yields two distinct feasible low-rise schemes and the conditional tower within 40 ms', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { EXAMPLE_PLOT } = await import('../ui/format');
+    const { findRoads, zoneShares, roadNetworkFor, nearWaterways, nearestStation } = await import('../data/site');
+    const load = (name: string) => JSON.parse(readFileSync(new URL('../../public/data/'+name,import.meta.url),'utf8'));
+    const roads = load('roads.geojson'), nearby = findRoads(EXAMPLE_PLOT,roads);
+    const i: SiteInput = {
+      ...input(rect(40,40),[]), plot: EXAMPLE_PLOT,
+      zoneOverlaps: zoneShares(EXAMPLE_PLOT,load('zones.geojson')),
+      roadNetwork: roadNetworkFor(roads,nearby),
+      roads: nearby.map(r=>({id:r.id,name:r.name_en||r.name,centerline:r.centerline,widthM:r.width,widthSource:r.wsrc,osmClass:r.cls,registered:r.wsrc==='bma'})),
+      waterways: nearWaterways(EXAMPLE_PLOT,load('waterways.geojson')).inputs,
+    };
+    i.options.stationDistanceM = nearestStation(EXAMPLE_PLOT,load('stations.geojson'))?.distM ?? null;
+    const r = computeSite(i);
+    const legal = r.designs.filter(d=>d.feasible);
+    expect(legal.map(d=>d.id)).toEqual(['A','C']);
+    const [a,c] = legal;
+    expect(c.isHighRise).toBe(false);
+    expect(c.openLandM2).toBeGreaterThan(a.openLandM2+0.2*a.footprintM2);
+    expect(c.units).toBeGreaterThan(0);
+    expect(c.gfaM2).toBeCloseTo(c.floors.reduce((s,f)=>s+f.areaM2,0),6);
+    expect(c.checks.some(x=>x.ruleId==='R29')).toBe(true);
+    expect(check(r,'R24').status).toBe('fail');
+    computeSite(i);
+    const ms = Array.from({length:5},()=>{const t=performance.now();computeSite(i);return performance.now()-t;}).sort((a,b)=>a-b)[2];
+    console.log('Audit example median:',ms.toFixed(2),'ms',r.designs.map(d=>({id:d.id,gfa:d.gfaM2,far:d.far,units:d.units,parking:[d.parkingProvided,d.parkingRequired],height:d.heightM,floors:d.floors.length,footprint:d.footprintM2,feasible:d.feasible})));
+    expect(ms).toBeLessThan(process.env.CI ? 200 : 40);
+    const wide = computeSite({...i,roads:i.roads.map(r=>r.name==='Soi Phrom Chit'?{...r,widthM:10}:r)});
+    expect(scheme(wide,'B').feasible).toBe(true);
+    expect(wide.designs.map(d=>d.id)).toEqual(['A','B']);
+    expect(r.towerScenario?.widthM).toBe(10);
+    expect(r.towerScenario?.gfaM2).toBeCloseTo(scheme(wide,'B').gfaM2,6);
+    expect(r.towerScenario?.checks).toEqual(scheme(wide,'B').checks);
+    const wider = computeSite({...i,roads:i.roads.map(r=>r.name==='Soi Phrom Chit'?{...r,widthM:10.5}:r)});
+    console.log('Audit trial at 10 / 10.5 m:',scheme(wide,'B').gfaM2,scheme(wider,'B').gfaM2, '10 m top:',scheme(wide,'B').heightM, 'road statuses:',scheme(wide,'B').checks.filter(c=>['R23','R24','R25'].includes(c.ruleId)).map(c=>[c.ruleId,c.status]));
+    const { encodeHash, readHash } = await import('../ui/hash');
+    const hash = encodeHash({plot:EXAMPLE_PLOT,buildingType:'condo',widthOverrides:{},disabledRules:[],farBonusPct:0,design:'C',regime:'lowrise',unitMix:null});
+    expect(readHash(hash).saved.design).toBe('C');
+  });
+  it('a legal tower keeps A and B only', () => {
+    const r = computeSite(input(rect(30,40),[road(12),road(12,-6,'junction',[[300,-6],[300,-100]])]));
+    expect(r.designs.map(d=>d.id)).toEqual(['A','B']);
+    expect(scheme(r,'B').feasible).toBe(true);
+  });
+});
+
+describe('audit rule transparency', () => {
+  it('numeric rule toggles leave the two gold solids unchanged', () => {
+    const i = input(rect(30,40),[road(31)]);
+    const a = computeSite(i).envelopes;
+    for (const rule of ['R3','R5','R13','R15','R24','R26','R29']) {
+      expect(computeSite({...i,options:{...i.options,disabledRules:[rule]}}).envelopes).toEqual(a);
+    }
+    expect(computeSite({...i,options:{...i.options,farBonusPct:20}}).envelopes).toEqual(a);
+  });
+  it('lists R27 separately and separates unchecked parking geometry and stairs from roof geometry', () => {
+    const i = input(rect(30,40),[road(31)]);
+    const r = computeSite({...i,waterways:[]});
+    expect(check(r,'R27','A').status).toBe('pass');
+    expect(check(r,'R30','A').actual).toContain('Not checked');
+    expect(scheme(r,'B').checks.find(c=>c.ruleId==='R32'&&c.label.includes('stairs'))?.actual).toContain('Not checked');
+    expect(check(computeSite(i),'R27','A').status).toBe('warn');
+  });
+});

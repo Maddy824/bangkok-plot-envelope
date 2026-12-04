@@ -1,3 +1,7 @@
+import { RuleIdLink, RuleSource } from './RuleSource';
+import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE } from './schemeOptions';
+import { NUMERIC_RULE_LIMITS } from '../engine/rules';
+import { roundedGroupAreas } from './report/model';
 import { parseCoordinates } from './coordinates';
 import { useMemo, useState, type ReactNode } from 'react';
 import { type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
@@ -591,10 +595,10 @@ export function RulesSection() {
   });
   const t = result?.totals;
   const noWaterData = !!data && !data.waterways;
-  const rules = (result?.rules ?? []).map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not handled: no waterway data here', applies: false } : r));
+  const rules = (result?.rules ?? []).map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not checked: no waterway data here', applies: true } : r));
   const shown = all ? rules : rules.filter((r) => r.applies || !r.enabled);
   return (
-    <Section id="rules" title="What the rules allow" lead="The limits ย.10 puts on this plot before anything is designed. Untick a rule to see what it costs; point at it to see where it shapes the volume.">
+    <Section id="rules" title="What the rules allow" lead="The limits ย.10 puts on this plot before anything is designed. Untick a modelled rule to see what it costs. Geometric rules shape the gold volume; numeric and eligibility rules constrain the schemes.">
       {!result ? (
         <Empty>Outline a plot to see the rules that apply to it.</Empty>
       ) : (
@@ -638,7 +642,7 @@ export function RulesSection() {
                   </button>
                 }
               >
-                Every rule checked
+                Rules and checks
               </SubHead>
               <ul className="divide-y divide-[var(--c-line)] border-y border-[var(--c-line)]" data-testid="rules-list">
                 {shown.map((r) => (
@@ -658,6 +662,7 @@ export function RulesSection() {
                       data-testid={`rule-toggle-${r.id}`}
                       aria-label={`Apply ${r.title}`}
                       checked={r.enabled}
+                      disabled={r.id === 'R30' || r.id === 'R28'}
                       onChange={() => toggleRule(r.id)}
                       onFocus={() => setHoverRule(r.id)}
                       onBlur={() => setHoverRule(null)}
@@ -672,8 +677,9 @@ export function RulesSection() {
                         {r.value}
                         {!r.enabled && <span className="ml-1.5 font-medium text-[var(--c-accent)]">switched off</span>}
                       </div>
+                      {NUMERIC_RULE_LIMITS[r.id] && <p className="text-[12px] text-[var(--c-muted)]">Gold volume unchanged. {NUMERIC_RULE_LIMITS[r.id]}</p>}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--c-muted)]" title={CONFIDENCE[r.confidence]}>
-                        <span>{r.clause}</span>
+                        <span><RuleSource clause={r.clause} /></span>
                         <span aria-hidden>·</span>
                         <span>{r.confidence === 'H' ? 'read in the source' : r.confidence === 'M' ? 'our reading of the clause' : 'assumption, confirm with the district'}</span>
                       </div>
@@ -786,7 +792,7 @@ export function VolumeSection() {
     <Section
       id="volume"
       title="Buildable volume"
-      lead="Setbacks at ground level and the slope up from the road, drawn in marigold on the map. Under 23 m the side setbacks are 2–3 m; from 23 m every part of the building, podium included, keeps 6 m from every boundary."
+      lead="Setbacks at ground level and the slope up from the road, drawn in marigold on the map. Below 23 m roof deck and below 10,000 m² gross GFA, the side setbacks are 2–3 m. At either threshold, every part of the building, podium included, keeps 6 m from every boundary."
     >
       {!envs ? (
         <Empty>{result ? 'The volume appears once the problems at the top of the panel are fixed.' : 'Outline a plot to see its buildable volume.'}</Empty>
@@ -794,10 +800,10 @@ export function VolumeSection() {
         <div className="space-y-5">
           <div className="seg" role="group" aria-label="Volume shown on the map">
             <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')}>
-              Under 23 m
+              Low-rise / below 10,000 m²
             </button>
             <button aria-pressed={regime === 'highrise'} onClick={() => setRegime('highrise')}>
-              High-rise, 23 m and over
+              High-rise / extra-large
             </button>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -812,12 +818,12 @@ export function VolumeSection() {
                   className="card px-3.5 py-3 text-left"
                   style={on ? { borderColor: 'var(--c-volume)', boxShadow: 'inset 0 0 0 1px var(--c-volume)', background: 'var(--c-volume-soft)' } : undefined}
                 >
-                  <span className="block text-[14px] font-semibold">{k === 'lowrise' ? 'Under 23 m' : 'High-rise'}</span>
+                  <span className="block text-[14px] font-semibold">{k === 'lowrise' ? 'Low-rise' : 'High-rise / extra-large'}</span>
                   {e.empty ? (
                     <span className="mt-1 block text-[12.5px] text-[var(--c-fail)]">{e.emptyReason ?? 'Nothing is left after the setbacks.'}</span>
                   ) : (
                     <span className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-[12.5px]">
-                      <span className="text-[var(--c-muted)]">Height limit</span>
+                      <span className="text-[var(--c-muted)]">Modelled envelope top</span>
                       <span className="num text-right font-medium">{m(e.maxHeightM)}</span>
                       <span className="text-[var(--c-muted)]">Volume</span>
                       <span className="num text-right font-medium">{n0(e.volumeM3)} m³</span>
@@ -835,6 +841,7 @@ export function VolumeSection() {
               );
             })}
           </div>
+          <p className="text-[12.5px] text-[var(--c-muted)]">The top shown may be a fixed massing/display cutoff, not a legal height limit. The high-rise envelope also applies to extra-large buildings.</p>
           <Legend />
         </div>
       )}
@@ -963,18 +970,29 @@ export function SchemesSection() {
   const farCap = result?.totals?.farCap ?? 0;
   const maxH = Math.max(24, ...designs.map((d) => heightsOf(d).topM));
   const d = designs.find((x) => x.id === selected) ?? designs[0];
+  const rejectedTower = designs.find(x=>x.id==='B' && !x.feasible);
+  const options = designs.filter(x=>x !== rejectedTower);
 
   return (
-    <Section id="schemes" title="Two schemes" lead="Two ways to fill the volume: stay under the 23 m high-rise line, or go tall on a podium. Pick one to draw it on the map.">
+    <Section id="schemes" title="Design options" lead="Compare concepts with their own rule checks and floor tables. Passing the modelled checks does not establish a building permit. Pick one to draw it on the map.">
       {designs.length === 0 ? (
         <Empty>{result ? 'No scheme fits yet. The note at the top of the panel says why.' : 'Outline a plot to generate schemes.'}</Empty>
       ) : (
         <div className="space-y-8">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {designs.map((x) => (
+          <div data-testid="design-options">
+            <SubHead>{options.every(x=>x.feasible) ? 'Options with no failed checks' : 'Design concepts'}</SubHead>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {options.map((x) => (
               <SchemeCard key={x.id} d={x} on={x.id === d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={() => setDesign(x.id)} />
             ))}
+            </div>
           </div>
+          {rejectedTower && <section className="border-t border-[var(--c-line)] pt-5" data-testid="conditional-tower">
+            <SubHead>{towerScenarioTitle(result?.towerScenario)}</SubHead>
+            <p className="mb-3 text-[12.5px] text-[var(--c-muted)]">{towerScenarioSummary(result?.towerScenario)}</p>
+            <p className="text-[12px]">{TOWER_SCENARIO_NOTE}</p>
+            <SchemeCard d={rejectedTower} on={rejectedTower.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(rejectedTower.id)} />
+          </section>}
           {d && <SchemeDetail d={d} plotArea={area} />}
         </div>
       )}
@@ -1044,7 +1062,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
       )}
       {d.variant && (
         <p className="mt-2 text-[12px] text-[var(--c-muted)]" data-testid="variant">
-          Best of {d.variantsTried ? n0(d.variantsTried) : 'several'} layouts tried: {d.variant}
+          {d.id === 'C' ? 'Garden alternative: ' : `Best of ${d.variantsTried ? n0(d.variantsTried) : 'several'} layouts tried: `}{d.variant}
         </p>
       )}
 
@@ -1057,8 +1075,9 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
   );
 }
 
-function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
+export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
   const total = d.floors.reduce((s, f) => s + f.areaM2, 0);
+  const rounded = roundedGroupAreas(d.floors.map(f => ({ total: f.areaM2 })));
   return (
     <div className="space-y-8">
       <div>
@@ -1077,7 +1096,7 @@ function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
                 <div className="num mt-0.5 grid grid-cols-[auto_1fr] gap-x-2 text-[12.5px] text-[var(--c-ink-2)]">
                   <span className="text-[var(--c-muted)]">Rule</span>
                   <span>
-                    {c.required} <span className="text-[var(--c-muted)]">({c.ruleId})</span>
+                    {c.required} <span className="text-[var(--c-muted)]">(<RuleIdLink id={c.ruleId} />)</span>
                   </span>
                   <span className="text-[var(--c-muted)]">Scheme</span>
                   <span style={{ color: c.status === 'pass' ? undefined : STATUS_COLOUR[c.status] }}>{c.actual}</span>
@@ -1119,7 +1138,7 @@ function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
                   <td className="r">
                     {n1(f.zBottom)}–{n1(f.zTop)} m
                   </td>
-                  <td className="r">{m2(f.areaM2)}</td>
+                  <td className="r">{m2(rounded[f.index])}</td>
                 </tr>
               ))}
             </tbody>
@@ -1135,6 +1154,7 @@ function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
             </tfoot>
           </table>
         </div>
+        <p className="mt-1 text-[12px] text-[var(--c-muted)]">Whole-m² floor areas reconciled to total GFA.</p>
         {Math.abs(total - d.gfaM2) > 0.5 && <p className="mt-1 text-[12px] text-[var(--c-fail)]">Floor areas add up to {m2(total)} but the scheme reports {m2(d.gfaM2)}.</p>}
       </div>
     </div>

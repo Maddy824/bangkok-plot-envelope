@@ -6,7 +6,8 @@ import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState, DesignId, Regime } from '../store';
 import { checkLabel, checkShare, checkSize, MAX_ROWS } from './assumptions/unitMix';
 
-type Saved = Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>;
+type HashState = Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>;
+type Saved = Partial<HashState>;
 
 const isBuildingType = (t: string) => Object.prototype.hasOwnProperty.call(BUILDING_TYPES, t);
 
@@ -35,7 +36,7 @@ export function decodeUnitMix(raw: string): { mix: UnitMixEntry[] } | { problem:
   return { mix };
 }
 
-export function encodeHash(s: AppState): string {
+export function encodeHash(s: HashState): string {
   const parts: string[] = [];
   // Number-to-string preserves the exact binary coordinates on parse; fixed decimal
   // rounding can move a boundary across the engine's millimetre tolerance.
@@ -119,7 +120,7 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   const b = Number(params.get('b'));
   if (Number.isFinite(b) && b > 0) out.farBonusPct = Math.min(20, b);
   const d = params.get('d');
-  if (d === 'A' || d === 'B') out.design = d as DesignId;
+  if (d === 'A' || d === 'B' || d === 'C') out.design = d as DesignId;
   const r = params.get('r');
   if (r === 'lowrise' || r === 'highrise') out.regime = r as Regime;
   if (more.length) problem = [problem, ...more].filter(Boolean).join(' ');

@@ -79,7 +79,7 @@ function MixEditor({ noun }: { noun: string }) {
         <span className="text-[12px] text-[var(--c-muted)]">{preset === 'default' ? 'Default, an assumption' : preset ? 'Preset' : 'Your mix'}</span>
       </div>
       <p className="mb-3 text-[12.5px] leading-relaxed text-[var(--c-muted)]">
-        Sizes are net per unit. Units of {BIG} m² or more need a parking space each (R29), so the mix moves the parking, and parking floors count in floor area (R13).
+        Sizes are net per unit. For condos above 2,000 m² gross GFA, R29 requires the greater of one space per unit ≥ {BIG} m² and one per {PER} m² GFA (rounded up). Condos at or below 2,000 m² are exempt. Parking always counts in gross GFA and normally in FAR (R13).
       </p>
       <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Unit mix presets">
         {UNIT_MIX_PRESETS.map((p) => (
@@ -213,7 +213,7 @@ function OutcomeRow({ d, rooms }: { d: Design; rooms?: boolean }) {
   const byArea = Math.ceil(d.gfaM2 / PER);
   const why =
     d.parkingRequired === 0
-      ? 'none required'
+      ? !rooms && d.gfaM2 <= RULES.R29.params.appliesAboveM2 ? 'R29 exemption (≤ 2,000 m²)' : 'none required'
       : rooms
         ? d.parkingRequired > byArea
           ? 'set by the room count (R35)'
@@ -225,7 +225,7 @@ function OutcomeRow({ d, rooms }: { d: Design; rooms?: boolean }) {
     <tr data-testid={`mix-outcome-${d.id}`} data-parking={d.parkingRequired} data-units={d.units}>
       <td>
         <span className="font-medium">{d.id}</span>
-        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.isHighRise ? 'Tower' : 'Mid-rise'}</span>
+        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.id === 'C' ? 'Garden low-rise' : d.id === 'B' ? (d.feasible ? 'Tower' : 'Conditional tower') : 'Mid-rise'}</span>
       </td>
       <td className="r">{n0(d.units)}</td>
       {!rooms && <td className="r">{n0(big)}</td>}

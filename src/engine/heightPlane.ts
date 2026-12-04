@@ -81,9 +81,9 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
     }
     return { roadId: r.id, widthM: r.widthM, nx, ny, s0: -(nx * q[0] + ny * q[1]), dirX, dirY, frontage };
   };
-  for (const r of roads) {
+  for (const r of [...roads].sort((a,b) => a.id.localeCompare(b.id))) {
     if (r.line.length < 2 || r.privateLane) continue;
-    const fr = edges.filter((e) => e.roadId === r.id);
+    const fr = edges.filter((e) => e.roadId === r.id || e.frontageSpans?.some(s => s.roadId === r.id));
     if (fr.length) {
       const e = fr.reduce((a, b) => (b.lengthM > a.lengthM ? b : a));
       const a = ring[e.index];
@@ -169,6 +169,8 @@ function widerFronted(ring: Ring, front: Plane[], opts: { disabledRules: string[
   if (front.length < 2 || !ruleEnabled(opts, 'R18')) return null;
   const p18 = RULES.R18.params;
   const wide = front.reduce((a, b) => (b.widthM > a.widthM ? b : a));
+  // A wider-road exemption requires a strictly wider road.
+  if (front.some(p => p !== wide && p.widthM === wide.widthM)) return null;
   const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length;
   const cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
   for (const o of front) {
