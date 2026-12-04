@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // Irregular ~2,450 m² plot on the north side of Soi Phrom Chit, zone ย.10-4 (same as the in-app example).
+// Soi Phrom Chit has a BMA register width (9.5 m).
 const PLOT: [number, number][] = [
   [100.5706, 13.737068],
   [100.5711, 13.737034],
@@ -10,27 +11,54 @@ const PLOT: [number, number][] = [
   [100.57064, 13.73733],
 ];
 
+// ~1,860 m² rectangle on the east side of Soi Phrom Si 2, whose width is a class default (8 m guess).
+const GUESSED_ROAD_PLOT: [number, number][] = [
+  [100.574105, 13.7369],
+  [100.574475, 13.7369],
+  [100.574475, 13.73732],
+  [100.574105, 13.73732],
+];
+
 // E2E_QUERY='?mock' runs against the dev-only preview result while the engine is pending.
 const QUERY = process.env.E2E_QUERY ?? '';
 
-async function openWithPlot(page: Page) {
+async function openApp(page: Page) {
   await page.goto('/' + QUERY);
   await page.waitForFunction(() => document.body.dataset.mapReady === '1', null, { timeout: 60_000 });
   // Site data must be in so the zone and roads are found.
   await page.waitForFunction(() => !!document.body.dataset.siteData, null, { timeout: 30_000 });
-  await page.evaluate((p) => window.__app.setPlot(p), PLOT);
-  await page.waitForFunction(() => Number(document.body.dataset.envelopeVersion ?? 0) >= 1, null, { timeout: 30_000 });
+}
+
+async function setPlot(page: Page, plot: [number, number][]) {
+  const v = Number(await page.evaluate(() => document.body.dataset.envelopeVersion ?? 0));
+  await page.evaluate((p) => window.__app.setPlot(p), plot);
+  await page.waitForFunction((n) => Number(document.body.dataset.envelopeVersion ?? 0) > n, v, { timeout: 30_000 });
   // Let tiles settle for the screenshot.
   await page.waitForTimeout(1500);
 }
 
-test('desktop: plot to envelope, options and type switch', async ({ page }) => {
+test('desktop: first screen, plot to volume, limits, schemes and type switch', async ({ page }) => {
+  const problems: string[] = [];
+  // No React warnings or app errors in the console (basemap sprite warnings are the tile style's own).
+  page.on('console', (m) => {
+    const t = m.text();
+    if ((m.type() === 'error' && !/Failed to load resource/.test(t)) || (m.type() === 'warning' && /React|Warning: /.test(t))) problems.push(t);
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWithPlot(page);
+  await openApp(page);
 
+  // First screen: one clear action and an example.
+  await expect(page.getByTestId('welcome')).toBeVisible();
+  await expect(page.getByTestId('cta-draw')).toHaveText('Draw your plot');
+  await expect(page.getByTestId('cta-example')).toBeVisible();
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: 'docs/screens/first-screen.png' });
+
+  await setPlot(page, PLOT);
   await expect(page.getByTestId('panel')).toBeVisible();
   await expect(page.getByTestId('zone-chip')).toContainText('ย.10');
   await expect(page.getByTestId('road-row').first()).toBeVisible();
+  await expect(page.getByTestId('road-row').first()).toHaveAttribute('data-width-source', 'bma');
 
   const result = await page.evaluate(() => window.__app.getResult());
   expect(result?.ok).toBe(true);
@@ -40,12 +68,24 @@ test('desktop: plot to envelope, options and type switch', async ({ page }) => {
   await expect(page.getByTestId('design-tab-A')).toBeVisible();
   await expect(page.getByTestId('design-tab-B')).toBeVisible();
   expect(await page.getByTestId('check-row').count()).toBeGreaterThan(3);
+  // Roof deck and top are reported separately, each with what it is tested against.
+  await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('Roof deck');
+  await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('R19');
+  await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('R17');
 
-  // The floor table total equals the option's GFA.
+  // The floor table total equals the scheme's GFA.
   const gfa = result!.designs[0].gfaM2;
   await expect(page.getByTestId('gfa-total')).toContainText(Math.round(gfa).toLocaleString('en-US'));
 
   await page.screenshot({ path: 'docs/screens/desktop-overview.png' });
+
+  // What limits this plot: computed lazily, then a ranked list.
+  await page.getByTestId('limits').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('limits-loading')).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId('limit-row').first()).toBeVisible();
+  await page.getByTestId('limits').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'docs/screens/desktop-limits.png' });
 
   // Building type switch changes the result.
   const before = JSON.stringify(result!.designs.map((d) => [d.gfaM2, d.units, d.checks.map((c) => c.status)]));
@@ -56,18 +96,33 @@ test('desktop: plot to envelope, options and type switch', async ({ page }) => {
   expect(JSON.stringify(after!.designs.map((d) => [d.gfaM2, d.units, d.checks.map((c) => c.status)]))).not.toBe(before);
   await page.getByTestId('building-type').getByRole('button', { name: 'Condominium' }).click();
 
-  // Option B, scrolled into view.
+  // Scheme B, scrolled into view.
   await page.getByTestId('design-tab-B').click();
   await expect(page.getByTestId('design-tab-B')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('floor-table').scrollIntoViewIfNeeded();
-  await page.locator('#options').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.locator('#schemes').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(1200);
   await page.screenshot({ path: 'docs/screens/desktop-design-b.png' });
+
+  expect(problems, problems.join('\n')).toEqual([]);
+});
+
+test('desktop: a guessed road width is flagged with its sensitivity', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApp(page);
+  await setPlot(page, GUESSED_ROAD_PLOT);
+  const guess = page.getByTestId('width-guess');
+  await expect(guess).toBeVisible();
+  await expect(guess).toContainText('Width is a guess from the road type');
+  await expect(guess.getByTestId('width-sens')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('road-row').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: 'docs/screens/road-width.png' });
 });
 
 test('mobile: map and bottom sheet', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openWithPlot(page);
+  await openApp(page);
+  await setPlot(page, PLOT);
   await expect(page.getByTestId('panel')).toBeVisible();
   await expect(page.getByTestId('zone-chip')).toBeVisible();
   await page.screenshot({ path: 'docs/screens/mobile-overview.png' });

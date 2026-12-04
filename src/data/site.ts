@@ -1,6 +1,7 @@
 // Derives the engine inputs that come from site data: zone, nearby roads,
 // distance to transit, and which context buildings sit on the plot.
-import type { LngLat } from '../engine';
+import type { LngLat, Ring, WaterwayInput, WaterwayKind } from '../engine';
+import { intersect, multiArea, multiToPaths, pathsToMulti, union } from '../engine/clip';
 import {
   bboxIntersects,
   bboxOf,
@@ -14,7 +15,7 @@ import {
   ringsOverlap,
   type XY,
 } from './geo';
-import type { BuildingFC, RoadFC, RoadProps, StationFC, ZoneFC } from './load';
+import type { BuildingFC, RoadFC, RoadProps, StationFC, WaterwayFC, ZoneFC } from './load';
 
 export interface ZoneHit {
   code: string;
@@ -101,4 +102,92 @@ export function buildingsOnPlot(plot: LngLat[], buildings: BuildingFC | null, ma
     }
   }
   return ids;
+}
+
+/* ---------------- Zone overlaps ---------------- */
+
+export interface ZoneShare {
+  code: string;
+  zone: string;
+  colour: string;
+  sharePct: number;
+}
+
+/** Share of the plot's area inside each zone polygon (Clipper2, local metres). Sorted largest first. */
+export function zoneShares(plot: LngLat[], zones: ZoneFC | null): ZoneShare[] {
+  if (!zones || plot.length < 3) return [];
+  const proj = makeProjector(centroidLngLat(plot));
+  const plotMulti: Ring[][] = [[plot.map(proj)]];
+  const plotArea = multiArea(pathsToMulti(union(multiToPaths(plotMulti)), 0));
+  if (!(plotArea > 0)) return [];
+  const box = bboxOf(plot);
+  const byCode = new Map<string, ZoneShare>();
+  for (const f of zones.features) {
+    const polys = (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates) as LngLat[][][];
+    const near = polys.filter((p) => bboxIntersects(bboxOf(p[0]), box));
+    if (!near.length) continue;
+    const zoneMulti: Ring[][] = near.map((poly) => poly.map((r) => r.map(proj)));
+    const a = multiArea(pathsToMulti(intersect(multiToPaths(plotMulti), union(multiToPaths(zoneMulti))), 0));
+    if (a <= 0.01) continue;
+    const prev = byCode.get(f.properties.code);
+    const pct = (a / plotArea) * 100;
+    if (prev) prev.sharePct += pct;
+    else byCode.set(f.properties.code, { code: f.properties.code, zone: f.properties.zone, colour: f.properties.colour, sharePct: pct });
+  }
+  return [...byCode.values()].map((z) => ({ ...z, sharePct: Math.min(100, z.sharePct) })).sort((a, b) => b.sharePct - a.sharePct);
+}
+
+/* ---------------- Waterways near the plot (R27) ---------------- */
+
+export const WATERWAY_SEARCH_M = 30;
+const LINE_KINDS: WaterwayKind[] = ['river', 'canal', 'drain', 'ditch', 'stream'];
+
+export interface NearWaterways {
+  inputs: WaterwayInput[];
+  covered: { id: string; name: string; kind: string; distM: number }[];
+  /** Name and distance for every input, for the panel. */
+  listed: { id: string; name: string; kind: string; widthM: number; widthSource: 'osm' | 'default'; distM: number }[];
+}
+
+export function nearWaterways(plot: LngLat[], water: WaterwayFC | null): NearWaterways {
+  const out: NearWaterways = { inputs: [], covered: [], listed: [] };
+  if (!water || plot.length < 3) return out;
+  const proj = makeProjector(centroidLngLat(plot));
+  const ring = plot.map(proj);
+  const box = expandBBoxDeg(bboxOf(plot), WATERWAY_SEARCH_M + 5);
+  for (const f of water.features) {
+    const g = f.geometry;
+    const p = f.properties;
+    const kind: WaterwayKind = (LINE_KINDS as string[]).includes(p.kind) ? (p.kind as WaterwayKind) : 'water';
+    const name = p.name || (kind === 'water' ? 'Unnamed water' : `Unnamed ${kind}`);
+    const parts: { line?: LngLat[]; polygon?: LngLat[] }[] = [];
+    if (g.type === 'LineString') parts.push({ line: g.coordinates as LngLat[] });
+    else if (g.type === 'Polygon') parts.push({ polygon: g.coordinates[0] as LngLat[] });
+    else if (g.type === 'MultiPolygon') for (const poly of g.coordinates) parts.push({ polygon: poly[0] as LngLat[] });
+    parts.forEach((part, k) => {
+      const coords = (part.line ?? part.polygon)!;
+      if (!coords?.length || !bboxIntersects(bboxOf(coords), box)) return;
+      const pts = coords.map(proj);
+      // Distance to the near edge: for lines subtract half the assumed width.
+      const raw = part.line ? polylineToRingDist(pts, ring) : ringsOverlap(pts, ring) ? 0 : polylineToRingDist([...pts, pts[0]], ring);
+      const distM = Math.max(0, part.line ? raw - (p.width || 0) / 2 : raw);
+      if (distM > WATERWAY_SEARCH_M) return;
+      const id = parts.length > 1 ? `${p.id}#${k}` : p.id;
+      if (p.covered) {
+        if (!out.covered.some((c) => c.id === p.id)) out.covered.push({ id: p.id, name, kind: p.kind, distM });
+        return;
+      }
+      out.inputs.push({
+        id,
+        name,
+        kind,
+        ...(part.line ? { line: coords } : { polygon: coords }),
+        widthM: part.line ? p.width || 0 : 0,
+        widthSource: p.wsrc === 'osm' ? 'osm' : 'default',
+      });
+      out.listed.push({ id, name, kind: p.kind, widthM: part.line ? p.width || 0 : 0, widthSource: p.wsrc === 'osm' ? 'osm' : 'default', distM });
+    });
+  }
+  out.listed.sort((a, b) => a.distM - b.distM);
+  return out;
 }

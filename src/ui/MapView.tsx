@@ -45,7 +45,17 @@ export const mapCtl = {
   },
 };
 
-const PLOT_COLOUR = '#c8372d';
+const PLOT_COLOUR = '#d0156b';
+
+/** Current drawing mode, for the toolbar and the first-screen call to action. */
+export function useDrawMode(): DrawMode {
+  const [mode, setMode] = useState<DrawMode>(mapCtl.mode);
+  useEffect(() => {
+    mapCtl.listeners.add(setMode);
+    return () => void mapCtl.listeners.delete(setMode);
+  }, []);
+  return mode;
+}
 
 function webgl2Available(): boolean {
   try {
@@ -53,6 +63,13 @@ function webgl2Available(): boolean {
   } catch {
     return false;
   }
+}
+
+function padFor(map: MLMap) {
+  const c = map.getContainer();
+  const v = Math.round(Math.min(140, c.clientHeight * 0.18));
+  const h = Math.round(Math.min(120, c.clientWidth * 0.12));
+  return { top: v + 30, bottom: v, left: h, right: h };
 }
 
 const round = (p: number[]): LngLat => [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];
@@ -166,6 +183,35 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         return;
       }
       const beforeId = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      if (data.waterways && !map.getSource('water-src')) {
+        map.addSource('water-src', { type: 'geojson', data: data.waterways });
+        map.addLayer(
+          {
+            id: 'water-fill',
+            type: 'fill',
+            source: 'water-src',
+            filter: ['==', ['geometry-type'], 'Polygon'],
+            paint: { 'fill-color': '#2f7fc1', 'fill-opacity': ['case', ['==', ['get', 'covered'], true], 0.12, 0.35] },
+          },
+          beforeId,
+        );
+        map.addLayer(
+          {
+            id: 'water-line',
+            type: 'line',
+            source: 'water-src',
+            filter: ['==', ['geometry-type'], 'LineString'],
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#2f7fc1',
+              'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1.5, 19, ['max', 4, ['*', ['coalesce', ['get', 'width'], 3], 4]]],
+              'line-opacity': ['case', ['==', ['get', 'covered'], true], 0.3, 0.75],
+              'line-dasharray': ['case', ['==', ['get', 'covered'], true], ['literal', [1, 1.5]], ['literal', [1, 0]]],
+            },
+          },
+          beforeId,
+        );
+      }
       if (data.zones) {
         map.addSource('zones-src', { type: 'geojson', data: data.zones });
         map.addLayer(
@@ -192,7 +238,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
             source: 'roads-src',
             filter: ['in', ['get', 'id'], ['literal', []]],
             layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': '#2e6fa7', 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2, 19, 7], 'line-opacity': 0.55 },
+            paint: { 'line-color': '#142029', 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2, 19, 7], 'line-opacity': 0.28 },
           },
           beforeId,
         );
@@ -204,7 +250,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           type: 'fill-extrusion',
           source: 'ctx-buildings-src',
           paint: {
-            'fill-extrusion-color': ['match', ['get', 'src'], 'estimate', '#e6e3dc', '#d2cec5'],
+            'fill-extrusion-color': ['match', ['get', 'src'], 'estimate', '#e3e8e9', '#c7cfd3'],
             'fill-extrusion-height': ['get', 'h'],
             'fill-extrusion-base': ['get', 'min_h'],
             'fill-extrusion-opacity': 0.92,
@@ -369,7 +415,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           [b.minX, b.minY],
           [b.maxX, b.maxY],
         ],
-        { padding: { top: 140, bottom: 120, left: 120, right: 120 }, maxZoom: 17.8, pitch: 55, bearing: map.getBearing(), duration: animate ? 700 : 0 },
+        { padding: padFor(map), maxZoom: map.getContainer().clientWidth < 600 ? 17.2 : 17.8, pitch: 55, bearing: map.getBearing(), duration: animate ? 700 : 0 },
       );
     };
 
@@ -377,8 +423,10 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       loaded = true;
       window.clearTimeout(fallbackTimer);
       // Hide the basemap's own 3D buildings; ours are drawn from buildings.geojson.
+      // Cool the basemap's warm paper so our plot, volume and schemes carry the colour.
       for (const l of map.getStyle().layers) {
         if (l.type === 'fill-extrusion') map.setLayoutProperty(l.id, 'visibility', 'none');
+        else if (l.type === 'background') map.setPaintProperty(l.id, 'background-color', '#eef1f0');
       }
       addDataLayers();
       // Start the compact (small-screen) attribution collapsed; the (i) button opens it.
@@ -426,11 +474,11 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
   if (error) {
     return (
-      <div className="flex h-full items-center justify-center bg-[var(--c-ground)] p-8">
-        <div className="max-w-sm rounded-md border border-[var(--c-line)] bg-white p-5 text-sm leading-relaxed text-[var(--c-ink)]">
-          <p className="mb-1 font-semibold">3D map unavailable</p>
+      <div className="flex h-full items-center justify-center bg-[var(--c-ground)] p-8" role="alert">
+        <div className="card max-w-sm p-5 text-sm leading-relaxed text-[var(--c-ink)]">
+          <p className="mb-1 font-semibold">The 3D map can't start here</p>
           <p className="text-[var(--c-muted)]">{error}</p>
-          <p className="mt-2 text-[var(--c-muted)]">The rules and designs in the panel still work.</p>
+          <p className="mt-2 text-[var(--c-muted)]">The rules and schemes in the panel still work, and a plot can be loaded from a shared link.</p>
         </div>
       </div>
     );
@@ -439,8 +487,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     <div className="relative h-full w-full">
       <div ref={el} className="h-full w-full" data-testid="map" />
       {basemapDown && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded bg-white/95 px-3 py-1.5 text-xs text-[var(--c-muted)] shadow-sm">
-          Basemap tiles did not load. Site buildings and the envelope are still shown.
+        <div role="status" className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-md border border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1.5 text-xs text-[var(--c-ink-2)]">
+          Street map tiles did not load. Buildings, the plot and the volume are still drawn.
         </div>
       )}
     </div>

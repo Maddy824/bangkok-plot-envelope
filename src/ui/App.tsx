@@ -2,17 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../store';
 import { loadSiteData } from '../data/load';
 import { decodeHash, encodeHash } from './hash';
-import { MapView, mapCtl, type DrawMode } from './MapView';
-import { ComplianceChip, EnvelopeSection, Issues, OptionsSection, PermittedSection, PlotSection } from './sections';
+import { MapView, mapCtl, useDrawMode } from './MapView';
+import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT } from './format';
 
-const STEPS = [
-  { id: 'plot', label: 'Plot' },
-  { id: 'permitted', label: 'Permitted' },
-  { id: 'envelope', label: 'Envelope' },
-  { id: 'options', label: 'Options' },
+// The panel follows the order a developer works in: the land, the law, the volume, the schemes.
+const PARTS = [
+  { id: 'site', label: 'Plot and road' },
+  { id: 'rules', label: 'Rules' },
+  { id: 'volume', label: 'Volume' },
+  { id: 'schemes', label: 'Schemes' },
 ] as const;
-type StepId = (typeof STEPS)[number]['id'];
+type PartId = (typeof PARTS)[number]['id'];
 
 function useIsMobile() {
   const q = '(max-width: 899px)';
@@ -26,19 +27,10 @@ function useIsMobile() {
   return m;
 }
 
-function useDrawMode() {
-  const [mode, setMode] = useState<DrawMode>(mapCtl.mode);
-  useEffect(() => {
-    mapCtl.listeners.add(setMode);
-    return () => void mapCtl.listeners.delete(setMode);
-  }, []);
-  return mode;
-}
-
 export function App() {
   const mobile = useIsMobile();
   const [showMassing, setShowMassing] = useState(true);
-  const [step, setStep] = useState<StepId>('plot');
+  const [part, setPart] = useState<PartId>('site');
   const panelRef = useRef<HTMLDivElement>(null);
   const plot = useApp((s) => s.plot);
 
@@ -76,113 +68,124 @@ export function App() {
     [],
   );
 
-  // Desktop: highlight the step whose section is in view.
+  // A new plot starts the panel at the top.
+  useEffect(() => {
+    if (!plot) setPart('site');
+  }, [plot]);
+
+  // Desktop: highlight the part in view.
   useEffect(() => {
     const el = panelRef.current;
-    if (!el || mobile) return;
+    if (!el || mobile || !plot) return;
     const on = () => {
-      let cur: StepId = 'plot';
-      for (const s of STEPS) {
+      let cur: PartId = 'site';
+      for (const s of PARTS) {
         const sec = el.querySelector<HTMLElement>(`#${s.id}`);
-        if (sec && sec.offsetTop - el.offsetTop <= el.scrollTop + 120) cur = s.id;
+        if (sec && sec.offsetTop - el.offsetTop <= el.scrollTop + 80) cur = s.id;
       }
-      setStep(cur);
+      setPart(cur);
     };
     el.addEventListener('scroll', on, { passive: true });
     return () => el.removeEventListener('scroll', on);
-  }, [mobile]);
+  }, [mobile, plot]);
 
-  const goStep = (id: StepId) => {
-    setStep(id);
+  const goPart = (id: PartId) => {
+    setPart(id);
+    const el = panelRef.current;
     if (!mobile) {
-      const el = panelRef.current;
       const sec = el?.querySelector<HTMLElement>(`#${id}`);
-      if (el && sec) el.scrollTo({ top: sec.offsetTop - el.offsetTop, behavior: 'smooth' });
+      if (el && sec) el.scrollTo({ top: sec.offsetTop - el.offsetTop - 41, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     } else {
-      panelRef.current?.scrollTo({ top: 0 });
+      el?.scrollTo({ top: 0 });
     }
   };
 
-  const sections: Record<StepId, ReactNode> = {
-    plot: <PlotSection />,
-    permitted: <PermittedSection />,
-    envelope: <EnvelopeSection />,
-    options: <OptionsSection />,
+  const sections: Record<PartId, ReactNode> = {
+    site: <SiteSection />,
+    rules: <RulesSection />,
+    volume: <VolumeSection />,
+    schemes: <SchemesSection />,
   };
 
-  const stepPills = (
-    <nav aria-label="Steps" className="flex items-center gap-1">
-      {STEPS.map((s, i) => (
-        <button
-          key={s.id}
-          onClick={() => goStep(s.id)}
-          aria-current={step === s.id ? 'step' : undefined}
-          className={`flex h-8 items-center gap-1.5 rounded-full pl-1.5 pr-3 text-[13px] font-medium transition-colors ${
-            step === s.id ? 'bg-[var(--c-ink)] text-white' : 'text-[var(--c-ink-2)] hover:bg-[var(--c-ground)]'
-          }`}
-        >
-          <span
-            className={`num flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
-              step === s.id ? 'bg-white text-[var(--c-ink)]' : 'bg-[var(--c-ground)] text-[var(--c-ink-2)]'
-            }`}
-          >
-            {i + 1}
-          </span>
+  const tabs = (
+    <nav aria-label="Study parts" className="tabs overflow-x-auto border-b border-[var(--c-line)] bg-[var(--c-bg)] px-3 md:px-5">
+      {PARTS.map((s) => (
+        <button key={s.id} onClick={() => goPart(s.id)} aria-current={part === s.id ? 'true' : undefined} data-testid={`part-${s.id}`}>
           {s.label}
         </button>
       ))}
     </nav>
   );
 
+  const panelBody = !plot ? (
+    <Welcome />
+  ) : mobile ? (
+    <>
+      <Issues />
+      {sections[part]}
+    </>
+  ) : (
+    <>
+      <Issues />
+      {PARTS.map((s) => (
+        <div key={s.id}>{sections[s.id]}</div>
+      ))}
+      <Disclaimer />
+    </>
+  );
+
+  const map = (
+    <div className="relative min-h-0 flex-1">
+      <MapView showMassing={showMassing} />
+      <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact={mobile} />
+    </div>
+  );
+
   return (
     <div className="flex h-full flex-col">
-      <TopBar steps={mobile ? null : stepPills} plotSet={!!plot} />
+      <a href="#panel" className="sr-only-focusable btn absolute left-2 top-2 z-50">
+        Skip to the study panel
+      </a>
+      <TopBar plotSet={!!plot} />
       {mobile ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="relative flex h-[55%] flex-none flex-col">
-            <div className="min-h-0 flex-1">
-              <MapView showMassing={showMassing} />
-            </div>
-            <MapBar showMassing={showMassing} setShowMassing={setShowMassing} compact />
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col rounded-t-2xl border-t border-[var(--c-line)] bg-[var(--c-bg)] shadow-[0_-8px_24px_rgba(40,30,20,.10)]" data-testid="panel">
-            <div className="flex-none overflow-x-auto border-b border-[var(--c-line)] px-3 py-2">{stepPills}</div>
+          <div className="relative flex h-[52%] flex-none flex-col">{map}</div>
+          <div id="panel" className="flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
+            {plot && <div className="flex-none">{tabs}</div>}
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto">
-              <Issues />
-              {sections[step]}
+              {panelBody}
             </div>
           </div>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="relative min-h-0 flex-1">
-              <MapView showMassing={showMassing} />
-            </div>
-            <MapBar showMassing={showMassing} setShowMassing={setShowMassing} />
-          </div>
           <aside
+            id="panel"
             ref={panelRef}
             data-testid="panel"
             aria-label="Study panel"
-            className="relative w-[clamp(420px,40vw,600px)] flex-none overflow-y-auto border-l border-[var(--c-line)] bg-[var(--c-bg)]"
+            className="relative w-[clamp(450px,40vw,620px)] flex-none overflow-y-auto border-r border-[var(--c-line-strong)] bg-[var(--c-bg)]"
           >
-            <Issues />
-            {STEPS.map((s) => (
-              <div key={s.id}>{sections[s.id]}</div>
-            ))}
-            <p className="px-7 pb-8 text-[11.5px] leading-relaxed text-[var(--c-muted)]">
-              A first study, not a permit opinion. Rules follow the Bangkok Comprehensive Plan B.E. 2556 and the Building Control Act ministerial regulations; special-area ordinances and EIA thresholds are flagged, not resolved. Check
-              with the district office before you commit.
-            </p>
+            {plot && <div className="sticky top-0 z-10">{tabs}</div>}
+            {panelBody}
           </aside>
+          <div className="flex min-w-0 flex-1 flex-col">{map}</div>
         </div>
       )}
     </div>
   );
 }
 
-function TopBar({ steps, plotSet }: { steps: ReactNode; plotSet: boolean }) {
+function Disclaimer() {
+  return (
+    <p className="px-7 pb-10 pt-2 text-[12px] leading-relaxed text-[var(--c-muted)]">
+      A first feasibility study, not a permit opinion. The rules follow the Bangkok Comprehensive Plan B.E. 2556 and the Building Control Act ministerial regulations. Special-area ordinances, airport heights and EIA
+      thresholds are flagged, not resolved. Confirm with the district office before you commit.
+    </p>
+  );
+}
+
+function TopBar({ plotSet }: { plotSet: boolean }) {
   const area = useApp((s) => s.result?.totals?.plotAreaM2);
   const zone = useApp((s) => s.site.zone);
   const road = useApp((s) => s.roadRows[0]);
@@ -196,26 +199,26 @@ function TopBar({ steps, plotSet }: { steps: ReactNode; plotSet: boolean }) {
     }
     window.setTimeout(() => setCopied(false), 1800);
   };
+  const where = plotSet ? [road ? road.name_en || road.name : null, zone?.code ?? null, area ? `${Math.round(area).toLocaleString('en-US')} m²` : null].filter(Boolean) : [];
   return (
-    <header className="flex h-[52px] flex-none items-center gap-4 border-b border-[var(--c-line)] bg-[var(--c-surface)] px-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden className="flex-none">
-          <path d="M3 18.5L11 3l8 15.5z" fill="none" stroke="var(--c-ink)" strokeWidth="1.6" strokeLinejoin="round" />
-          <path d="M3 18.5h16" stroke="var(--c-plot)" strokeWidth="2" strokeLinecap="round" />
+    <header className="flex h-[52px] flex-none items-center gap-4 border-b border-[var(--c-line-strong)] bg-[var(--c-surface)] px-4">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden className="flex-none">
+          <path d="M3 20.5h18" stroke="var(--c-accent)" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M5 20.5V9l6-4.5v16M11 20.5V8.5l8 4v8" fill="none" stroke="var(--c-ink)" strokeWidth="1.6" strokeLinejoin="round" />
         </svg>
-        <div className="min-w-0 leading-tight">
-          <div className="text-[13.5px] font-semibold">Plot envelope study</div>
-          <div className="num truncate text-[11.5px] text-[var(--c-muted)]">
-            {plotSet
-              ? [road ? road.name_en || road.name : null, zone ? `zone ${zone.code}` : null, area ? `${Math.round(area).toLocaleString('en-US')} m²` : null].filter(Boolean).join(', ')
-              : 'Bangkok, zone ย.10'}
-          </div>
+        <div className="flex min-w-0 items-baseline gap-2.5 leading-tight">
+          <span className="cond text-[17px] font-semibold">Plot Envelope</span>
+          <span className="hidden text-[12.5px] text-[var(--c-muted)] sm:inline">Bangkok ย.10</span>
         </div>
+        {where.length > 0 && (
+          <span className="num ml-2 hidden min-w-0 truncate border-l border-[var(--c-line)] pl-3 text-[12.5px] text-[var(--c-ink-2)] md:inline">{where.join(', ')}</span>
+        )}
       </div>
-      <div className="flex flex-1 justify-center">{steps}</div>
+      <div className="flex-1" />
       <div className="flex flex-none items-center gap-2">
         <div className="hidden lg:block">
-          <ComplianceChip />
+          <StatusChip />
         </div>
         <button className="btn" onClick={copy} disabled={!plotSet}>
           {copied ? 'Link copied' : 'Copy link'}
@@ -225,7 +228,8 @@ function TopBar({ steps, plotSet }: { steps: ReactNode; plotSet: boolean }) {
   );
 }
 
-function MapBar({ showMassing, setShowMassing, compact }: { showMassing: boolean; setShowMassing(v: boolean): void; compact?: boolean }) {
+/** Tools float on the map: drawing on the left, what is shown on the right, a one-line hint below. */
+function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boolean; setShowMassing(v: boolean): void; compact?: boolean }) {
   const mode = useDrawMode();
   const plot = useApp((s) => s.plot);
   const data = useApp((s) => s.data);
@@ -233,47 +237,58 @@ function MapBar({ showMassing, setShowMassing, compact }: { showMassing: boolean
   const setRegime = useApp((s) => s.setRegime);
   const hasEnv = useApp((s) => !!s.result?.envelopes);
   const ms = useApp((s) => s.computeMs);
-  const caption =
+  const hint =
     mode === 'draw'
-      ? 'Click each corner of the plot. Click the first corner again to close it.'
+      ? 'Click each corner of the plot. Click the first corner again to finish.'
       : mode === 'edit'
-        ? 'Drag a corner to move it, drag a midpoint to add one. Changes recompute as you drag.'
-        : 'Blue is the space the law allows; tan is the selected option. Right-drag or Ctrl-drag to turn, scroll to zoom.';
+        ? 'Drag a corner to move it, or a midpoint to add one. Results follow as you drag.'
+        : plot
+          ? 'Right-drag or Ctrl-drag to turn the view, scroll to zoom.'
+          : data
+            ? 'Zone ย.10 is outlined with a dashed line.'
+            : 'Loading buildings, roads and zones…';
   return (
-    <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-2">
-      <div className="flex items-center gap-2 overflow-x-auto">
-        <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())}>
-          {mode === 'draw' ? 'Cancel' : 'Draw plot'}
-        </button>
-        <button className="btn" aria-pressed={mode === 'edit'} onClick={mapCtl.startEdit} disabled={!plot}>
-          Edit
-        </button>
-        <button className="btn" onClick={mapCtl.clear} disabled={!plot}>
-          Clear
-        </button>
-        <button className="btn" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data}>
-          {compact ? 'Example' : 'Load example plot'}
-        </button>
-        <span className="mx-1 h-5 w-px flex-none bg-[var(--c-line)]" aria-hidden />
-        <div className="seg flex-none" role="group" aria-label="Envelope regime">
-          <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')} disabled={!hasEnv}>
-            Below 23 m
+    <>
+      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]" role="toolbar" aria-label="Plot drawing">
+          <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data}>
+            {mode === 'draw' ? 'Cancel' : plot ? 'Redraw' : 'Draw plot'}
           </button>
-          <button aria-pressed={regime === 'highrise'} onClick={() => setRegime('highrise')} disabled={!hasEnv}>
-            High-rise
+          <button className="btn" aria-pressed={mode === 'edit'} onClick={mapCtl.startEdit} disabled={!plot}>
+            Edit corners
           </button>
+          <button className="btn" onClick={mapCtl.clear} disabled={!plot}>
+            Clear
+          </button>
+          {!compact && (
+            <button className="btn" onClick={() => useApp.getState().setPlot(EXAMPLE_PLOT)} disabled={!data}>
+              Example plot
+            </button>
+          )}
         </div>
-        <label className="ml-1 flex flex-none items-center gap-1.5 text-[13px] text-[var(--c-ink-2)]">
-          <input type="checkbox" checked={showMassing} onChange={(e) => setShowMassing(e.target.checked)} className="h-4 w-4 accent-[var(--c-ink)]" />
-          Massing
-        </label>
+        {plot && (
+          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]">
+            <div className="seg" role="group" aria-label="Volume shown">
+              <button aria-pressed={regime === 'lowrise'} onClick={() => setRegime('lowrise')} disabled={!hasEnv}>
+                Under 23 m
+              </button>
+              <button aria-pressed={regime === 'highrise'} onClick={() => setRegime('highrise')} disabled={!hasEnv}>
+                High-rise
+              </button>
+            </div>
+            <label className="flex items-center gap-1.5 pr-1.5 text-[13px] text-[var(--c-ink-2)]">
+              <input type="checkbox" checked={showMassing} onChange={(e) => setShowMassing(e.target.checked)} className="h-4 w-4 accent-[var(--c-accent)]" />
+              Scheme
+            </label>
+          </div>
+        )}
       </div>
       {!compact && (
-        <p className="mt-1.5 flex justify-between gap-4 text-[12px] text-[var(--c-muted)]">
-          <span>{data ? caption : 'Loading buildings, roads and zones…'}</span>
-          {plot && ms > 0 && <span className="num flex-none">Computed in {ms < 1 ? '<1' : Math.round(ms)} ms</span>}
+        <p className="pointer-events-none absolute bottom-10 left-3 flex max-w-[calc(100%-80px)] gap-3 rounded-md bg-[var(--c-ink)]/85 px-2.5 py-1.5 text-[12px] text-white" aria-live="polite">
+          <span>{hint}</span>
+          {plot && ms > 0 && <span className="num flex-none opacity-70">{ms < 1 ? '<1' : Math.round(ms)} ms</span>}
         </p>
       )}
-    </div>
+    </>
   );
 }
