@@ -5,11 +5,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { computeSite, isPrivateLane, type LngLat, type Ring, type SiteInput, type SiteResult, type XY } from '../../src/engine';
-import { findRoads, nearWaterways, nearestStation, zoneShares } from '../../src/data/site';
+import { findRoads, roadNetworkFor, nearWaterways, nearestStation, zoneShares } from '../../src/data/site';
 import type { BuildingFC, RoadFC, StationFC, WaterwayFC, ZoneFC } from '../../src/data/load';
 import { makeFrame } from '../../src/engine/geo';
 import { buildPlanes, ceilingAt, governing } from '../../src/engine/heightPlane';
 import { difference, intersect, multiArea, multiToPaths, pathsToMulti } from '../../src/engine/clip';
+import { planeExtrema } from '../../src/engine/envelope';
+import { r24Check } from '../../src/engine/designs';
 import { distToRing, ensureCCW, ringArea } from '../../src/engine/polygon';
 
 const dataDir = fileURLToPath(new URL('../../public/data/', import.meta.url));
@@ -111,13 +113,13 @@ export interface Row {
   footprintOutsideM2: number;
   footprintMaxIntrusionM: number;
   footprintInside: boolean;
-  highRiseLegalR24: boolean;
+  highRiseLegalR24: boolean | null; // null = mapped continuity unknown, not a pass
   r24Detail: string;
   gfaUnderCap: boolean | null;
   openLandM2: number;
   openLandNeedM2: number | null;
   openSpaceOk: boolean | null;
-  schemes: { id: string; feasible: boolean; gfaM2: number; far: number; fails: string[] }[];
+  schemes: { id: string; feasible: boolean; gfaM2: number; far: number; fails: string[]; roadChecks: Record<string, string> }[];
   bestScheme: { id: string; gfaM2: number; far: number } | null;
   fits: boolean | null;
   failures: string[];
@@ -128,10 +130,13 @@ export function buildInput(c: GtCase, v?: Variant): SiteInput {
   const plot = v?.outline ?? c.plot.outline;
   const shares = zoneShares(plot, data.zones);
   const roads = findRoads(plot, data.roads).filter((r) => !(v?.excludeRoads ?? []).includes(r.id));
+  const roadNetwork = roadNetworkFor(data.roads, roads);
+  for (const id of v?.excludeRoads ?? []) delete roadNetwork[id];
   const station = nearestStation(plot, data.stations);
   const water = nearWaterways(plot, data.waterways);
   return {
     plot,
+    roadNetwork,
     roads: roads.map((r) => {
       const o = widthOverrides[r.id];
       return {
@@ -141,6 +146,7 @@ export function buildInput(c: GtCase, v?: Variant): SiteInput {
         widthM: o ?? r.width,
         widthSource: o != null ? 'user' : r.wsrc,
         osmClass: r.cls,
+        registered: r.wsrc === 'bma',
       };
     }),
     ...(v?.frontageOverride ? { frontageOverride: v.frontageOverride } : {}),
@@ -227,18 +233,11 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
   for (const poly of fpUnion) for (const p of poly[0]) if (!insideMulti(p, regionTier.polygons)) maxIntrusion = Math.max(maxIntrusion, distOutside(p, regionTier.polygons));
   const footprintInside = footprintOutsideM2 < 1 && maxIntrusion < 0.5;
 
-  // height plane at the footprint vertices (same governing logic as the engine)
+  // exact extrema at vertices of clipped governing cells, including interior road-plane boundaries
   const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: r.centerline.map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) }));
   const planes = buildPlanes(ring, result.edges, localRoads);
   const gov = governing(ring, planes, input.options);
-  let pMin = Infinity;
-  let pMax = -Infinity;
-  for (const poly of fpUnion)
-    for (const p of poly[0]) {
-      const h = ceilingAt(gov, p, Infinity);
-      pMin = Math.min(pMin, h);
-      pMax = Math.max(pMax, h);
-    }
+  const { min: pMin, max: pMax } = planeExtrema(gov, fpUnion);
   const hasPlane = gov.pieces.length > 0 && isFinite(pMin);
   // share of the footprint (1 m grid) where the plane allows the building's full top
   let nIn = 0;
@@ -257,9 +256,10 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
   const topUnderPlane = hasPlane ? c.building.topM <= pMin + 1e-6 : null;
 
   // R24 for the real building
-  const need = gfa != null && gfa > 30000 ? 18 : 10;
-  const r24 = frontage.some((f) => f.widthM >= need && f.frontageM >= 12);
-  const r24Detail = `needs ≥ 12 m frontage on a road ≥ ${need} m${gfa == null ? ' (GFA unknown; 10 m used)' : ''}; has ${frontage.map((f) => `${f.frontageM} m on ${f.name || f.roadId} (${f.widthM} m, ${f.source})`).join('; ')}`;
+  const r24Result = r24Check(result.edges.map(e => ({ ...e, widthM: input.roads.find(r => r.id === e.roadId)?.widthM ?? null })),
+    input.roads, input.roadNetwork ?? {}, gfa ?? 0, input.options)!;
+  const r24 = r24Result.status === 'warn' ? null : r24Result.status === 'pass';
+  const r24Detail = `${r24Result.required}${gfa == null ? ' (GFA unknown; 10 m used)' : ''}; ${r24Result.actual}`;
 
   const gfaUnderCap = gfa != null ? gfa <= result.totals.gfaCapM2 + 1e-6 : null;
   const openLandM2 = A - multiArea(fpOnPlot);
@@ -272,16 +272,17 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
     gfaM2: Math.round(d.gfaM2),
     far: round(d.far, 2),
     fails: d.checks.filter((k) => k.status === 'fail').map((k) => k.ruleId),
+    roadChecks: Object.fromEntries(d.checks.filter(k => ['R23', 'R24', 'R25'].includes(k.ruleId)).map(k => [k.ruleId, k.status])),
   }));
   const feas = schemes.filter((s) => s.feasible).sort((a, b) => b.gfaM2 - a.gfaM2);
   const bestScheme = feas[0] ? { id: feas[0].id, gfaM2: feas[0].gfaM2, far: feas[0].far } : null;
 
   const failures: string[] = [];
   if (!footprintInside) failures.push(`footprint ${round(footprintOutsideM2, 0)} m² outside the ${regime} setback region (up to ${round(maxIntrusion)} m in)`);
-  if (topUnderPlane === false) failures.push(`top ${c.building.topM} m over the height plane (${round(pMin)} m at the worst footprint corner; full height allowed on ${planeOkSharePct}% of the footprint)`);
+  if (topUnderPlane === false) failures.push(`top ${c.building.topM} m over the height plane (${round(pMin)} m at the worst point of the footprint; full height allowed on ${planeOkSharePct}% of the footprint)`);
   if (gfaUnderCap === false) failures.push(`GFA ${gfa} m² over the FAR cap ${Math.round(result.totals.gfaCapM2)} m²`);
   if (!openSpaceOk) failures.push(`open land ${Math.round(openLandM2)} m² under ${Math.round(openLandNeedM2)} m²`);
-  if (regime === 'highrise' && !r24) failures.push(`high-rise not allowed on this frontage (R24: ${r24Detail})`);
+  if (regime === 'highrise' && r24 === false) failures.push(`high-rise not allowed on this frontage (R24: ${r24Detail})`);
 
   const row: Row = {
     ...base,
@@ -312,7 +313,7 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
     openSpaceOk,
     schemes,
     bestScheme,
-    fits: failures.length === 0,
+    fits: failures.length ? false : regime === 'highrise' && r24 === null ? null : true,
     failures,
   };
   return { row, result, input };

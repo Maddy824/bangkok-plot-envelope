@@ -19,7 +19,7 @@ const yn = (b: boolean | null | undefined) => (b == null ? '?' : b ? 'yes' : 'NO
 function line(c: GtCase, r: Row): string {
   if (!r.ok) return `| ${c.name} | ${r.zone} | – | – | – | engine refused: ${r.issues.join(', ')} |`;
   const f = r.frontage.map((x) => `${x.name || x.roadId} ${x.widthM} m (${x.source}), ${x.frontageM} m frontage`).join('; ');
-  const schemes = r.schemes.map((s) => `${s.id} ${s.feasible ? 'ok' : 'fails ' + s.fails.join('/')} ${fmt(s.gfaM2)} m²`).join('; ');
+  const schemes = r.schemes.map((s) => `${s.id} ${s.feasible ? Object.values(s.roadChecks).includes('warn') ? 'conditional (road checks)' : 'ok' : 'fails ' + s.fails.join('/')} ${fmt(s.gfaM2)} m²`).join('; ');
   return [
     '',
     `${c.name} (${r.variant})`,
@@ -27,7 +27,7 @@ function line(c: GtCase, r: Row): string {
     `${c.published.roadName}: ${fmt(c.published.roadWidthM, 1)} m published; tool: ${f}`,
     `${fmt(c.published.plotM2)} / ${fmt(r.plotM2)} (${r.plotDiffPct! > 0 ? '+' : ''}${fmt(r.plotDiffPct, 1)}%)`,
     `${fmt(c.published.gfaM2)} m² (FAR ${fmt(r.farPublished, 2)}), ${c.published.storeys ?? '–'} st, ${fmt(c.published.heightM, 1)} m`,
-    `FAR ${r.farCap}, cap ${fmt(r.gfaCapM2)} m²; plane ${fmt(r.planeMinAtFootprintM, 1)}–${fmt(r.planeMaxAtFootprintM, 1)} m at footprint vs top ${r.topM} m; R24 ${yn(r.highRiseLegalR24)}; ${schemes}; best ${r.bestScheme ? `${r.bestScheme.id} ${fmt(r.bestScheme.gfaM2)} m² FAR ${r.bestScheme.far}` : 'none'}`,
+    `FAR ${r.farCap}, cap ${fmt(r.gfaCapM2)} m²; plane ${fmt(r.planeMinAtFootprintM, 1)}–${fmt(r.planeMaxAtFootprintM, 1)} m at footprint vs top ${r.topM} m; R24 ${r.highRiseLegalR24 === null ? 'needs a check' : yn(r.highRiseLegalR24)}; ${schemes}; best ${r.bestScheme ? `${r.bestScheme.id} ${fmt(r.bestScheme.gfaM2)} m² FAR ${r.bestScheme.far}` : 'none'}`,
     `fits ${r.regime}: ${yn(r.fits)}${r.failures.length ? ' — ' + r.failures.join('; ') : ''}`,
     '',
   ].join(' | ');

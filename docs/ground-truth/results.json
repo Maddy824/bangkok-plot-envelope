@@ -30,7 +30,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 53.9,
-      "planeMaxAtFootprintM": 101.6,
+      "planeMaxAtFootprintM": 129,
       "topM": 177,
       "topUnderPlane": false,
       "planeOkSharePct": 0,
@@ -39,7 +39,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 18 m; has 35 m on Sukhumvit Road (31 m, bma)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 18 m wide, continuing to another public road of that width; 35.0 m on a 31.0 m road; mapped connection to Soi Sukhumvit 22",
       "gfaUnderCap": false,
       "openLandM2": 2709,
       "openLandNeedM2": 1534,
@@ -50,7 +50,8 @@
           "feasible": true,
           "gfaM2": 9999,
           "far": 2.43,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
@@ -59,7 +60,12 @@
           "far": 8,
           "fails": [
             "R17"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "warn",
+            "R25": "warn"
+          }
         }
       ],
       "bestScheme": {
@@ -69,7 +75,7 @@
       },
       "fits": false,
       "failures": [
-        "top 177 m over the height plane (53.9 m at the worst footprint corner; full height allowed on 0% of the footprint)",
+        "top 177 m over the height plane (53.9 m at the worst point of the footprint; full height allowed on 0% of the footprint)",
         "GFA 38352 m² over the FAR cap 32942 m²"
       ]
     },
@@ -108,7 +114,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 53.9,
-      "planeMaxAtFootprintM": 101.6,
+      "planeMaxAtFootprintM": 129,
       "topM": 177,
       "topUnderPlane": false,
       "planeOkSharePct": 0,
@@ -117,7 +123,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 18 m; has 121.8 m on Soi Sukhumvit 36 (12 m, class-default); 35 m on Sukhumvit Road (31 m, bma)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 18 m wide, continuing to another public road of that width; 35.0 m on a 31.0 m road; mapped connection to Soi Sukhumvit 22",
       "gfaUnderCap": false,
       "openLandM2": 2709,
       "openLandNeedM2": 1534,
@@ -128,7 +134,8 @@
           "feasible": true,
           "gfaM2": 9999,
           "far": 2.43,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
@@ -137,7 +144,12 @@
           "far": 8,
           "fails": [
             "R17"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "warn",
+            "R25": "warn"
+          }
         }
       ],
       "bestScheme": {
@@ -147,7 +159,7 @@
       },
       "fits": false,
       "failures": [
-        "top 177 m over the height plane (53.9 m at the worst footprint corner; full height allowed on 0% of the footprint)",
+        "top 177 m over the height plane (53.9 m at the worst point of the footprint; full height allowed on 0% of the footprint)",
         "GFA 38352 m² over the FAR cap 32942 m²"
       ]
     },
@@ -180,7 +192,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 170 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 53.9,
-      "planeMaxAtFootprintM": 101.6,
+      "planeMaxAtFootprintM": 129,
       "topM": 177,
       "topUnderPlane": false,
       "planeOkSharePct": 0,
@@ -189,7 +201,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 18 m; has 35 m on Sukhumvit Road (31 m, bma)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 18 m wide, continuing to another public road of that width; 35.0 m on a 31.0 m road; mapped connection to Soi Sukhumvit 22",
       "gfaUnderCap": true,
       "openLandM2": 2709,
       "openLandNeedM2": 1534,
@@ -200,17 +212,23 @@
           "feasible": true,
           "gfaM2": 9999,
           "far": 2.43,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 36788,
-          "far": 8.93,
+          "gfaM2": 36341,
+          "far": 8.83,
           "fails": [
             "R17",
             "R32"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "warn",
+            "R25": "warn"
+          }
         }
       ],
       "bestScheme": {
@@ -220,7 +238,7 @@
       },
       "fits": false,
       "failures": [
-        "top 177 m over the height plane (53.9 m at the worst footprint corner; full height allowed on 0% of the footprint)"
+        "top 177 m over the height plane (53.9 m at the worst point of the footprint; full height allowed on 0% of the footprint)"
       ]
     },
     {
@@ -250,7 +268,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 56,
-      "planeMaxAtFootprintM": 96,
+      "planeMaxAtFootprintM": 96.1,
       "topM": 100.2,
       "topUnderPlane": false,
       "planeOkSharePct": 0,
@@ -259,7 +277,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": false,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 9.5 m road (under 10 m)",
       "gfaUnderCap": null,
       "openLandM2": 2582,
       "openLandNeedM2": 967,
@@ -270,16 +288,22 @@
           "feasible": true,
           "gfaM2": 9875,
           "far": 3.06,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 25606,
+          "gfaM2": 25599,
           "far": 7.94,
           "fails": [
             "R24"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "fail",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -289,8 +313,8 @@
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (56 m at the worst footprint corner; full height allowed on 0% of the footprint)",
-        "high-rise not allowed on this frontage (R24: needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma))"
+        "top 100.2 m over the height plane (56 m at the worst point of the footprint; full height allowed on 0% of the footprint)",
+        "high-rise not allowed on this frontage (R24: One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 9.5 m road (under 10 m))"
       ]
     },
     {
@@ -320,7 +344,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 56,
-      "planeMaxAtFootprintM": 96.5,
+      "planeMaxAtFootprintM": 96.8,
       "topM": 100.2,
       "topUnderPlane": false,
       "planeOkSharePct": 0,
@@ -329,7 +353,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (10 m, user)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 10.0 m road; mapped connection to Sukhumvit Road",
       "gfaUnderCap": null,
       "openLandM2": 2582,
       "openLandNeedM2": 967,
@@ -340,24 +364,30 @@
           "feasible": true,
           "gfaM2": 9878,
           "far": 3.06,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": true,
-          "gfaM2": 25674,
-          "far": 7.96,
-          "fails": []
+          "gfaM2": 25624,
+          "far": 7.95,
+          "fails": [],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
         "id": "B",
-        "gfaM2": 25674,
-        "far": 7.96
+        "gfaM2": 25624,
+        "far": 7.95
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (56 m at the worst footprint corner; full height allowed on 0% of the footprint)"
+        "top 100.2 m over the height plane (56 m at the worst point of the footprint; full height allowed on 0% of the footprint)"
       ]
     },
     {
@@ -396,7 +426,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": false,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 9.5 m road (under 10 m)",
       "gfaUnderCap": null,
       "openLandM2": 2582,
       "openLandNeedM2": 967,
@@ -407,16 +437,22 @@
           "feasible": true,
           "gfaM2": 9875,
           "far": 3.06,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 25607,
+          "gfaM2": 25601,
           "far": 7.94,
           "fails": [
             "R24"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "fail",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -426,8 +462,8 @@
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (92.9 m at the worst footprint corner; full height allowed on 84% of the footprint)",
-        "high-rise not allowed on this frontage (R24: needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 50.5 m on Soi Sukhumvit 33 (9.5 m, bma))"
+        "top 100.2 m over the height plane (92.9 m at the worst point of the footprint; full height allowed on 84% of the footprint)",
+        "high-rise not allowed on this frontage (R24: One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 50.5 m on a 9.5 m road (under 10 m))"
       ]
     },
     {
@@ -455,7 +491,7 @@
       "regime": "highrise",
       "regimeWhy": "roof deck 96 m ≥ 23 m (R19)",
       "planeMinAtFootprintM": 53.6,
-      "planeMaxAtFootprintM": 106.2,
+      "planeMaxAtFootprintM": 116.2,
       "topM": 100.2,
       "topUnderPlane": false,
       "planeOkSharePct": 10,
@@ -464,7 +500,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 38.4 m on Soi Sukhumvit 39 (12 m, class-default)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 38.4 m on a 12.0 m road; mapped connection to Soi Phrom Si 1",
       "gfaUnderCap": null,
       "openLandM2": 1644,
       "openLandNeedM2": 884,
@@ -475,14 +511,20 @@
           "feasible": true,
           "gfaM2": 9898,
           "far": 3.36,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": true,
           "gfaM2": 23582,
           "far": 8,
-          "fails": []
+          "fails": [],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -492,7 +534,7 @@
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (53.6 m at the worst footprint corner; full height allowed on 10% of the footprint)"
+        "top 100.2 m over the height plane (53.6 m at the worst point of the footprint; full height allowed on 10% of the footprint)"
       ]
     },
     {
@@ -529,7 +571,7 @@
       "footprintMaxIntrusionM": 0,
       "footprintInside": true,
       "highRiseLegalR24": true,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 38.4 m on Soi Sukhumvit 39 (12 m, class-default)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 38.4 m on a 12.0 m road; mapped connection to Soi Phrom Si 1",
       "gfaUnderCap": null,
       "openLandM2": 1644,
       "openLandNeedM2": 884,
@@ -540,14 +582,20 @@
           "feasible": true,
           "gfaM2": 9898,
           "far": 3.36,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": true,
           "gfaM2": 23582,
           "far": 8,
-          "fails": []
+          "fails": [],
+          "roadChecks": {
+            "R24": "pass",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -557,7 +605,7 @@
       },
       "fits": false,
       "failures": [
-        "top 100.2 m over the height plane (53.6 m at the worst footprint corner; full height allowed on 58% of the footprint)"
+        "top 100.2 m over the height plane (53.6 m at the worst point of the footprint; full height allowed on 58% of the footprint)"
       ]
     },
     {
@@ -595,7 +643,7 @@
       "regime": "lowrise",
       "regimeWhy": "roof deck 22.9 m < 23 m and GFA < 10,000 m²",
       "planeMinAtFootprintM": 14,
-      "planeMaxAtFootprintM": 74.4,
+      "planeMaxAtFootprintM": 93.5,
       "topM": 25.5,
       "topUnderPlane": false,
       "planeOkSharePct": 98,
@@ -604,7 +652,7 @@
       "footprintMaxIntrusionM": 3,
       "footprintInside": false,
       "highRiseLegalR24": false,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 94.3 m on osm-880002258 (8 m, class-default); 91.5 m on Soi Sukhumvit 16 (8 m, class-default)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 94.3 m on a 8.0 m road (under 10 m)",
       "gfaUnderCap": null,
       "openLandM2": 2927,
       "openLandNeedM2": 1339,
@@ -615,16 +663,23 @@
           "feasible": true,
           "gfaM2": 9728,
           "far": 2.18,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 31316,
-          "far": 7.02,
+          "gfaM2": 32266,
+          "far": 7.23,
           "fails": [
-            "R24"
-          ]
+            "R24",
+            "R17"
+          ],
+          "roadChecks": {
+            "R24": "fail",
+            "R23": "warn",
+            "R25": "warn"
+          }
         }
       ],
       "bestScheme": {
@@ -635,7 +690,7 @@
       "fits": false,
       "failures": [
         "footprint 10 m² outside the lowrise setback region (up to 3 m in)",
-        "top 25.5 m over the height plane (14 m at the worst footprint corner; full height allowed on 98% of the footprint)"
+        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
       ]
     },
     {
@@ -674,7 +729,7 @@
       "footprintMaxIntrusionM": 3,
       "footprintInside": false,
       "highRiseLegalR24": false,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m (GFA unknown; 10 m used); has 91.5 m on Soi Sukhumvit 16 (8 m, class-default)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width (GFA unknown; 10 m used); 91.5 m on a 8.0 m road (under 10 m)",
       "gfaUnderCap": null,
       "openLandM2": 2927,
       "openLandNeedM2": 1339,
@@ -685,7 +740,8 @@
           "feasible": true,
           "gfaM2": 9728,
           "far": 2.18,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
@@ -694,7 +750,12 @@
           "far": 8,
           "fails": [
             "R24"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "fail",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -705,7 +766,7 @@
       "fits": false,
       "failures": [
         "footprint 10 m² outside the lowrise setback region (up to 3 m in)",
-        "top 25.5 m over the height plane (14 m at the worst footprint corner; full height allowed on 98% of the footprint)"
+        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)"
       ]
     },
     {
@@ -744,7 +805,7 @@
       "footprintMaxIntrusionM": 7,
       "footprintInside": false,
       "highRiseLegalR24": false,
-      "r24Detail": "needs ≥ 12 m frontage on a road ≥ 10 m; has 91.5 m on Soi Sukhumvit 16 (8 m, class-default)",
+      "r24Detail": "One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width; 91.5 m on a 8.0 m road (under 10 m)",
       "gfaUnderCap": true,
       "openLandM2": 2927,
       "openLandNeedM2": 1339,
@@ -755,7 +816,8 @@
           "feasible": true,
           "gfaM2": 9728,
           "far": 2.18,
-          "fails": []
+          "fails": [],
+          "roadChecks": {}
         },
         {
           "id": "B",
@@ -764,7 +826,12 @@
           "far": 8,
           "fails": [
             "R24"
-          ]
+          ],
+          "roadChecks": {
+            "R24": "fail",
+            "R23": "pass",
+            "R25": "pass"
+          }
         }
       ],
       "bestScheme": {
@@ -775,8 +842,8 @@
       "fits": false,
       "failures": [
         "footprint 53 m² outside the highrise setback region (up to 7 m in)",
-        "top 25.5 m over the height plane (14 m at the worst footprint corner; full height allowed on 98% of the footprint)",
-        "high-rise not allowed on this frontage (R24: needs ≥ 12 m frontage on a road ≥ 10 m; has 91.5 m on Soi Sukhumvit 16 (8 m, class-default))"
+        "top 25.5 m over the height plane (14 m at the worst point of the footprint; full height allowed on 98% of the footprint)",
+        "high-rise not allowed on this frontage (R24: One plot side ≥ 12 m on a public road ≥ 10 m wide, continuing to another public road of that width; 91.5 m on a 8.0 m road (under 10 m))"
       ]
     }
   ]

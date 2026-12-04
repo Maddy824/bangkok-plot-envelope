@@ -6,7 +6,7 @@ import { RULES } from './rules';
 import { multiArea, multiDifference } from './clip';
 import { deflate } from './massing';
 import type { Design, LngLat, RoadInput, SiteInput, SiteResult, XY } from './types';
-import { findRoads, findZone } from '../data/site';
+import { findRoads, findZone, roadNetworkFor } from '../data/site';
 import type { RoadFC, ZoneFC } from '../data/load';
 import { EXAMPLE_PLOT } from '../ui/format';
 
@@ -26,6 +26,7 @@ function exampleInput(widthOverride?: number): SiteInput {
   const roads = findRoads(EXAMPLE_PLOT, roadsFC);
   return {
     plot: EXAMPLE_PLOT,
+    roadNetwork: roadNetworkFor(roadsFC, roads),
     roads: roads.map((r, i) => ({
       id: r.id,
       name: r.name_en || r.name,
@@ -33,6 +34,7 @@ function exampleInput(widthOverride?: number): SiteInput {
       widthM: widthOverride !== undefined && i === 0 ? widthOverride : r.width,
       widthSource: widthOverride !== undefined && i === 0 ? 'user' : r.wsrc,
       osmClass: r.cls,
+      registered: r.wsrc === 'bma',
     })),
     buildingType: 'condo',
     zoneCode: findZone(EXAMPLE_PLOT, zonesFC)?.code ?? null,

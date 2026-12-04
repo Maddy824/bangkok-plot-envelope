@@ -1,9 +1,10 @@
-import type { BuildingType, LngLat, RoadInput, SiteInput, UnitMixEntry } from '../engine';
+import type { BuildingType, LngLat, RoadInput, RoadNetwork, SiteInput, UnitMixEntry } from '../engine';
 import { nearCount, type NearCount } from './neighbourStats';
 import type { SiteData } from './load';
 import {
   buildingsOnPlot,
   findRoads,
+  roadNetworkFor,
   findZone,
   nearWaterways,
   nearestStation,
@@ -25,6 +26,7 @@ export interface Derived {
   /** Share of the plot in each zone polygon, largest first; more than one entry means it straddles zones. */
   zoneShares: ZoneShare[];
   roads: CandidateRoad[];
+  roadNetwork?: RoadNetwork;
   station: StationHit | null;
   hiddenBuildings: number[];
   nearCount: NearCount | null;
@@ -49,10 +51,12 @@ export function deriveSite(plot: LngLat[] | null, data: SiteData | null): Derive
   const centroidZone = findZone(plot, data.zones);
   // The zone holding most of the plot names it; the centroid is the fallback if clipping found nothing.
   const zone = shares.length ? { code: shares[0].code, zone: shares[0].zone, colour: shares[0].colour } : centroidZone;
+  const roads = findRoads(plot, data.roads);
   return {
     zone,
     zoneShares: shares,
-    roads: findRoads(plot, data.roads),
+    roads,
+    roadNetwork: roadNetworkFor(data.roads, roads),
     station: nearestStation(plot, data.stations),
     hiddenBuildings: buildingsOnPlot(plot, data.buildings),
     nearCount: nearCount(plot, data.buildings),
@@ -80,7 +84,9 @@ export function buildInput(s: StudyInputs, rows: RoadRow[], site: Derived): Site
       widthM: r.widthM,
       widthSource: r.widthSource,
       osmClass: r.cls,
+      registered: r.wsrc === 'bma',
     })),
+    roadNetwork: site.roadNetwork,
     buildingType: s.buildingType,
     zoneCode: site.zone?.code ?? null,
     options: {

@@ -63,7 +63,7 @@ describe('31 m road rectangle (Sukhumvit-like), 30 × 40 m', () => {
 
   it('envelopes: low-rise 23 m, high-rise display cap 99 m', () => {
     expect(res.envelopes!.lowrise.maxHeightM).toBe(23);
-    expect(res.envelopes!.lowrise.volumeM3).toBeCloseTo(20184, -1);
+    expect(res.envelopes!.lowrise.volumeM3).toBeCloseTo(20600, -1);
     expect(res.envelopes!.highrise.maxHeightM).toBeCloseTo(99, 1);
   });
 
@@ -88,7 +88,7 @@ describe('31 m road rectangle (Sukhumvit-like), 30 × 40 m', () => {
     checkDesignInvariants(res, B);
     checkFloorsInside(res, B);
     expect(B.checks.find((c) => c.ruleId === 'R29')!.status).toBe('pass');
-    expect(B.checks.find((c) => c.ruleId === 'R24')!.status).toBe('pass');
+    expect(B.checks.find((c) => c.ruleId === 'R24')!.status).toBe('warn'); // isolated synthetic road, continuity unknown
     expect(B.feasible).toBe(true);
   });
 
@@ -249,7 +249,7 @@ describe('R17 from a public soi the plot does not front (MR55 ข้อ 44)', ()
     // at the 6 m high-rise setback line: 2 × (6 + 6 + 8) = 40 m (was 188 m from the 30 m road)
     expect(topNearSouth(res, 6.01)).toBeCloseTo(40, 1);
     const y0 = Math.min(...res.plotLocal.map((p) => p[1]));
-    expect(res.envelopes!.highrise.faces.some((f) => f.kind === 'slope' && f.ruleId === 'R17' && f.points.every((q) => q[1] < y0 + 30))).toBe(true);
+    expect(res.envelopes!.highrise.faces.some((f) => f.kind === 'slope' && f.ruleId === 'R17' && f.points.every((q) => q[1] < y0 + 32.001))).toBe(true);
     expect(res.rules.find((r) => r.id === 'R18')!.applies).toBe(false);
   });
 
@@ -295,7 +295,7 @@ describe('frontage that depends on the road width', () => {
     expect(h.severity).toBe('warning');
     expect(h.edgeIndices).toEqual([1]);
     expect(h.message).toMatch(/14\.0 m/);
-    expect(h.message).toMatch(/12 m/);
+    expect(h.message).toMatch(/12\.0 m/);
   });
 
   it('warns on a plot that fronts another road', () => {

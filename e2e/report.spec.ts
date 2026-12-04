@@ -95,6 +95,8 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   for (const d of result.designs) {
     const s = page.getByTestId(`report-scheme-${d.id}`);
     await expect(s.getByTestId('report-gfa')).toHaveText(n0(d.gfaM2));
+    await expect(s).toContainText('all floor area counted in FAR');
+    await expect(s).toContainText('FAR ' + d.far.toFixed(2));
     await expect(page.getByTestId(`report-floors-total-${d.id}`)).toHaveText(n0(d.gfaM2));
     await expect(s.getByTestId('report-units')).toContainText(n0(d.units));
     await expect(s.getByTestId('report-parking')).toContainText(`${n0(d.parkingProvided)} spaces`);

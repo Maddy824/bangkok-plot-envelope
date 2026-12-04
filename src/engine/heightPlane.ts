@@ -99,7 +99,16 @@ export function buildPlanes(ring: Ring, edges: EdgeInfo[], roads: LocalRoad[]): 
     if (ring.some((p) => sDist(pl, p) < inside)) continue;
     out.push(pl);
   }
-  return out;
+  // Several OSM ways can describe one straight road. Merge geometrically identical
+  // planes before applying R18; retain the frontage identity if one exists.
+  const unique: Plane[] = [];
+  for (const pl of out) {
+    const same = unique.findIndex(p => Math.abs(p.nx - pl.nx) < 1e-8 && Math.abs(p.ny - pl.ny) < 1e-8 &&
+      Math.abs(p.s0 - pl.s0) < 1e-6 && p.widthM === pl.widthM);
+    if (same < 0) unique.push(pl);
+    else if (pl.frontage && !unique[same].frontage) unique[same] = pl;
+  }
+  return unique;
 }
 
 export interface GovPiece {
@@ -208,6 +217,12 @@ export function governing(ring: Ring, planes: Plane[], opts: { disabledRules: st
       if (a === b) continue;
       // nearDist_b − nearDist_a ≥ 0
       const f: Lin = { a: b.nx - a.nx, b: b.ny - a.ny, c: b.s0 - b.widthM / 2 - (a.s0 - a.widthM / 2) };
+      if (Math.abs(f.a) < 1e-8 && Math.abs(f.b) < 1e-8 && Math.abs(f.c) < 1e-6) {
+        // Equal near-boundary fields: ties take the lower height; equal heights take one ID.
+        const ha = planeHeight(gov(a), ring[0]), hb = planeHeight(gov(b), ring[0]);
+        if (ha > hb + 1e-6 || (Math.abs(ha - hb) <= 1e-6 && a.roadId > b.roadId)) { region = []; break; }
+        continue;
+      }
       region = clipHalf(region, f);
       if (a.roadId < b.roadId && gov(a) !== gov(b)) lines.push(f);
     }

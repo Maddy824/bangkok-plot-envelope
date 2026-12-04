@@ -11,10 +11,12 @@ export type Regime = 'lowrise' | 'highrise';
 
 /**
  * R14 road setback, measured from the plot edge, given the right-of-way W and the
- * distance c from the edge to the road centreline.
+ * distance c from the edge to the road centreline. The taller-building bracket
+ * applies to the whole scheme only if it exceeds 2 storeys or 8 m.
  */
-export function roadSetback(W: number, c: number): number {
+export function roadSetback(W: number, c: number, tallBuilding = true): number {
   const p = RULES.R14.params;
+  if (!tallBuilding) return Math.max(0, (W < p.smallW ? p.smallFromCentreM : W / 2) - c);
   if (W < p.narrowW) return Math.max(0, p.narrowFromCentreM - c);
   const fromBoundary = c - W / 2;
   if (W <= p.wideW) return Math.max(0, W * p.midFraction - fromBoundary);
@@ -35,21 +37,25 @@ export interface SetbackOpts {
 /**
  * Required distance for each edge, for the part of the building whose top is at zTop.
  * Low-rise: R14 on road edges; R21 (2 m ≤ 9 m, 3 m above) or R22 blank walls (1 m ≤ 15 m, 2 m above).
- * High-rise: every edge max(value, 6 m) (R23), at all heights.
+ * High-rise: ≥6 m from the actual road boundary and drawn plot boundary (R23), at all heights.
  */
-export function edgeDistances(edges: EdgeRoad[], regime: Regime, zTop: number, opts: SetbackOpts): number[] {
+export function edgeDistances(edges: EdgeRoad[], regime: Regime, zTop: number, opts: SetbackOpts, tallBuilding = regime === 'highrise' || zTop > RULES.R14.params.smallHeightM): number[] {
   const r21 = RULES.R21.params;
   const r22 = RULES.R22.params;
   return edges.map((e, i) => {
     let d: number;
     if (e.roadId !== null && e.widthM !== null && e.centerlineDistM !== null) {
-      d = ruleEnabled(opts, 'R14') ? roadSetback(e.widthM, e.centerlineDistM) : 0;
+      d = ruleEnabled(opts, 'R14') ? roadSetback(e.widthM, e.centerlineDistM, tallBuilding) : 0;
     } else if (opts.blankWallEdges.includes(i)) {
       d = ruleEnabled(opts, 'R22') ? (zTop <= r22.lowM ? r22.lowSetback : r22.highSetback) : 0;
     } else {
       d = ruleEnabled(opts, 'R21') ? (zTop <= r21.lowM ? r21.lowSetback : r21.midSetback) : 0;
     }
-    if (regime === 'highrise' && ruleEnabled(opts, 'R23')) d = Math.max(d, RULES.R23.params.setbackM);
+    if (regime === 'highrise' && ruleEnabled(opts, 'R23')) {
+      const overlap = e.roadId !== null && e.widthM !== null && e.centerlineDistM !== null
+        ? Math.max(0, e.widthM / 2 - e.centerlineDistM) : 0;
+      d = Math.max(d, RULES.R23.params.setbackM + overlap);
+    }
     return d;
   });
 }

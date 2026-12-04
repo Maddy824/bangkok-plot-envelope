@@ -5,6 +5,7 @@ import { formatRaiNganWa, ringAreaM2 } from '../data/geo';
 import { WATERWAY_SEARCH_M } from '../data/constants';
 import { ROAD_WIDTH_MAX, ROAD_WIDTH_MIN, useApp, type RoadRow } from '../store';
 import { Empty, Meter, STATUS_COLOUR, STATUS_LABEL, Section, Skeleton, StatusIcon, SubHead } from './bits';
+import { formatRoadWidth } from '../engine/roadWidth';
 import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2 } from './format';
 import { USE_COLOURS, rgb } from './mapPalette';
 import { analyse, useLazy } from './lazy';
@@ -316,7 +317,7 @@ function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
     else if (inRange(v)) {
       setRoadWidth(r.id, v);
       setErr(null);
-    } else setErr(`${draft} m was not applied: enter a width between ${ROAD_WIDTH_MIN} and ${ROAD_WIDTH_MAX} m. Still using ${n1(r.widthM)} m.`);
+    } else setErr(`${draft} m was not applied: enter a width between ${ROAD_WIDTH_MIN} and ${ROAD_WIDTH_MAX} m. Still using ${formatRoadWidth(r.widthM)} m.`);
     setDraft(null);
   };
   const title = r.name_en || r.name || 'Unnamed lane';
@@ -347,7 +348,7 @@ function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
             </span>
             {r.widthSource === 'user' && (
               <button className="link text-[12px]" onClick={() => setRoadWidth(r.id, null)}>
-                Use the {r.wsrc === 'bma' ? 'register' : 'default'} width ({n1(r.width)} m)
+                Use the {r.wsrc === 'bma' ? 'register' : 'default'} width ({formatRoadWidth(r.width)} m)
               </button>
             )}
           </div>
@@ -359,7 +360,7 @@ function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
             inputMode="decimal"
             min={ROAD_WIDTH_MIN}
             max={ROAD_WIDTH_MAX}
-            step={0.5}
+            step="any"
             value={draft ?? String(r.widthM)}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -466,7 +467,7 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
   }
   return (
     <div data-testid="width-sens">
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block h-[84px] w-full" role="img" aria-label={`Best floor area for widths of ${name} from ${n1(w0)} to ${n1(w1)} m`}>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block h-[84px] w-full" role="img" aria-label={`Best floor area for widths of ${name} from ${formatRoadWidth(w0)} to ${formatRoadWidth(w1)} m`}>
         <path d={area} fill="var(--c-ink)" opacity="0.08" />
         <path d={path} fill="none" stroke="var(--c-ink)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
         {s.flips.map((f) => (
@@ -481,19 +482,19 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
         )}
       </svg>
       <div className="num flex justify-between text-[11.5px] text-[var(--c-muted)]">
-        <span>{n1(w0)} m</span>
-        <span>{n1(w1)} m</span>
+        <span>{formatRoadWidth(w0)} m</span>
+        <span>{formatRoadWidth(w1)} m</span>
       </div>
       <p className="mt-1 text-[12px] text-[var(--c-muted)]">
-        Best floor area across plausible widths. <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({n1(cur)} m)
+        Best floor area across plausible widths. <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({formatRoadWidth(cur)} m)
         {s.flips.length ? '; dashed lines are where the answer changes.' : '.'}
       </p>
       {s.flips.length > 0 && (
         <ul className="mt-2 space-y-1" data-testid="width-flips">
           {s.flips.map((f) => (
             <li key={f.what + f.atWidthM} className="flex items-baseline gap-2 text-[13px]">
-              <button className="link num flex-none text-[13px]" onClick={() => setRoadWidth(s.roadId, f.atWidthM)} title={`Set the width to ${n1(f.atWidthM)} m`}>
-                {n1(f.atWidthM)} m
+              <button className="link num flex-none text-[13px]" onClick={() => setRoadWidth(s.roadId, f.atWidthM)} title={`Set the width to ${formatRoadWidth(f.atWidthM)} m`}>
+                {formatRoadWidth(f.atWidthM)} m
               </button>
               <span>{f.what}</span>
             </li>
@@ -512,10 +513,10 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
         <tbody>
           {changes.slice(0, 8).map((p) => (
             <tr key={p.widthM}>
-              <td className="num">{n1(p.widthM)} m</td>
+              <td className="num">{formatRoadWidth(p.widthM)} m</td>
               <td className="r">{m2(p.bestGfaM2)}</td>
               <td className="r">{n2(p.bestFar)}</td>
-              <td className="r">{p.towerAllowed ? 'Allowed' : 'No'}</td>
+              <td className="r">{p.towerAllowed ? 'Confirmed' : 'Not confirmed'}</td>
             </tr>
           ))}
         </tbody>
@@ -1014,7 +1015,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
           </span>
         </div>
         <Meter value={share} max={1} colour={on ? 'var(--c-accent)' : 'var(--c-ink-2)'} label={`Scheme ${d.id} FAR reached as a share of the cap`} />
-        <div className="num mt-1 text-[12px] text-[var(--c-muted)]">{n0(share * 100)} % of the FAR cap reached</div>
+        <div className="num mt-1 text-[12px] text-[var(--c-muted)]">{n1(share * 100)} % of the FAR cap reached · {d.farAreaM2 < d.gfaM2 - 1e-6 ? 'parking excluded from FAR' : 'all floor area counted in FAR'}</div>
       </div>
 
       <div className="mt-3 border-t border-[var(--c-line)] pt-3">

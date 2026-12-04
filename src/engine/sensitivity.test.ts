@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { computeWidthSensitivity } from './index';
-import { findRoads, findZone } from '../data/site';
+import { findRoads, findZone, roadNetworkFor } from '../data/site';
 import { EXAMPLE_PLOT } from '../ui/format';
 import type { RoadFC, ZoneFC } from '../data/load';
 import type { RoadInput, SiteInput } from './types';
@@ -9,11 +9,13 @@ import type { RoadInput, SiteInput } from './types';
 const load = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../public/data/${f}`, import.meta.url), 'utf8')) as T;
 
 function exampleInput(): SiteInput {
-  const roads = findRoads(EXAMPLE_PLOT, load<RoadFC>('roads.geojson'));
+  const data = load<RoadFC>('roads.geojson');
+  const roads = findRoads(EXAMPLE_PLOT, data);
   const zone = findZone(EXAMPLE_PLOT, load<ZoneFC>('zones.geojson'));
   return {
     plot: EXAMPLE_PLOT,
-    roads: roads.map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls })),
+    roadNetwork: roadNetworkFor(data, roads),
+    roads: roads.map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls, registered: r.wsrc === 'bma' })),
     buildingType: 'condo',
     zoneCode: zone?.code ?? null,
     options: { disabledRules: [], farBonusPct: 0, blankWallEdges: [], stationDistanceM: null },
@@ -52,7 +54,7 @@ describe('width sensitivity: Soi Phrom Chit (9.5 m, BMA register)', () => {
     const tower = ws.flips.find((f) => /tower becomes possible/i.test(f.what))!;
     expect(tower.atWidthM).toBe(10);
     expect(tower.what).toMatch(/10\.0 m.*MR33 ข้อ 2.*≥ 10 m/);
-    const r14 = ws.flips.find((f) => /setback/i.test(f.what))!;
+    const r14 = ws.flips.find((f) => /R14/.test(f.what))!;
     expect(r14.atWidthM).toBe(10);
     expect(r14.what).toMatch(/R14/);
   });

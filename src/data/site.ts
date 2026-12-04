@@ -2,7 +2,7 @@
 // distance to transit, and which context buildings sit on the plot.
 import { WATERWAY_SEARCH_M } from './constants';
 export { WATERWAY_SEARCH_M } from './constants';
-import type { LngLat, Ring, WaterwayInput, WaterwayKind } from '../engine';
+import type { LngLat, Ring, RoadNetwork, WaterwayInput, WaterwayKind } from '../engine';
 import { intersect, multiArea, multiToPaths, pathsToMulti, union } from '../engine/clip';
 import {
   bboxIntersects,
@@ -17,6 +17,7 @@ import {
   ringsOverlap,
   type XY,
 } from './geo';
+import { buildRoadNetwork, relevantRoadNetwork } from '../engine/roadNetwork';
 import type { BuildingFC, RoadFC, RoadProps, StationFC, WaterwayFC, ZoneFC } from './load';
 
 export interface ZoneHit {
@@ -63,6 +64,22 @@ export function findRoads(plot: LngLat[], roads: RoadFC | null): CandidateRoad[]
     out.push({ ...f.properties, centerline: coords, distM: d });
   }
   return out.sort((a, b) => a.distM - b.distM).slice(0, 8);
+}
+
+const networks = new WeakMap<RoadFC, RoadNetwork>();
+/** Junctions from the whole shipped road network, rather than only the eight nearby rows. */
+export function roadNetworkFor(roads: RoadFC | null, candidates: CandidateRoad[]): RoadNetwork {
+  if (!roads) return {};
+  let network = networks.get(roads);
+  if (!network) {
+    network = buildRoadNetwork(roads.features.map(f => ({
+      id: f.properties.id, name: f.properties.name_en || f.properties.name,
+      centerline: f.geometry.coordinates as LngLat[], widthM: f.properties.width,
+      widthSource: f.properties.wsrc, osmClass: f.properties.cls, registered: f.properties.wsrc === 'bma',
+    })));
+    networks.set(roads, network);
+  }
+  return relevantRoadNetwork(network, candidates.map(r => r.id));
 }
 
 export interface StationHit {

@@ -6,6 +6,7 @@ import { formatRaiNganWa } from '../../data/geo';
 import { useApp } from '../../store';
 import { STATUS_COLOUR, STATUS_LABEL } from '../bits';
 import { heightsOf } from '../sections';
+import { formatRoadWidth } from '../../engine/roadWidth';
 import { m, m2, n0, n1, n2 } from '../format';
 import { captureViews, PERSPECTIVE_ASPECT, PLAN_ASPECT, type Captured } from './capture';
 import { useAssumptions } from '../assumptions/useAssumptions';
@@ -147,7 +148,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                   </h1>
                   <p className="rp-head-sub">
                     {fronts.length
-                      ? fronts.map((r) => `${n1(r.widthM)} m right-of-way (${r.widthSource === 'bma' ? 'BMA register' : r.widthSource === 'user' ? 'figure entered by hand' : 'guessed from the road type'})`).join('; ')
+                      ? fronts.map((r) => `${formatRoadWidth(r.widthM)} m right-of-way (${r.widthSource === 'bma' ? 'BMA register' : r.widthSource === 'user' ? 'figure entered by hand' : 'guessed from the road type'})`).join('; ')
                       : 'No mapped frontage road'}
                     {site.station ? `, ${n0(site.station.distM)} m to ${site.station.name} station` : ''}
                   </p>
@@ -410,7 +411,7 @@ function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: n
         <span className="num" data-testid="report-gfa">
           {n0(d.gfaM2)}
         </span>{' '}
-        m² floor area, <span className="num">FAR {n2(d.far)}</span> of {n2(farCap)} ({n0(share * 100)} % of the cap)
+        m² floor area, <span className="num">FAR {n2(d.far)}</span> of {n2(farCap)} ({n1(share * 100)} % of the cap; {d.farAreaM2 < d.gfaM2 - 1e-6 ? 'parking excluded from FAR' : 'all floor area counted in FAR'})
       </div>
       <dl className="rp-facts">
         <dt>Roof deck</dt>

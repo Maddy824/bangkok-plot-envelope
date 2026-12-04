@@ -1,24 +1,22 @@
 // How the answer changes across the plausible width range of one road. Road widths are the least
 // certain input (most OSM roads only have a class default), and several rules switch at exact widths:
 // R14 road-setback brackets (10 m, 20 m) and R24 high-rise frontage (10 m, 18 m).
-import type { SiteInput, WidthSample, WidthSensitivity, WidthSource } from './types';
+import type { SiteInput, WidthSample, WidthSensitivity } from './types';
 import { RULES, ruleEnabled } from './rules';
 import { computeSite } from './index';
 import { bestDesign } from './limits';
-import { plausibleRange } from './roadWidth';
+import { formatRoadWidth, plausibleRange } from './roadWidth';
 
 export { plausibleRange };
 
 /** Widths where the law changes: R14 brackets and R24 road minimums (plus 6 m, the R14 small-building line). */
 export const THRESHOLDS_M = [6, RULES.R14.params.narrowW, RULES.R24.params.roadMinLargeM, RULES.R14.params.wideW];
 
-const r1 = (x: number) => Math.round(x * 100) / 100;
-
 function sampleWidths(lo: number, hi: number, current: number): number[] {
   const step = [0.5, 1, 2, 5].find((s) => (hi - lo) / s <= 24) ?? 5;
   const ws = new Set<number>([lo, hi]);
-  for (let w = Math.ceil(lo / step) * step; w <= hi + 1e-9; w += step) ws.add(r1(w));
-  if (current >= lo && current <= hi) ws.add(r1(current));
+  for (let w = Math.ceil(lo / step) * step; w <= hi + 1e-9; w += step) ws.add(w);
+  if (current >= lo && current <= hi) ws.add(current);
   for (const t of THRESHOLDS_M) if (t >= lo && t <= hi) ws.add(t);
   return [...ws].sort((a, b) => a - b);
 }
@@ -30,8 +28,8 @@ function bracket(W: number): number {
 
 function r14Sentence(at: number, b: number): string {
   const p = RULES.R14.params;
-  if (b === 1) return `The road setback changes at ${at.toFixed(1)} m: below it the building stands ${p.narrowFromCentreM} m from the road centreline; from ${p.narrowW} m it stands W/10 (${(at * p.midFraction).toFixed(1)} m) from the road boundary (R14, MR55 ข้อ 41).`;
-  if (b === 2) return `Above ${at.toFixed(1)} m the road setback drops to ${p.wideFromBoundaryM} m from the road boundary (R14, MR55 ข้อ 41).`;
+  if (b === 1) return `The road setback changes at ${at.toFixed(1)} m: for buildings over 2 storeys or 8 m, below it the building stands ${p.narrowFromCentreM} m from the road centreline; from ${p.narrowW} m it stands W/10 (${(at * p.midFraction).toFixed(1)} m) from the road boundary (R14, MR55 ข้อ 41).`;
+  if (b === 2) return `For buildings over 2 storeys or 8 m, above ${at.toFixed(1)} m the road setback changes to ${p.wideFromBoundaryM} m from the road boundary (R14, MR55 ข้อ 41).`;
   return `Below ${at.toFixed(1)} m the building must stand ${p.narrowFromCentreM} m from the road centreline (R14, MR55 ข้อ 41).`;
 }
 
@@ -40,13 +38,9 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
   const road = input.roads.find((x) => x.id === roadId);
   if (!road) return { roadId, currentWidthM: 0, widthSource: 'class-default', rangeM: [0, 0], samples: [], flips: [], computeMs: performance.now() - t0 };
   const rangeM = plausibleRange(road.widthM, road.widthSource, road.osmClass);
-  const r24on = ruleEnabled(input.options, 'R24');
-
-  let gfaCap = 0;
   const samples: WidthSample[] = sampleWidths(rangeM[0], rangeM[1], road.widthM).map((w) => {
     const res = computeSite({ ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) });
     if (!res.ok) return { widthM: w, bestGfaM2: 0, bestFar: 0, towerAllowed: false, lowriseGfaM2: 0, highriseGfaM2: 0 };
-    gfaCap = res.totals?.gfaCapM2 ?? gfaCap;
     const A = res.designs.find((d) => d.id === 'A');
     const B = res.designs.find((d) => d.id === 'B');
     const best = bestDesign(res.designs).design;
@@ -54,24 +48,25 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
     return {
       widthM: w,
       bestGfaM2,
-      bestFar: res.totals ? bestGfaM2 / res.totals.plotAreaM2 : 0,
-      towerAllowed: !r24on || B?.checks.find((c) => c.ruleId === 'R24')?.status === 'pass',
+      bestFar: best?.far ?? 0,
+      towerAllowed: !!B?.feasible && B.gfaM2 > 0 && B.isHighRise &&
+        ['R23', 'R24'].every(id => !ruleEnabled(input.options, id) || B.checks.find(c => c.ruleId === id)?.status === 'pass'),
       lowriseGfaM2: A?.gfaM2 ?? 0,
       highriseGfaM2: B?.feasible ? B.gfaM2 : 0,
     };
   });
 
   const flips: { what: string; atWidthM: number }[] = [];
-  const p24 = RULES.R24.params;
-  const need = gfaCap > p24.largeGfaM2 ? p24.roadMinLargeM : p24.roadMinM;
   for (let k = 1; k < samples.length; k++) {
     const a = samples[k - 1];
     const b = samples[k];
     if (a.towerAllowed !== b.towerAllowed) {
+      const p24 = RULES.R24.params;
+      const need = b.highriseGfaM2 > p24.largeGfaM2 ? p24.roadMinLargeM : p24.roadMinM;
       flips.push(
         b.towerAllowed
-          ? { what: `A tower becomes possible at ${b.widthM.toFixed(1)} m: MR33 ข้อ 2 needs ≥ ${need} m right-of-way${need === p24.roadMinLargeM ? ' when total floor area exceeds 30,000 m²' : ''}.`, atWidthM: b.widthM }
-          : { what: `A tower stops being possible at ${b.widthM.toFixed(1)} m (MR33 ข้อ 2).`, atWidthM: b.widthM },
+          ? { what: `A tower becomes possible at ${formatRoadWidth(b.widthM)} m: the tested scheme fits and satisfies the enabled frontage and setback checks${ruleEnabled(input.options, 'R24') ? ` (MR33 ข้อ 2 needs ≥ ${need} m right-of-way)` : ''}.`, atWidthM: b.widthM }
+          : { what: `A tower is no longer confirmed at ${formatRoadWidth(b.widthM)} m: the tested scheme does not fit or its road checks need verification.`, atWidthM: b.widthM },
       );
     }
   }

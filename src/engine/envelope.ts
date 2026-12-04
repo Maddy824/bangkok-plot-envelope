@@ -19,7 +19,7 @@ import earcut from 'earcut';
 import type { Binding, EdgeInfo, Envelope, Face, Ring, Tier, XY, XYZ } from './types';
 import { ringArea } from './polygon';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
-import { edgeDistances, setbackFootprint, type Regime, type SetbackOpts } from './setbacks';
+import { edgeDistances, roadSetback, setbackFootprint, type Regime, type SetbackOpts } from './setbacks';
 import { type Governance, type Lin, planeLin, ceilingAt, clipHalf, bigBox } from './heightPlane';
 import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea } from './clip';
 import type { Paths64 } from 'clipper2-ts';
@@ -35,6 +35,8 @@ export interface EnvContext {
   floorM?: number;
   /** R27 forbidden zone around waterways (mm paths), subtracted from every tier; empty if none */
   water?: Paths64;
+  /** R23 forbidden strips around actual mapped public road right-of-way. */
+  roadForbidden?: Paths64;
   /** road id -> display name, for binding labels */
   roadNames?: Record<string, string>;
 }
@@ -46,7 +48,7 @@ export interface EnvModel {
   cap: number;
   /** allowed plate region for a floor whose top is at z (setback tier and cap at z) and whose
    * highest point (z plus any parapet) is at zPlane (height-plane test) */
-  regionAt(z: number, zPlane?: number): Ring[][];
+  regionAt(z: number, zPlane?: number, tallBuilding?: boolean): Ring[][];
   /** footprint tier index containing height z (setbacks for parts of the building up to z) */
   tierAt(z: number): number;
   ceiling(p: XY, cap: number): number;
@@ -118,8 +120,9 @@ interface Cell {
   roadId?: string;
 }
 
-function tierLevels(regime: Regime, cap: number, opts: SetbackOpts): number[] {
+function tierLevels(regime: Regime, cap: number, opts: SetbackOpts, roadStep: boolean): number[] {
   const lv = new Set<number>();
+  if (roadStep) lv.add(RULES.R14.params.smallHeightM);
   if (!(regime === 'highrise' && ruleEnabled(opts, 'R23'))) {
     lv.add(RULES.R21.params.lowM);
     if (opts.blankWallEdges.length) lv.add(RULES.R22.params.lowM);
@@ -139,14 +142,33 @@ export function orientFace(points: XYZ[], hint: XYZ): XYZ[] {
   return nx * hint[0] + ny * hint[1] + nz * hint[2] < 0 ? [...points].reverse() : points;
 }
 
+/** Exact extrema of each linear height field over its clipped governing cell.
+ * Cell vertices include the interior road-plane ridges missed by footprint-only sampling. */
+export function planeExtrema(gov: Governance, footprint: Ring[][]): { min: number; max: number } {
+  let min = Infinity, max = -Infinity;
+  if (gov.pieces.length === 1) {
+    const h = planeLin(gov.pieces[0].plane);
+    for (const poly of footprint) for (const p of poly[0]) { const v = linAt(h, p); min = Math.min(min, v); max = Math.max(max, v); }
+    return { min, max };
+  }
+  const F = multiToPaths(footprint);
+  for (const pc of gov.pieces) {
+    const h = planeLin(pc.plane);
+    for (const poly of pathsToMulti(intersect(F, [toPath(pc.region)]), 1e-6)) for (const ring of poly) for (const p of ring) {
+      const v = linAt(h, p);
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+    }
+  }
+  return { min, max };
+}
+
 export function displayCapHighrise(ctx: EnvContext, F0: Ring[][]): number {
   const floorM = ctx.floorM ?? ASSUMPTIONS.residentialFloorM;
   const nF = Math.max(1, Math.ceil(ctx.gfaCap / ASSUMPTIONS.minTowerPlateM2));
   const farH = ASSUMPTIONS.groundFloorM + (nF - 1) * floorM + ASSUMPTIONS.parapetM;
-  let planeMax = 0;
-  const any = ctx.gov.pieces.length > 0;
-  for (const poly of F0) for (const p of poly[0]) planeMax = Math.max(planeMax, ceilingAt(ctx.gov, p, Infinity));
-  return Math.min(ASSUMPTIONS.displayCapM, farH, any ? planeMax : Infinity);
+  const planeMax = ctx.gov.pieces.length ? Math.max(0, planeExtrema(ctx.gov, F0).max) : Infinity;
+  return Math.min(ASSUMPTIONS.displayCapM, farH, planeMax);
 }
 
 export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
@@ -155,7 +177,13 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
 
   // footprints first (cap for high-rise depends on F_0)
   const provisionalCap = regime === 'lowrise' ? lowCap : ASSUMPTIONS.displayCapM;
-  let levels = tierLevels(regime, provisionalCap, opts);
+  const roadStep = regime === 'lowrise' && ruleEnabled(opts, 'R14') && ctx.edges.some(e =>
+    e.widthM !== null && e.centerlineDistM !== null &&
+    roadSetback(e.widthM, e.centerlineDistM, false) < roadSetback(e.widthM, e.centerlineDistM, true));
+  let levels = tierLevels(regime, provisionalCap, opts, roadStep);
+  // A tall building must obey R14 at its ground plate too, not just above 8 m.
+  const tallRoadMask = roadStep ? multiToPaths(setbackFootprint(ring, ctx.edges.map(e =>
+    e.widthM !== null && e.centerlineDistM !== null ? roadSetback(e.widthM, e.centerlineDistM, true) : 0))) : null;
   const footprints: Ring[][][] = [];
   const tierDistances: number[][] = [];
   let waterLossM2 = 0;
@@ -168,6 +196,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
       F = pathsToMulti(difference(multiToPaths(F), ctx.water));
       if (k === 0) waterLossM2 = before - multiArea(F);
     }
+    if (regime === 'highrise' && ctx.roadForbidden?.length && ruleEnabled(opts, 'R23')) F = pathsToMulti(difference(multiToPaths(F), ctx.roadForbidden));
     if (k > 0) F = pathsToMulti(intersect(multiToPaths(F), multiToPaths(footprints[k - 1])));
     footprints.push(F);
   }
@@ -181,7 +210,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   }
 
   const tiers: Tier[] = levels.map((zTo, k) => ({ zFrom: k === 0 ? 0 : levels[k - 1], zTo, polygons: footprints[k] }));
-  const stepRule = (z: number) => (z === RULES.R22.params.lowM && opts.blankWallEdges.length ? 'R22' : 'R21');
+  const stepRule = (z: number) => (roadStep && z === RULES.R14.params.smallHeightM ? 'R14' : z === RULES.R22.params.lowM && opts.blankWallEdges.length ? 'R22' : 'R21');
 
   // cells
   const cells: Cell[] = [];
@@ -197,7 +226,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         cells.push({ polys: pathsToMulti(D, 1e-6), f: flatF, kind: 'roof', ruleId: topRule });
         continue;
       }
-      const P = intersect(D, [toPath(pc.region)]);
+      const P = gov.pieces.length === 1 ? D : intersect(D, [toPath(pc.region)]);
       if (!P.length) continue;
       const h = planeLin(pc.plane);
       const flat = pathsToMulti(intersect(P, [halfPlanePath(ring, { a: h.a, b: h.b, c: h.c - Z })]), 1e-6);
@@ -255,6 +284,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
         best = edgeRule[i];
       }
     }
+    if (!best && regime === 'highrise' && ctx.roadForbidden?.length && ruleEnabled(opts, 'R23') && distToPaths(m, ctx.roadForbidden) < 0.05) return 'R23';
     if (!best && ctx.water?.length && distToPaths(m, ctx.water) < 0.05) return 'R27';
     return best;
   };
@@ -361,10 +391,15 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
     const k = tiers.findIndex((t) => z <= t.zTo + 1e-9);
     return k < 0 ? tiers.length - 1 : k;
   };
-  const regionAt = (z: number, zPlane: number = z): Ring[][] => {
+  const regionAt = (z: number, zPlane: number = z, tallBuilding = zPlane > RULES.R14.params.smallHeightM): Ring[][] => {
     if (empty || z > cap + 1e-9) return [];
-    const F = multiToPaths(footprints[tierAt(z)]);
+    const base = multiToPaths(footprints[tierAt(z)]);
+    const F = tallBuilding && tallRoadMask && z <= RULES.R14.params.smallHeightM ? intersect(base, tallRoadMask) : base;
     if (!gov.pieces.length) return pathsToMulti(F);
+    if (gov.pieces.length === 1) {
+      const h = planeLin(gov.pieces[0].plane);
+      return pathsToMulti(intersect(F, [halfPlanePath(ring, { a: h.a, b: h.b, c: h.c - zPlane })]));
+    }
     const parts = gov.pieces.flatMap((pc) => {
       const h = planeLin(pc.plane);
       return intersect(intersect(F, [toPath(pc.region)]), [halfPlanePath(ring, { a: h.a, b: h.b, c: h.c - zPlane })]);

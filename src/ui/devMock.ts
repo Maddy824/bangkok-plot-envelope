@@ -38,6 +38,7 @@ function design(id: 'A' | 'B', plot: number, fp: Ring, n: number, h: number, pod
     summary: id === 'A' ? 'Stops below the 23 m line, so 2–3 m side setbacks apply.' : 'Clears 6 m from every boundary and climbs to the FAR cap.',
     floors,
     gfaM2: gfa,
+    farAreaM2: gfa,
     far: gfa / plot,
     footprintM2: area(fp),
     openLandM2: plot - area(fp),

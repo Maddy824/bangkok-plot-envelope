@@ -43,15 +43,16 @@ describe('envelope on a 30 x 40 m plot fronting a 31 m road (Sukhumvit-like)', (
   const roads: LocalRoad[] = [{ id: 's', widthM: 31, line: [[-100, -15.5], [200, -15.5]] }];
   const c = ctx(rect(30, 40), roads);
 
-  it('low-rise: tiers 0–9 m (2 m all round) and 9–23 m (3 m sides, 2 m road)', () => {
+  it('low-rise: small-building R14 tier to 8 m, then 2 m road setback and R21 tiers', () => {
     const env = buildEnvelope(c, 'lowrise');
     expect(env.envelope.empty).toBe(false);
-    expect(env.envelope.tiers.map((t) => [t.zFrom, t.zTo])).toEqual([[0, 9], [9, 23]]);
-    // 26 × 36 = 936; 24 × 35 = 840
-    expect(multiArea(env.envelope.tiers[0].polygons)).toBeCloseTo(936, 1);
-    expect(multiArea(env.envelope.tiers[1].polygons)).toBeCloseTo(840, 1);
-    // plane at the 2 m line is 2 × (31 + 2) = 66 m > 23 → flat; volume = 936·9 + 840·14 = 20,184 m³
-    expect(env.envelope.volumeM3).toBeCloseTo(20184, 0);
+    expect(env.envelope.tiers.map((t) => [t.zFrom, t.zTo])).toEqual([[0, 8], [8, 9], [9, 23]]);
+    // 26 × 38 = 988 (small); 26 × 36 = 936; 24 × 35 = 840
+    expect(multiArea(env.envelope.tiers[0].polygons)).toBeCloseTo(988, 1);
+    expect(multiArea(env.envelope.tiers[1].polygons)).toBeCloseTo(936, 1);
+    expect(multiArea(env.envelope.tiers[2].polygons)).toBeCloseTo(840, 1);
+    // plane at the 2 m line is 2 × (31 + 2) = 66 m > 23 → flat; volume = 988·8 + 936·1 + 840·14 = 20,600 m³
+    expect(env.envelope.volumeM3).toBeCloseTo(20600, 0);
     expect(env.envelope.maxHeightM).toBe(23);
   });
 
@@ -84,7 +85,8 @@ describe('envelope on a 30 x 40 m plot fronting a 31 m road (Sukhumvit-like)', (
 
   it('regionAt shrinks with height and is empty above the cap', () => {
     const env = buildEnvelope(c, 'lowrise');
-    expect(multiArea(env.regionAt(5))).toBeCloseTo(936, 1);
+    expect(multiArea(env.regionAt(5))).toBeCloseTo(988, 1);
+    expect(multiArea(env.regionAt(5, 6.5, true))).toBeCloseTo(936, 1); // a tall building’s ground plate
     expect(multiArea(env.regionAt(20))).toBeCloseTo(840, 1);
     expect(env.regionAt(23.5)).toEqual([]);
   });
