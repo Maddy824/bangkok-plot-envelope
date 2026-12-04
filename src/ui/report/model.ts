@@ -1,6 +1,7 @@
 // Plain derivations for the study sheet (no React): grouped floor schedules, envelope footprints,
 // checklist counts, the rules worth printing.
-import { BUILDING_TYPES, type CheckStatus, type Design, type Envelope, type Floor, type FloorUse, type Ring, type RuleEval, type SiteResult } from '../../engine';
+import { BUILDING_TYPES } from '../../engine/rules';
+import { type CheckStatus, type Design, type Envelope, type Floor, type FloorUse, type Ring, type RuleEval, type SiteResult } from '../../engine';
 
 const ringArea = (r: Ring) => {
   let a = 0;

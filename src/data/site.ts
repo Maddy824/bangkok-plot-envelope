@@ -1,5 +1,7 @@
 // Derives the engine inputs that come from site data: zone, nearby roads,
 // distance to transit, and which context buildings sit on the plot.
+import { WATERWAY_SEARCH_M } from './constants';
+export { WATERWAY_SEARCH_M } from './constants';
 import type { LngLat, Ring, WaterwayInput, WaterwayKind } from '../engine';
 import { intersect, multiArea, multiToPaths, pathsToMulti, union } from '../engine/clip';
 import {
@@ -139,7 +141,6 @@ export function zoneShares(plot: LngLat[], zones: ZoneFC | null): ZoneShare[] {
 
 /* ---------------- Waterways near the plot (R27) ---------------- */
 
-export const WATERWAY_SEARCH_M = 30;
 const LINE_KINDS: WaterwayKind[] = ['river', 'canal', 'drain', 'ditch', 'stream'];
 
 export interface NearWaterways {

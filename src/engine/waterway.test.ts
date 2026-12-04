@@ -80,6 +80,13 @@ describe('waterway setbacks (R27, MR55 ข้อ 42)', () => {
     expect(i.message).toMatch(/Khlong Test/);
   });
 
+  it('a plot completely in water is refused even without a road or with R27 switched off', () => {
+    const res = computeSite({ ...input([canal(15, 80)], ['R27']), roads: [] });
+    expect(res.ok).toBe(false);
+    expect(res.envelopes).toBeNull();
+    expect(res.issues.find(x => x.code === 'plot-in-water')).toMatchObject({ severity: 'error', message: expect.stringMatching(/Redraw/) });
+  });
+
   it('designs stay out of the waterway setback', () => {
     const res = computeSite(input([lake]));
     const x0 = Math.min(...res.plotLocal.map((p) => p[0]));

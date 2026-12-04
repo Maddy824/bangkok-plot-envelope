@@ -4,20 +4,20 @@
 // are dropped by sequence number.
 import { create } from 'zustand';
 import type { LngLat, Ring, SiteResult } from '../../engine';
-import type { BuildingFC } from '../../data/load';
 import { useApp } from '../../store';
-import { LatestWinsChannel, Superseded, type WorkerLike } from '../../worker/channel';
-import { InlineWorker } from '../../worker/inline';
+import { LatestWinsChannel, Superseded } from '../../worker/channel';
 import { sunPosition, MIN_SHADOW_ALTITUDE_DEG, type SunPosition } from '../../engine/sun';
 import type { SunPayload } from './handle';
 import type { DayResult, NowResult } from './study';
-import { selectNeighbours, type Neighbour } from './neighbours';
+import { withDataCache } from '../../worker/dataWorker';
 import { bangkokToUtc, fmtHM, presetDate, todayBangkok, toBangkok, TIME_MAX, TIME_MIN, validDateISO, type Preset } from './time';
+import { connectShadows, notifyShadows } from './bridge';
 import { sameSunContext } from './context';
 import { centroidOf } from './summary';
 
 export interface SunState {
   on: boolean;
+  error: string | null;
   preset: Preset;
   dateISO: string;
   minutes: number;
@@ -49,6 +49,7 @@ function dateFor(p: Exclude<Preset, 'custom'>): string {
 
 export const useSun = create<SunState>((set) => ({
   on: false,
+  error: null,
   preset: 'today',
   dateISO: todayBangkok(),
   minutes: (() => {
@@ -63,7 +64,7 @@ export const useSun = create<SunState>((set) => ({
   wantNow: '',
   wantDay: '',
   dirty: false,
-  setOn: (on) => set(on ? { on } : { on, playing: false }),
+  setOn: (on) => set(on ? { on, error: null, wantNow: '', wantDay: '' } : { on, playing: false }),
   setPreset: (preset) => set({ preset, dateISO: dateFor(preset) }),
   setDate: (dateISO) => { if (validDateISO(dateISO)) set({ dateISO, preset: 'custom' }); },
   setMinutes: (m) => set({ minutes: clampTime(m) }),
@@ -90,22 +91,12 @@ export function shadowLayerData(result: SiteResult | null): { origin: LngLat; sc
 let channel: LatestWinsChannel | null = null;
 function sunChannel(): LatestWinsChannel {
   channel ??= new LatestWinsChannel(
-    () => new Worker(new URL('./sun.worker.ts', import.meta.url), { type: 'module', name: 'sun' }) as unknown as WorkerLike,
-    () => new InlineWorker(() => import('./handle').then((m) => m.handleSun as never)),
+    () => withDataCache(new Worker(new URL('./sun.worker.ts', import.meta.url), { type: 'module', name: 'sun' })),
   );
   return channel;
 }
 
 // --- controller ----------------------------------------------------------------
-
-let neighbourCache: { result: SiteResult; data: BuildingFC | null; hidden: number[]; list: Neighbour[] } | null = null;
-function neighboursFor(result: SiteResult, data: BuildingFC | null, hidden: number[]): Neighbour[] {
-  const c = neighbourCache;
-  if (c && c.data === data && c.hidden === hidden && c.result.origin === result.origin && c.result.plotLocal === result.plotLocal) return c.list;
-  const list = data ? selectNeighbours(data, result.origin, result.plotLocal, hidden) : [];
-  neighbourCache = { result, data, hidden, list };
-  return list;
-}
 
 let started = false;
 let seqNow = 0;
@@ -117,6 +108,10 @@ let lastResult: SiteResult | null = null;
 export function startSunController(): void {
   if (started) return;
   started = true;
+  connectShadows(shadowLayerData);
+  useSun.subscribe((s, p) => {
+    if (s.now !== p.now || s.on !== p.on || (s.wantNow !== p.wantNow && !sameSunContext(s.wantNow, p.wantNow))) notifyShadows();
+  });
   let frame = 0;
   let resultId = 0;
   const schedule = () => {
@@ -143,17 +138,17 @@ export function startSunController(): void {
     const useEnvelope = !s.schemeShown || !design;
     const envelopeFaces = useEnvelope && env && !env.empty ? env.faces : useEnvelope ? [] : null;
     const floors = design?.floors ?? [];
-    const neighbours = neighboursFor(r, a.data?.buildings ?? null, a.site.hiddenBuildings);
+    const context = { plot: r.plotLocal, hidden: a.site.hiddenBuildings };
 
     const nowKey = `${resultId}|${a.design}|${a.regime}|${useEnvelope}|${s.dateISO}|${s.minutes}`;
     const dayKey = `${resultId}|${a.design}|${s.dateISO}`;
     if (nowKey !== s.wantNow) {
       const seq = ++seqNow;
       const origin = r.origin;
-      useSun.setState({ wantNow: nowKey });
+      useSun.setState({ wantNow: nowKey, error: null });
       const payload: SunPayload = {
-        kind: 'now',
-        input: { utcMs: bangkokToUtc(s.dateISO, s.minutes).getTime(), origin, plotLocal: r.plotLocal, frontage: r.edges, floors, envelopeFaces, neighbours },
+        kind: 'now', data: a.data, context,
+        input: { utcMs: bangkokToUtc(s.dateISO, s.minutes).getTime(), origin, plotLocal: r.plotLocal, frontage: r.edges, floors, envelopeFaces, neighbours: [] },
       };
       sunChannel()
         .request<NowResult>('now', payload)
@@ -165,13 +160,13 @@ export function startSunController(): void {
             appliedNow = seq;
             useSun.setState({ now: { ...rep.value, origin, key: nowKey }, nowMs: rep.ms });
           },
-          (err) => void (err instanceof Superseded || console.error(err)),
+          (err) => { if (!(err instanceof Superseded) && useSun.getState().on && r === useApp.getState().result && useSun.getState().wantNow === nowKey) useSun.setState({ error: String(err), playing: false }); },
         );
     }
     if (dayKey !== s.wantDay) {
       const seq = ++seqDay;
       useSun.setState({ wantDay: dayKey });
-      const payload: SunPayload = { kind: 'day', input: { dateISO: s.dateISO, origin: r.origin, floors, neighbours } };
+      const payload: SunPayload = { kind: 'day', data: a.data, context, input: { dateISO: s.dateISO, origin: r.origin, floors, neighbours: [] } };
       sunChannel()
         .request<DayResult>('day', payload)
         .then(
@@ -179,7 +174,7 @@ export function startSunController(): void {
             if (!useSun.getState().on || r !== useApp.getState().result || seq !== seqDay) return;
             useSun.setState({ day: { ...rep.value, key: dayKey } });
           },
-          (err) => void (err instanceof Superseded || console.error(err)),
+          (err) => { if (!(err instanceof Superseded) && useSun.getState().on && r === useApp.getState().result && useSun.getState().wantDay === dayKey) useSun.setState({ error: String(err), playing: false }); },
         );
     }
   };

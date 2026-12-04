@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LatestWinsChannel, Superseded, type WorkerLike } from './channel';
 
 /** A worker that records what it is sent and answers only when the test says so. */
@@ -26,10 +26,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function make() {
   const w = new FakeWorker();
-  const fallback = () => {
-    throw new Error('fallback must not be used while the worker works');
-  };
-  return { w, ch: new LatestWinsChannel(() => w, fallback) };
+  return { w, ch: new LatestWinsChannel(() => w) };
 }
 
 describe('LatestWinsChannel', () => {
@@ -65,6 +62,7 @@ describe('LatestWinsChannel', () => {
     w.reply(0, 1);
     void ch.request('site', 'b');
     expect(w.posted[1].id).toBeGreaterThan(w.posted[0].id);
+    w.reply(1, 2);
   });
 
   it('keeps the latest pending input per slot, so analyses for different roads do not drop each other', async () => {
@@ -100,57 +98,45 @@ describe('LatestWinsChannel', () => {
     expect(ch.busy).toBe(false);
   });
 
-  it('falls back to the main-thread backend when the worker cannot be constructed', async () => {
-    const inline = new FakeWorker();
-    const ch = new LatestWinsChannel(
-      () => {
-        throw new Error('no Worker here');
-      },
-      () => inline,
-    );
-    const a = ch.request('site', 'a');
-    expect(inline.posted.map((m) => m.payload)).toEqual(['a']);
-    inline.reply(0, 1);
-    await expect(a).resolves.toMatchObject({ value: { echo: 'a' } });
-    expect(ch.backend).toBe('main-thread');
+  it('rejects when construction fails and retries on the next request', async () => {
+    const w = new FakeWorker();
+    let attempts = 0;
+    const ch = new LatestWinsChannel(() => {
+      if (!attempts++) throw new Error('no Worker');
+      return w;
+    });
+    await expect(ch.request('site', 'a')).rejects.toThrow(/start/);
+    const b = ch.request('site', 'b');
+    w.reply(0, 2);
+    await expect(b).resolves.toMatchObject({ value: { echo: 'b' } });
   });
 
-  it('when the worker fails to start (error before any reply), re-sends the request to the fallback', async () => {
+  it('rejects a startup crash and never runs inline', async () => {
     const w = new FakeWorker();
-    const inline = new FakeWorker();
-    const ch = new LatestWinsChannel(() => w, () => inline);
-    expect(ch.backend).toBe('worker');
+    const ch = new LatestWinsChannel(() => w);
     const a = ch.request('site', 'a');
     w.onerror?.(new Event('error'));
+    await expect(a).rejects.toThrow(/stopped/);
     expect(w.terminated).toBe(true);
-    expect(inline.posted.map((m) => m.payload)).toEqual(['a']);
-    inline.reply(0, 1);
-    await expect(a).resolves.toMatchObject({ value: { echo: 'a' } });
-    expect(ch.backend).toBe('main-thread');
   });
 
-  it('after the worker has worked, a crash restarts a fresh worker instead of computing on the main thread', async () => {
-    const workers: FakeWorker[] = [];
-    const ch = new LatestWinsChannel(
-      () => {
+  it('times out a silent worker and gives the queued request a fresh worker', async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: FakeWorker[] = [];
+      const ch = new LatestWinsChannel(() => {
         const w = new FakeWorker();
         workers.push(w);
         return w;
-      },
-      () => {
-        throw new Error('fallback must not be used');
-      },
-    );
-    const a = ch.request('site', 'a');
-    workers[0].reply(0, 1);
-    await a;
-    const b = ch.request('site', 'b');
-    workers[0].onerror?.(new Event('error'));
-    await expect(b).rejects.toThrow(/stopped/);
-    expect(workers).toHaveLength(2);
-    expect(ch.backend).toBe('worker');
-    const c = ch.request('site', 'c');
-    workers[1].reply(0, 2);
-    await expect(c).resolves.toMatchObject({ value: { echo: 'c' } });
+      }, 100);
+      const a = ch.request('site', 'a');
+      const rejection = expect(a).rejects.toThrow(/timed out/);
+      const b = ch.request('site', 'b');
+      await vi.advanceTimersByTimeAsync(100);
+      await rejection;
+      expect(workers[0].terminated).toBe(true);
+      workers[1].reply(0, 2);
+      await expect(b).resolves.toMatchObject({ value: { echo: 'b' } });
+    } finally { vi.useRealTimers(); }
   });
 });

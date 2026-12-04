@@ -279,3 +279,17 @@ input[type='range'] {
     animation: none !important;
   }
 }
+
+/* Keep focus visible inside scrolling rows and MapLibre's compact controls. */
+.tabs button:focus-visible, .maplibregl-ctrl-group button:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -3px;
+}
+.maplibregl-canvas:focus-visible {
+  outline: 3px solid var(--c-accent);
+  outline-offset: -3px;
+}
+summary:focus-visible { outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+}

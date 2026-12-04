@@ -41,6 +41,11 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   await page.getByTestId('share-study').click();
   const sheet = page.getByTestId('report-sheet');
   await expect(sheet).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect.poll(() => page.locator('#root').evaluate(el => (el as HTMLElement).inert)).toBe(true);
+  await page.keyboard.press('Shift+Tab');
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.rp-root'))).toBe(true);
+
 
   // The map image arrives without blocking: a spinner first, then a real picture (not a blank canvas).
   const img = page.getByTestId('report-map-3d');
@@ -134,6 +139,7 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('report')).toHaveCount(0);
   await expect(page.getByTestId('share-study')).toBeFocused();
+  await expect.poll(() => page.locator('#root').evaluate(el => (el as HTMLElement).inert)).toBe(false);
 
   expect(problems, problems.join('\n')).toEqual([]);
 });

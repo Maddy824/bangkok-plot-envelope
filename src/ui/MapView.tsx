@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AttributionControl, Map as MLMap, NavigationControl, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapLibreOverlay } from '@deck.gl/maplibre';
+import type { MapLibreOverlay } from '@deck.gl/maplibre';
 import {
   TerraDraw,
   TerraDrawPolygonMode,
@@ -15,10 +15,9 @@ import {
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import type { LngLat } from '../engine';
 import { useApp } from '../store';
-import { buildLayers, buildShadowLayers } from './layers';
+import type * as LayerModule from './layers';
 import { cacheByKeys } from './layerCache';
-import { shadowLayerData, useSun } from './sun/store';
-import { sameSunContext } from './sun/context';
+import { shadowLayerData, subscribeShadows } from './sun/bridge';
 import { bboxOf } from '../data/geo';
 
 setWorkerUrl(workerUrl);
@@ -77,27 +76,11 @@ function padFor(map: MLMap) {
 
 const round = (p: number[]): LngLat => [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];
 
-/** "Updating…" only when the shown result has been older than the inputs for a moment (no flicker on fast computes). */
-function Updating() {
-  const stale = useApp((s) => s.inputVersion > s.resultVersion);
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    if (!stale) return setShow(false);
-    const t = window.setTimeout(() => setShow(true), 150);
-    return () => window.clearTimeout(t);
-  }, [stale]);
-  if (!show) return null;
-  return (
-    <div role="status" data-testid="updating" className="pointer-events-none absolute left-1/2 top-16 -translate-x-1/2 rounded-md bg-[var(--c-surface)]/90 px-2.5 py-1 text-xs text-[var(--c-muted)] shadow-sm">
-      Updating…
-    </div>
-  );
-}
-
 export function MapView({ showMassing }: { showMassing: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [basemapDown, setBasemapDown] = useState(false);
+  const mapStatus = useApp(s => s.mapStatus);
+
   const showMassingRef = useRef(showMassing);
   const refreshRef = useRef<() => void>(() => {});
 
@@ -108,7 +91,9 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
   useEffect(() => {
     if (!el.current) return;
+    useApp.getState().setMapStatus('loading');
     if (!webgl2Available()) {
+      useApp.getState().setMapStatus('unavailable');
       setError('This browser or device has WebGL2 switched off, which the 3D map needs. Try a current Chrome, Edge, Firefox or Safari with hardware acceleration on.');
       return;
     }
@@ -125,11 +110,13 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       // Exposed for Playwright camera control and performance measurement.
       window.__app.map = map;
     } catch (e) {
-      setError(`The 3D map could not start (${e instanceof Error ? e.message : String(e)}). WebGL2 is required.`);
+      useApp.getState().setMapStatus('unavailable');
+      setError(`The 3D map could not start (${e instanceof Error ? e.message : String(e)}). WebGL2 is required. Enable hardware acceleration or try another browser.`);
       return;
     }
     map.addControl(
       new AttributionControl({
+        compact: window.innerWidth < 900 ? true : undefined,
         customAttribution: [
           'Buildings, roads, stations © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL)',
           'Road widths and zoning: Bangkok Metropolitan Administration (BMA)',
@@ -137,14 +124,14 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       }),
       'bottom-right',
     );
-    map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
+    map.addControl(new NavigationControl({ visualizePitch: true }), window.innerWidth < 900 ? 'top-right' : 'bottom-right');
 
     let loaded = false;
     let fallback = false;
     const useFallback = () => {
       if (loaded || fallback) return;
       fallback = true;
-      setBasemapDown(true);
+      useApp.getState().setBasemapDown(true);
       map.setStyle(FALLBACK_STYLE);
     };
     const fallbackTimer = window.setTimeout(useFallback, 12000);
@@ -160,6 +147,9 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     });
 
     let overlay: MapLibreOverlay | null = null;
+    let layerModule: typeof LayerModule | null = null;
+    let overlayLoading = false;
+    let disposed = false;
     let draw: TerraDraw | null = null;
     let lastFromDraw = '';
     let pendingEnvelope = false;
@@ -168,7 +158,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
     const staticLayers = cacheByKeys(() => {
       const s = useApp.getState();
-      return buildLayers({
+      return layerModule!.buildLayers({
         result: s.result,
         regime: s.regime,
         design: s.design,
@@ -178,7 +168,10 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       });
     });
     const refresh = () => {
-      if (!overlay) return;
+      if (!overlay || !layerModule) {
+        if (loaded && useApp.getState().result?.envelopes) void ensureOverlay();
+        return;
+      }
       const s = useApp.getState();
       if (s.result !== lastResult) {
         lastResult = s.result;
@@ -186,7 +179,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       }
       overlay.setProps({
         layers: [
-          ...buildShadowLayers(shadowLayerData(s.result)),
+          ...layerModule.buildShadowLayers(shadowLayerData(s.result)),
           ...staticLayers([s.result, s.regime, s.design, s.hoverRule, showMassingRef.current]),
         ],
       });
@@ -206,7 +199,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
 
     const addDataLayers = () => {
       const data = useApp.getState().data;
-      if (!data || !loaded || map.getSource('ctx-buildings-src') || map.getSource('zones-src') || map.getSource('roads-src')) {
+      if (!data || !loaded) {
         return;
       }
       const beforeId = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
@@ -239,7 +232,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           beforeId,
         );
       }
-      if (data.zones) {
+      if (data.zones && !map.getSource('zones-src')) {
         map.addSource('zones-src', { type: 'geojson', data: data.zones });
         map.addLayer(
           { id: 'zones-fill', type: 'fill', source: 'zones-src', filter: ['==', ['get', 'zone'], 'ย.10'], paint: { 'fill-color': ['get', 'colour'], 'fill-opacity': 0.05 } },
@@ -256,7 +249,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           beforeId,
         );
       }
-      if (data.roads) {
+      if (data.roads && !map.getSource('roads-src')) {
         map.addSource('roads-src', { type: 'geojson', data: data.roads });
         map.addLayer(
           {
@@ -270,7 +263,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           beforeId,
         );
       }
-      if (data.buildings) {
+      if (data.buildings && !map.getSource('ctx-buildings-src')) {
         map.addSource('ctx-buildings-src', { type: 'geojson', data: data.buildings });
         map.addLayer({
           id: 'ctx-buildings',
@@ -315,8 +308,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           .getState()
           .setDrawMessage(
             reason && /intersect/i.test(reason)
-              ? 'That shape would cross itself, so the change was not applied. Plot boundaries must not cross.'
-              : `That change was not applied${reason ? ` (${reason})` : ''}.`,
+              ? 'That shape would cross itself, so the change was not applied. Choose a corner that does not cross another edge.'
+              : `That change was not applied${reason ? ` (${reason})` : ''}. Try another corner.`,
           );
       const validation = (f: GeoJSONStoreFeatures) => {
         const v = ValidateNotSelfIntersecting(f);
@@ -442,17 +435,55 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
     mapCtl.fitPlot = (p, animate = true) => {
       const b = bboxOf(p);
+      map.resize();
       map.fitBounds(
         [
           [b.minX, b.minY],
           [b.maxX, b.maxY],
         ],
-        { padding: padFor(map), maxZoom: map.getContainer().clientWidth < 600 ? 17.2 : 17.8, pitch: 55, bearing: map.getBearing(), duration: animate ? 700 : 0 },
+        { padding: padFor(map), maxZoom: map.getContainer().clientWidth < 600 ? 17.2 : 17.8, pitch: 55, bearing: map.getBearing(), duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 700 : 0 },
       );
     };
 
+    const ensureOverlay = async () => {
+      if (overlay || overlayLoading || disposed) return;
+      overlayLoading = true;
+      try {
+        const [deck, layers] = await Promise.all([import('@deck.gl/maplibre'), import('./layers')]);
+        if (disposed) return;
+        layerModule = layers;
+        overlay = new deck.MapLibreOverlay({
+          interleaved: true,
+          layers: [],
+          getCursor: ({ isHovering, isDragging }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : ''),
+          onAfterRender: () => {
+            if (!pendingEnvelope) return;
+            pendingEnvelope = false;
+            rendered += 1;
+            document.body.dataset.envelopeVersion = String(rendered);
+            performance.mark('envelope-rendered-' + rendered);
+          },
+        });
+        map.addControl(overlay);
+
+        refresh();
+      } catch {
+        if (!disposed) useApp.getState().setDrawMessage('The 3D volume could not load. The study numbers still work; reload to retry the map.');
+      } finally { overlayLoading = false; }
+    };
+
+    let lastHeight = el.current.clientHeight;
+    const layout = new ResizeObserver(() => {
+      const h = map.getContainer().clientHeight;
+      const p = useApp.getState().plot;
+      if (loaded && p && map.getContainer().clientWidth < 600 && lastHeight - h > 16) mapCtl.fitPlot(p, false);
+      lastHeight = h;
+    });
+    layout.observe(el.current);
+
     map.on('load', () => {
       loaded = true;
+      useApp.getState().setMapStatus('ready');
       window.clearTimeout(fallbackTimer);
       // Hide the basemap's own 3D buildings; ours are drawn from buildings.geojson.
       // Cool the basemap's warm paper so our plot, volume and schemes carry the colour.
@@ -463,19 +494,6 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       addDataLayers();
       // Start the compact (small-screen) attribution collapsed; the (i) button opens it.
       el.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')?.classList.remove('maplibregl-compact-show');
-      overlay = new MapLibreOverlay({
-        interleaved: true,
-        layers: [],
-        getCursor: ({ isHovering, isDragging }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : ''),
-        onAfterRender: () => {
-          if (!pendingEnvelope) return;
-          pendingEnvelope = false;
-          rendered += 1;
-          document.body.dataset.envelopeVersion = String(rendered);
-          performance.mark('envelope-rendered-' + rendered);
-        },
-      });
-      map.addControl(overlay);
       setupDraw();
       pushPlotToDraw(useApp.getState().plot);
       refresh();
@@ -493,11 +511,11 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     });
 
     // Sun study: redraw when its shadows arrive or it is switched off.
-    const unsubSun = useSun.subscribe((s, prev) => {
-      if (s.now !== prev.now || s.on !== prev.on || (s.wantNow !== prev.wantNow && !sameSunContext(s.wantNow, prev.wantNow))) refresh();
-    });
+    const unsubSun = subscribeShadows(refresh);
 
     return () => {
+      disposed = true;
+      layout.disconnect();
       unsub();
       unsubSun();
       window.clearTimeout(fallbackTimer);
@@ -507,16 +525,17 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         /* map already gone */
       }
       map.remove();
+      if (window.__app.map === map) delete window.__app.map;
     };
   }, []);
 
   if (error) {
     return (
-      <div className="flex h-full items-center justify-center bg-[var(--c-ground)] p-8" role="alert">
-        <div className="card max-w-sm p-5 text-sm leading-relaxed text-[var(--c-ink)]">
+      <div className="flex h-full items-center justify-center overflow-y-auto bg-[var(--c-ground)] p-3" role="alert">
+        <div className="card max-w-sm p-3 text-sm leading-relaxed text-[var(--c-ink)]">
           <p className="mb-1 font-semibold">The 3D map can't start here</p>
           <p className="text-[var(--c-muted)]">{error}</p>
-          <p className="mt-2 text-[var(--c-muted)]">The rules and schemes in the panel still work, and a plot can be loaded from a shared link.</p>
+          <p className="mt-2 text-[var(--c-muted)]">Try the example plot or open a shared link to study the rules and schemes without the map.</p>
         </div>
       </div>
     );
@@ -524,12 +543,9 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
   return (
     <div className="relative h-full w-full">
       <div ref={el} className="h-full w-full" data-testid="map" />
-      <Updating />
-      {basemapDown && (
-        <div role="status" className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-md border border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1.5 text-xs text-[var(--c-ink-2)]">
-          Street map tiles did not load. Buildings, the plot and the volume are still drawn.
-        </div>
-      )}
+      {mapStatus === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-content-center bg-[var(--c-ground)] text-sm" role="status">Loading the 3D map…</div>}
+
+
     </div>
   );
 }

@@ -1,4 +1,5 @@
 // One A4 feasibility summary; the browser prints the same sheet shown in the preview.
+import './report.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AssumptionItem, Design, Envelope, Ring } from '../../engine';
 import { formatRaiNganWa } from '../../data/geo';
@@ -69,7 +70,13 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   // Escape closes; focus starts on the sheet title.
   useEffect(() => {
     titleRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = Array.from(document.querySelectorAll<HTMLElement>('.rp-root button:not(:disabled), .rp-root a[href]'));
+      const first = items[0], last = items.at(-1);
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === titleRef.current)) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);

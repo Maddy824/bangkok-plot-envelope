@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { handle } from './handle';
-import { InlineWorker } from './inline';
-import { LatestWinsChannel, type WireReply, type WorkerLike } from './channel';
+import { handle, type StudyReply } from './handle';
+import { type WireReply } from './channel';
 import { computeSite, type SiteInput, type SiteResult } from '../engine';
 
 // The example plot on Soi Phrom Chit (src/ui/format.ts); no roads, which is enough to check the protocol.
@@ -40,19 +39,15 @@ describe('worker message handler', () => {
   });
 });
 
-describe('main-thread fallback', () => {
-  it('computes asynchronously through the same channel when no Worker exists', async () => {
-    const ch = new LatestWinsChannel(
-      () => new Worker('x') as unknown as WorkerLike,
-      () => new InlineWorker(async () => handle),
-    );
-    expect(ch.backend).toBe('main-thread');
-    const p = ch.request<SiteResult>('site', { kind: 'site', input: INPUT });
-    let settled = false;
-    void p.then(() => (settled = true));
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    const r = await p;
-    expect(r.value.origin).toEqual(computeSite(INPUT).origin);
-  });
+
+it('derives site context from static data in the worker and reuses it for new inputs', () => {
+  const data = { buildings: null, roads: null, zones: null, stations: null, waterways: null, missing: ['roads', 'zones'] };
+  const inputs = { plot: INPUT.plot, buildingType: 'condo' as const, disabledRules: [], farBonusPct: 0, unitMix: null, widthOverrides: {} };
+  const first = handle({ id: 1, slot: 'site', payload: { kind: 'study', data, inputs } });
+  const second = handle({ id: 2, slot: 'site', payload: { kind: 'study', inputs: { ...inputs, buildingType: 'office' } } });
+  expect(first.ok && second.ok).toBe(true);
+  const value = (second as Extract<WireReply, { ok: true }>).value as StudyReply;
+  expect(value.input.buildingType).toBe('office');
+  expect(value.result).toEqual(computeSite(value.input));
+  expect(value.site).toEqual(((first as Extract<WireReply, { ok: true }>).value as StudyReply).site);
 });

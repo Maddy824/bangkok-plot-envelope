@@ -33,7 +33,7 @@ window.__app = {
   setRoadWidth: (id, w) => useApp.getState().setRoadWidth(id, w),
 };
 
-// Start both compute workers now, so they are loaded and warm by the time the first plot is closed.
+// Warm the site worker; the analysis and shadow workers start on demand.
 warmUp();
 
 createRoot(document.getElementById('root')!).render(

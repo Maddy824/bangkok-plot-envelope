@@ -391,6 +391,16 @@ describe('zone straddling (zoneOverlaps)', () => {
     expect(i.message).toMatch(/38% in พ\.5-3/);
     expect(i.message).toMatch(/ย\.10 only/);
   });
+  it('refuses a plot partly outside mapped coverage', () => {
+    const res = computeSite(input(plot, roads, { zoneOverlaps: [{ code: 'ย.10-4', sharePct: 80 }] }));
+    expect(res.ok).toBe(false);
+    expect(res.issues[0].message).toMatch(/outside.*mapped.*redraw/i);
+  });
+  it('does not trust a centroid zone when explicit mapped overlap is empty', () => {
+    const res = computeSite(input(plot, roads, { zoneOverlaps: [], zoneCode: 'ย.10-4' }));
+    expect(res.ok).toBe(false);
+    expect(res.issues[0].message).toMatch(/Draw the plot fully inside/);
+  });
   it('a sliver under 1% in another zone is ignored', () => {
     const res = computeSite(input(plot, roads, { zoneOverlaps: [{ code: 'ย.10-4', sharePct: 99.4 }, { code: 'พ.5-3', sharePct: 0.6 }] }));
     expect(res.ok).toBe(true);

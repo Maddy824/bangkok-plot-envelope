@@ -1,24 +1,14 @@
 // deck.gl layers for the plot, the allowed envelope and the selected design.
 // All engine geometry is in metres around result.origin (METER_OFFSETS).
 import { COORDINATE_SYSTEM, type Layer } from '@deck.gl/core';
-import { PathLayer, SolidPolygonLayer, TextLayer } from '@deck.gl/layers';
+import { PathLayer, SolidPolygonLayer } from '@deck.gl/layers';
 import type { Face, FloorUse, Ring, SiteResult } from '../engine';
 import type { DesignId, Regime } from '../store';
 import { FRONTAGE_STRIP_LINE, SHADOW_NEIGHBOUR, SHADOW_SCHEME } from './sun/palette';
 
 type RGBA = [number, number, number, number];
 
-// Schemes read as pale concrete with a cool cast; uses are told apart by value and a slight hue.
-export const USE_COLOURS: Record<FloorUse, RGBA> = {
-  residential: [176, 192, 205, 255],
-  office: [150, 184, 178, 255],
-  parking: [229, 233, 235, 255],
-  lobby: [104, 122, 138, 255],
-  amenity: [196, 206, 150, 255],
-};
-
-export const rgb = (c: number[]) => `rgb(${c[0]},${c[1]},${c[2]})`;
-
+import { USE_COLOURS } from './mapPalette';
 // The legal volume is marigold glass; a rule pointed at in the panel lights up magenta.
 const ENVELOPE: RGBA = [236, 172, 40, 62];
 const ENVELOPE_HI: RGBA = [208, 21, 107, 110];
@@ -158,39 +148,6 @@ export function buildLayers(s: LayerState): Layer[] {
     );
   }
 
-  let label: Layer | null = null;
-  if (s.showMassing && design && design.floors.length) {
-    const top = design.floors[design.floors.length - 1];
-    const ring = top.polygons[0]?.[0];
-    if (ring?.length) {
-      const cx = ring.reduce((a, p) => a + p[0], 0) / ring.length;
-      const cy = ring.reduce((a, p) => a + p[1], 0) / ring.length;
-      const deck = design.heights?.roofDeckM ?? design.roofDeckM;
-      const topM = design.heights?.topM ?? design.heightM;
-      const text = `Scheme ${design.id}, ${design.floors.length} storeys\nRoof deck ${deck.toFixed(1)} m (23 m line, R19)\nTop ${topM.toFixed(1)} m (height plane, R17)`;
-      label = new TextLayer<{ p: [number, number, number]; t: string }>({
-        ...common,
-        id: 'massing-label',
-        data: [{ p: [cx, cy, topM + 4], t: text }],
-        getPosition: (d) => d.p,
-        getText: (d) => d.t,
-        getSize: 12,
-        lineHeight: 1.4,
-        getTextAnchor: 'middle',
-        getAlignmentBaseline: 'bottom',
-        getColor: [255, 255, 255, 255],
-        fontFamily: '"IBM Plex Sans", system-ui, sans-serif',
-        fontWeight: 500,
-        characterSet: 'auto',
-        background: true,
-        getBackgroundColor: [20, 32, 41, 238],
-        backgroundPadding: [9, 6],
-        getPixelOffset: [0, -10],
-        parameters: { depthCompare: 'always' },
-      });
-    }
-  }
-
   if (env && !env.empty && env.faces.length) {
     const hi = s.hoverRule;
     layers.push(
@@ -229,6 +186,6 @@ export function buildLayers(s: LayerState): Layer[] {
       }),
     );
   }
-  if (label) layers.push(label);
+
   return layers;
 }

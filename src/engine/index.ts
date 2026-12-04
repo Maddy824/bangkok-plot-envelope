@@ -68,11 +68,14 @@ function zoneIssue(input: SiteInput): Issue | null {
       if (ov.length === 1) return { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is in ${ov[0].code}. Draw the plot fully inside a brown ย.10 area.` };
       return { code: 'straddles-zones', severity: 'error', message: `The plot straddles zones: ${list}. This tool covers ย.10 only; redraw the plot inside ย.10.` };
     }
+    if (input.zoneOverlaps && input.zoneOverlaps.reduce((sum, z) => sum + z.sharePct, 0) < 99) {
+      return { code: 'straddles-zones', severity: 'error', message: `The plot is partly outside the mapped zones (${list}). Redraw it fully inside mapped ย.10.` };
+    }
     if (new Set(ov.map((z) => z.code)).size > 1) return { code: 'straddles-zones', severity: 'info', message: `The plot straddles ย.10 sub-zones (${list}); they share the same rules (FAR 8, OSR 4%), so the result is unaffected.` };
     return null;
   }
-  if (!input.zoneCode || !isY10(input.zoneCode)) {
-    return { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is ${input.zoneCode ? `in ${input.zoneCode}` : 'outside the known zones'}. Draw the plot fully inside a brown ย.10 area.` };
+  if (input.zoneOverlaps || !input.zoneCode || !isY10(input.zoneCode)) {
+    return { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is ${input.zoneOverlaps || !input.zoneCode ? 'outside the known zones' : `in ${input.zoneCode}`}. Draw the plot fully inside a brown ย.10 area.` };
   }
   return null;
 }
@@ -104,6 +107,10 @@ function computeSiteInner(input: SiteInput): SiteResult {
   const zi = zoneIssue(input);
   if (zi?.severity === 'error') return fail(origin, ring, [zi]);
   if (zi) issues.push(zi);
+
+  const water = analyseWaterways(ring, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
+  issues.push(...water.issues);
+  if (water.issues.some(i => i.severity === 'error')) return fail(origin, ring, issues);
 
   // roads, width clamped (R34)
   const { minM, maxM } = RULES.R34.params;
@@ -142,14 +149,14 @@ function computeSiteInner(input: SiteInput): SiteResult {
     issues.push({
       code: 'frontage-width-dependent',
       severity: 'warning',
-      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${+h.widthM.toFixed(1)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or mark the edge as facing the road.`,
+      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${+h.widthM.toFixed(1)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
       edgeIndices: [h.edge],
     });
   }
   if (!edgesRaw.some((e) => e.roadId)) {
     return fail(origin, ring, [
       ...issues,
-      { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Move the plot onto a road, or mark the edge that faces the road.' },
+      { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Redraw the plot so an edge meets a public road, or check the road width if one is listed.' },
     ]);
   }
   const edges = edgesRaw.map((e, i) => ({ ...e, sourceIndex: sourceEdge[i], widthM: e.roadId ? width.get(e.roadId)! : null }));
@@ -165,8 +172,6 @@ function computeSiteInner(input: SiteInput): SiteResult {
   if (def.units.kind === 'unit-mix') issues.push(...unitMix.issues);
   const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads) : [];
   const gov = governing(ring, planes, opts);
-  const water = analyseWaterways(ring, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
-  issues.push(...water.issues);
   const sOpts = { disabledRules: opts.disabledRules, blankWallEdges: opts.blankWallEdges ?? [] };
   const ctx: EnvContext = {
     ring,
