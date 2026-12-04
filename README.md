@@ -7,7 +7,7 @@ A browser tool for a developer weighing a plot in Bangkok's high-density residen
 
 - **the rules that apply**, each with its source clause (FAR, open-space ratio, road setback, boundary setbacks, the 2:1 height plane from the far side of the road, the 23 m high-rise rules, parking);
 - **the buildable envelope** in 3D on the real site among the surrounding buildings, for both regimes: *below 23 m* (2–3 m side setbacks) and *high-rise* (6 m from every boundary, podium and basement included);
-- **two schemes that fit**, a mid-rise slab below 23 m and a tower on a podium, each with a pass / fail / to-settle checklist and a floor-by-floor table whose total is the built-up area (GFA) used for FAR.
+- **two schemes that fit**, a mid-rise slab below 23 m and a tower on a podium, each with a checklist (Passes / Needs a check / Fails) and a floor-by-floor table whose total is the built-up area (GFA) used for FAR.
 
 Change the plot, the road width or the building type (condominium or office) and everything recomputes at once, without reloading. Switching a rule off shows how much it costs.
 
@@ -42,6 +42,32 @@ Requires Node 22+ and a browser with WebGL2.
 | Schemes A and B and their checklists | [src/engine/designs.ts](src/engine/designs.ts) |
 | Map, drawing, panels, 3D layers | [src/ui/](src/ui/) (MapLibre GL 6, deck.gl 9 interleaved, terra-draw) |
 
+## What we tried to break
+
+A hostile-review pass: each attack run through the real UI (`window.__app.setPlot`, mouse drawing, typing) and directly against `computeSite` / `computeLimits` / `computeWidthSensitivity`. Engine tests are in [src/engine/break.test.ts](src/engine/break.test.ts) and [src/ui/hash.test.ts](src/ui/hash.test.ts); UI tests in [e2e/break.spec.ts](e2e/break.spec.ts).
+
+| Attack | Before | Now | Test that guards it |
+|---|---|---|---|
+| Plot straddling ย.10 and another zone; straddling two ย.10 sub-zones | Refused with the shares (e.g. "72% in ย.10-9, 27% in ย.9-24"); two ย.10 sub-zones only noted. In this data, zone lines follow roads, so a real straddle also crosses a road. | Unchanged. Weak: a 1% sliver of another zone (map-precision noise) also refuses the plot. | `straddling ย.10 and ย.9 is refused with the shares` |
+| Interior lot; flag lot with a 4 m strip | Interior: "no edge faces a public road". Flag lot: computes; the tower fails R24 (frontage < 12 m) | Unchanged. Weak: nothing checks fire-access width for the low-rise scheme | `a road through the middle is refused; an interior lot has no frontage` |
+| Road through the middle; plot overlapping the right-of-way | Through: refused. Overlap: computes with a warning, setbacks measured from the road boundary inside the plot. **But any OSM service lane through a block refused the plot**, so no real block near 50,000 m² could be studied | An OSM `service` lane that is not in the BMA register is treated as a private lane: a warning, and it is left out. Registered roads and sois are still refused | `a lane through the plot` (3 tests) |
+| Huge plot (> 50,000 m²) and one just under (48,825 m²) | Over: refused. Under: refused by the service-lane problem above | Over: refused. Under: computes (engine ~5 ms per run, ~0.1–0.7 s to the result in the dev build). Weak: single main-thread stalls of 0.6–3 s follow (dev build, unthrottled; not yet profiled, likely 3D layer build and the lazy analyses, which run on the main thread). The test only guards against a stall over 5 s | `huge plot just under the cap stays responsive; over the cap is refused` |
+| 200 `setPlot` calls in a loop, type, width and rule toggles | No crash; the final result matched the final input. **But the "What limits this plot" ranking for the previous plot was painted for one frame next to the new plot** | Lazy results are tied to the input they were computed for; an old one is never shown | `200 rapid plot edits…`, `lazy analyses never show a result computed for the previous plot` |
+| Self-crossing outline by mouse; repeated clicks on one corner; 3-point sliver; waterway; outside the data; outside Bangkok | Crossing click refused with a message; sliver "too small"; outside: "covers ย.10 only". A repeated click on the last corner finishes the outline (terra-draw convention), so the plot can have fewer corners than clicked | Unchanged; a drawing message is now also shown on the first screen | `drawing with the mouse` (2 tests), `a valid plot outside Bangkok…`; waterways: `waterway.test.ts` |
+| URL hash: garbage, NaN corner, huge numbers, very long | Garbage ignored silently; **one NaN corner silently dropped, changing the plot**; a 10,000-corner hash froze the page for 3.4 s per engine run; **`off=%25` threw at boot: blank page** | Bad plots are refused whole with a message on the first screen; > 200 corners refused in the link and in the engine (`too-many-vertices`); malformed escapes are tolerated | `hash.test.ts` (8 tests), `URL hash tampering` (6 tests), `very long outline…` |
+| Road width 0, negative, 1e9, empty, text | Silently clamped to 2–80 m. A 0 typed by mistake became 2 m, which could cut the plot off from its road ("no frontage") | Out-of-range entries are refused with a reason and the last valid width is kept; empty reverts; letters cannot be typed | `road width input` (5 tests) |
+| Width sensitivity non-monotonic (B: 13,999 → 11,863 m² at 10 → 10.5 m) | Gone on the example plot (19,511 → 19,594 m²). **On a guessed-width soi, the tower failed at 12.5–13.5 m but passed at 12 and 14 m**: the variant search stopped at the first variant to reach the FAR cap even if it failed R32 (roof square) | Search stops at the first variant that reaches the cap *and* passes. Remaining drops happen only when the wider right-of-way reaches into the plot (warned as "lies inside the right-of-way"), which is legitimate: R14 is measured from the road boundary | `width sensitivity on the example plot`, `scheme B variant search … at 12.5 m` |
+| Numbers that don't add up | Floor table total = GFA = headline, checked by `checkDesignInvariants` and the smoke test | Unchanged. Weak: only spot-checked by hand for check statuses vs numbers | `index.test.ts`, `smoke.spec.ts` |
+
+Not handled:
+- Special-area ordinances (e.g. height controls near palaces, the river, or embassies).
+- Airport approach heights (Don Mueang / Suvarnabhumi surfaces).
+- The EIA threshold (R33): the notification's threshold was not read from the source, so the commonly quoted "≥ 80 units or ≥ 4,000 m²" is only an unverified flag ("Needs a check"), never pass/fail.
+- Covered waterways: listed and flagged, not set back from.
+- Fire-access lane width for flag lots and the low-rise scheme.
+- Plots that straddle zones are refused, not split per zone.
+- Road widths come from the BMA register or a class default; a wrong register width can't be detected.
+
 ## Site data and sources
 
 | Data | Source | Licence |
@@ -54,7 +80,7 @@ Requires Node 22+ and a browser with WebGL2.
 
 Legal sources: the Bangkok Comprehensive Plan ministerial regulation of 2013, the Building Control Act 1979 with ministerial regulations 7, 33 and 55, and the Bangkok Building Control Ordinance of 2001. Full citations are in [RULES.md](RULES.md); data details are in [docs/DATA.md](docs/DATA.md) and [public/data/ATTRIBUTION.md](public/data/ATTRIBUTION.md).
 
-This is a concept-stage feasibility tool, not legal advice. Special-area ordinances, airport height limits and the EIA threshold are not checked, and the tool says so.
+This is a concept-stage feasibility tool, not legal advice. What it does not check is listed under "Not handled" above.
 
 ## Performance
 
