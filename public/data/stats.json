@@ -222,6 +222,159 @@
       }
     }
   },
+  "waterways": {
+    "osmSource": "overpass",
+    "defaultWidths": {
+      "river": 50,
+      "canal": 10,
+      "stream": 5,
+      "drain": 3,
+      "ditch": 2
+    },
+    "lines": 74,
+    "polygons": 35,
+    "byKind": {
+      "canal": 39,
+      "ditch": 21,
+      "drain": 13,
+      "river": 1,
+      "water": 35
+    },
+    "osmWidth": 0,
+    "defaultWidth": 74,
+    "unparsedWidth": 0,
+    "covered": 20,
+    "skippedIncomplete": 0,
+    "skippedSmall": 2,
+    "skippedPools": 0,
+    "skippedFountains": 0,
+    "named": {
+      "คลองไผ่สิงโต (Khlong Phai Singto)": {
+        "kind": "canal",
+        "ways": 6,
+        "widths": {
+          "10 default": 6
+        },
+        "covered": 3
+      },
+      "คลองคู่ข้างโรงพยาบาลรถไฟมักกะสัน": {
+        "kind": "canal",
+        "ways": 2,
+        "widths": {
+          "10 default": 2
+        },
+        "covered": 1
+      },
+      "คลองบางกะปิ (Khlong Bang Kapi)": {
+        "kind": "canal",
+        "ways": 1,
+        "widths": {
+          "10 default": 1
+        },
+        "covered": 0
+      },
+      "คลองสามเสน (Khlong Sam Sen)": {
+        "kind": "canal",
+        "ways": 1,
+        "widths": {
+          "10 default": 1
+        },
+        "covered": 0
+      },
+      "คลองหัวลำโพง (Khlong Hua Lamphong)": {
+        "kind": "canal",
+        "ways": 1,
+        "widths": {
+          "10 default": 1
+        },
+        "covered": 0
+      },
+      "คลองแสนแสบ (Khlong Saen Saep)": {
+        "kind": "canal",
+        "ways": 6,
+        "widths": {
+          "10 default": 6
+        },
+        "covered": 0
+      },
+      "คลองตัน (Khlong Tan)": {
+        "kind": "canal",
+        "ways": 1,
+        "widths": {
+          "10 default": 1
+        },
+        "covered": 0
+      },
+      "คลองบางมะเขือ": {
+        "kind": "canal",
+        "ways": 3,
+        "widths": {
+          "10 default": 2,
+          "50 default": 1
+        },
+        "covered": 1
+      },
+      "คูน้ำซอยสวัสดี (Soi Sawatdi Ditch)": {
+        "kind": "ditch",
+        "ways": 10,
+        "widths": {
+          "2 default": 10
+        },
+        "covered": 5
+      },
+      "ลำรางเลียบทางรถไฟสายช่องนนทรี": {
+        "kind": "canal",
+        "ways": 1,
+        "widths": {
+          "10 default": 1
+        },
+        "covered": 0
+      },
+      "บึงยาสูบ": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 124944
+      },
+      "บึงรับน้ำที่ 2": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 21486
+      },
+      "บึงรับน้ำหลัก": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 18979
+      },
+      "คลองแสนแสบ": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 57394
+      },
+      "บึงบำบัดน้ำประดิษฐ์": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 931
+      },
+      "บ่อบำบัด": {
+        "kind": "water",
+        "ways": 1,
+        "widths": {},
+        "covered": 0,
+        "areaM2": 1706
+      }
+    },
+    "count": 109
+  },
   "files": [
     {
       "file": "buildings.geojson",
@@ -246,8 +399,14 @@
       "features": 24,
       "rawBytes": 3202,
       "gzipBytes": 481
+    },
+    {
+      "file": "waterways.geojson",
+      "features": 109,
+      "rawBytes": 177531,
+      "gzipBytes": 36934
     }
   ],
-  "totalGzipBytes": 796174,
-  "totalRawBytes": 6310890
+  "totalGzipBytes": 833108,
+  "totalRawBytes": 6488421
 }

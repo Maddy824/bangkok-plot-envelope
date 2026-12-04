@@ -4,7 +4,7 @@ Retrieved 2026-12-04 by `scripts/prefetch.mjs` for the bounding box
 S 13.715, W 100.55, N 13.75, E 100.6 (central Sukhumvit, Bangkok).
 Details, schema and known weaknesses: `docs/DATA.md`.
 
-## OpenStreetMap: buildings.geojson, roads.geojson (geometry, class, name), stations.geojson
+## OpenStreetMap: buildings.geojson, roads.geojson (geometry, class, name), stations.geojson, waterways.geojson
 
 © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
@@ -15,6 +15,7 @@ If you publicly use an adapted version of these files, you must also offer it un
 
 OSM data was fetched via the Overpass API.
 Building heights marked `src: "estimate"` are assumptions (by footprint area), not OSM data.
+Waterway widths marked `wsrc: "default"` in waterways.geojson are assumptions by waterway kind, not OSM data.
 
 ## Bangkok Metropolitan Administration (BMA): road widths in roads.geojson (`wsrc: "bma"`), zones.geojson
 

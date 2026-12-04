@@ -9,7 +9,7 @@
 //   OVERPASS_TRIES   tries per Overpass endpoint (default 5). Set 0 to skip Overpass and use the OSM API.
 //
 // Outputs (public/data/): buildings.geojson, roads.geojson, zones.geojson, stations.geojson,
-// ATTRIBUTION.md, and stats.json (counts and match statistics, used for docs/DATA.md).
+// waterways.geojson, ATTRIBUTION.md, and stats.json (counts and match statistics, used for docs/DATA.md).
 //
 // No dependencies: Node >= 22 (global fetch), node:zlib, node:fs.
 
@@ -23,6 +23,7 @@ import {
   makeProjector, round6, roundCoord, ringAreaM2, pointInRing, bboxOf, bboxIntersects,
   normaliseRing, dedupe, distToSegment, axisAngleDiffDeg, samplePolyline, SegmentGrid, joinRings,
 } from './lib/geo.mjs';
+import { waterwayQuery, buildWaterways, DEFAULT_WIDTH as WATER_DEFAULT_WIDTH } from './lib/waterways.mjs';
 
 // ---------------------------------------------------------------- config
 const BBOX = { s: 13.715, w: 100.55, n: 13.75, e: 100.6 };
@@ -111,8 +112,8 @@ out body;
 out skel qt;`;
 }
 
-async function overpassFetch(bbox) {
-  const q = overpassQuery(bbox);
+async function overpassFetch(bbox, queryFn = overpassQuery) {
+  const q = queryFn(bbox);
   const key = 'overpass:' + q;
   const hit = cacheGet(key);
   if (hit) return hit;
@@ -197,6 +198,41 @@ async function fetchOsm() {
     for (const tb of tiles(BBOX_ARR, 4)) elements.push(...(await osmApiFetch(tb)));
     source = 'osm-api-0.6-map';
   }
+  const osm = indexElements(elements);
+  log(`OSM (${source}): ${osm.nodes.size} nodes, ${osm.ways.size} ways, ${osm.rels.size} relations`);
+  return { ...osm, source };
+}
+
+/** Waterways: one Overpass query (same endpoints/retries), then 4 tiles, then the OSM API /map tiles. */
+async function fetchWaterwaysOsm() {
+  let elements = null;
+  let source = null;
+  if (OVERPASS_TRIES > 0) {
+    const whole = await overpassFetch(BBOX_ARR, waterwayQuery);
+    if (whole) { elements = whole.elements; source = 'overpass'; }
+    else {
+      log('waterways: whole-bbox Overpass failed; trying 4 tiles');
+      const parts = [];
+      for (const tb of tiles(BBOX_ARR, 2)) {
+        const r = await overpassFetch(tb, waterwayQuery);
+        if (!r) { parts.length = 0; break; }
+        parts.push(...r.elements);
+      }
+      if (parts.length) { elements = parts; source = 'overpass (4 tiles)'; }
+    }
+  }
+  if (!elements) {
+    log('waterways: Overpass unavailable; using OSM API /map tiles (4x4)');
+    elements = [];
+    for (const tb of tiles(BBOX_ARR, 4)) elements.push(...(await osmApiFetch(tb)));
+    source = 'osm-api-0.6-map';
+  }
+  const osm = indexElements(elements);
+  log(`waterways OSM (${source}): ${osm.nodes.size} nodes, ${osm.ways.size} ways, ${osm.rels.size} relations`);
+  return { ...osm, source };
+}
+
+function indexElements(elements) {
   const nodes = new Map(), ways = new Map(), rels = new Map();
   for (const el of elements) {
     if (el.type === 'node') {
@@ -210,8 +246,7 @@ async function fetchOsm() {
       if (!prev || (!prev.tags && el.tags)) rels.set(el.id, el);
     }
   }
-  log(`OSM (${source}): ${nodes.size} nodes, ${ways.size} ways, ${rels.size} relations`);
-  return { nodes, ways, rels, source };
+  return { nodes, ways, rels };
 }
 
 // ---------------------------------------------------------------- buildings
@@ -645,7 +680,7 @@ Retrieved ${stats.retrieved} by \`scripts/prefetch.mjs\` for the bounding box
 S ${BBOX.s}, W ${BBOX.w}, N ${BBOX.n}, E ${BBOX.e} (central Sukhumvit, Bangkok).
 Details, schema and known weaknesses: \`docs/DATA.md\`.
 
-## OpenStreetMap: buildings.geojson, roads.geojson (geometry, class, name), stations.geojson
+## OpenStreetMap: buildings.geojson, roads.geojson (geometry, class, name), stations.geojson, waterways.geojson
 
 © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
@@ -656,6 +691,7 @@ If you publicly use an adapted version of these files, you must also offer it un
 
 OSM data was fetched via ${stats.osmSource === 'osm-api-0.6-map' ? 'the OpenStreetMap API 0.6 (/map)' : 'the Overpass API'}.
 Building heights marked \`src: "estimate"\` are assumptions (by footprint area), not OSM data.
+Waterway widths marked \`wsrc: "default"\` in waterways.geojson are assumptions by waterway kind, not OSM data.
 
 ## Bangkok Metropolitan Administration (BMA): road widths in roads.geojson (\`wsrc: "bma"\`), zones.geojson
 
@@ -718,11 +754,16 @@ async function main() {
   };
   for (const f of roads) delete f._bma;
 
+  const wosm = await fetchWaterwaysOsm();
+  const water = buildWaterways(wosm, { proj, bbox: BBOX_ARR });
+  stats.waterways = { osmSource: wosm.source, defaultWidths: WATER_DEFAULT_WIDTH, ...water.stats };
+
   stats.files = [
     writeGeojson('buildings.geojson', buildings),
     writeGeojson('roads.geojson', roads),
     writeGeojson('zones.geojson', zones),
     writeGeojson('stations.geojson', stations),
+    writeGeojson('waterways.geojson', water.features),
   ];
   stats.totalGzipBytes = stats.files.reduce((a, f) => a + f.gzipBytes, 0);
   stats.totalRawBytes = stats.files.reduce((a, f) => a + f.rawBytes, 0);
