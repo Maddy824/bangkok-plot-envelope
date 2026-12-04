@@ -132,6 +132,7 @@ export const ASSUMPTIONS = {
   // validation
   minPlotM2: 100,
   maxPlotM2: 50000,
+  maxVertices: 200, // a cadastral plot rarely has more than 30; caps the O(n²) validation
   minEdgeM: 0.5,
   minPieceM2: 1,
 } as const;

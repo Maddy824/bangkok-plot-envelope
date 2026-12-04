@@ -323,6 +323,26 @@ export function designB(ctx: DesignContext): Design {
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
   type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; nextA?: number; nextZ?: number };
+  const build = (c: Cand) => () => {
+    const fl = c.floors!;
+    const tower = fl.filter((f) => f.use === resUse);
+    const pods = fl.length - tower.length;
+    const gfa = c.gfa!;
+    const deck = fl[fl.length - 1].zTop;
+    const d = finish('B', name, fl, ctx, '', extra);
+    let b: Binding;
+    if (c.stop === 'cap') b = { ruleId: 'R3', label: 'FAR cap', detail: `Floor area ${fmt(gfa)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
+    else if (d.parkingProvided < d.parkingRequired) b = { ruleId: 'R29', label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
+    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks and height plane.` };
+    else b = { ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
+    d.binding = b;
+    d.variant = `${c.m.label}; ${pods}-storey podium`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R29' ? 'parking short (R29)' : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    d.summary = tower.length
+      ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note}`
+      : `No tower: ${stopTxt}. Podium only.${r24Note}`;
+    return d;
+  };
   let tried = 0;
   let last: { done: Cand[]; p: number } | null = null;
   for (let p = pStart; p <= ASSUMPTIONS.maxPodiumFloors; p++) {
@@ -368,7 +388,9 @@ export function designB(ctx: DesignContext): Design {
       c.floors = floors;
       c.gfa = gfa;
       done.push(c);
-      if (gfa >= cap - MASSING.minPlateM2) break;
+      // Stop at the first variant that reaches the cap and passes the massing checks (e.g. R32),
+      // not merely the first to reach the cap, or a wider road can make the tower fail.
+      if (gfa >= cap - MASSING.minPlateM2 && massingOK(build(c)())) break;
     }
     done.sort((a, b) => b.gfa! - a.gfa!);
     last = { done, p };
@@ -378,26 +400,6 @@ export function designB(ctx: DesignContext): Design {
     if (prov >= parkingRequired(bestC.gfa!, ctx) || pods.length < p) break;
   }
   if (!last || !last.done.length) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
-  const build = (c: Cand) => () => {
-    const fl = c.floors!;
-    const tower = fl.filter((f) => f.use === resUse);
-    const pods = fl.length - tower.length;
-    const gfa = c.gfa!;
-    const deck = fl[fl.length - 1].zTop;
-    const d = finish('B', name, fl, ctx, '', extra);
-    let b: Binding;
-    if (c.stop === 'cap') b = { ruleId: 'R3', label: 'FAR cap', detail: `Floor area ${fmt(gfa)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
-    else if (d.parkingProvided < d.parkingRequired) b = { ruleId: 'R29', label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
-    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks and height plane.` };
-    else b = { ruleId: ctx.gov.widerRoadId ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
-    d.binding = b;
-    d.variant = `${c.m.label}; ${pods}-storey podium`;
-    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R29' ? 'parking short (R29)' : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
-    d.summary = tower.length
-      ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m under the height plane; ${stopTxt}; reaches FAR ${fmt(gfa / ctx.A, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note}`
-      : `No tower: ${stopTxt}. Podium only.${r24Note}`;
-    return d;
-  };
   const { d, why } = pick(last.done.map(build), tried);
   if (why && !r24Note) d.summary += ` Best variant shown; ${why}.`;
   return d;
