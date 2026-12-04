@@ -80,9 +80,13 @@ describe('Independent review regressions', () => {
   it('9 displayed FAR and share count exactly the area in R3', () => {
     const res = computeSite(input(rect(30,40), [road(31)], ['R13']));
     const b = scheme(res, 'B');
-    expect(check(res, 'R3').actual).toContain('FAR 6.67');
-    expect(b.far).toBeCloseTo(6.67, 2);
-    expect(b.farShareOfCap).toBeCloseTo(0.833, 3);
+    const counted = b.floors.filter(f => f.use !== 'parking').reduce((a, f) => a + f.areaM2, 0);
+    const far = counted / res.totals!.plotAreaM2;
+    expect(b.gfaM2).toBeGreaterThan(counted);
+    expect(check(res, 'R3').actual).toContain(`FAR ${far.toFixed(2)}`);
+    expect(b.farAreaM2).toBeCloseTo(counted, 6);
+    expect(b.far).toBeCloseTo(far, 12);
+    expect(b.farShareOfCap).toBeCloseTo(far / res.totals!.farCap, 12);
   });
   it('10 a one-storey 6 m A on a 4 m road needs 1 m from the drawn edge', () => {
     const res = computeSite(input(rect(20,18), [road(4)]));
@@ -207,11 +211,13 @@ describe('second review', () => {
     expect(computeSite({...i,roads:[i.roads[0],{...lane,registered:true}]}).envelopes!.highrise.maxHeightM).toBeCloseTo(64,2);
   });
   it('4 limits ranks by FAR-counted area rather than gross area with R13 off', () => {
-    const i = input(rect(35,42), [road(31)], ['R13']);
+    const i = input(rect(50,65), [road(31)], ['R13']);
     const base = scheme(computeSite(i),'B');
     const off = scheme(computeSite({...i,options:{...i.options,disabledRules:['R13','R3']}}),'B');
-    expect(base.far).toBeCloseTo(7.08,2);
-    expect(off.far).toBeCloseTo(6.45,2);
+    // The former 35 × 42 fixture is now gross-FAR-limited in both runs.
+    // This fixture still gives opposite gross/counting rankings with the legal caps.
+    expect(off.gfaM2).toBeGreaterThan(base.gfaM2);
+    expect(off.farAreaM2).toBeLessThan(base.farAreaM2);
     const limits = computeLimits(i);
     const r3 = limits.rows.find(r => r.ruleId === 'R3')!;
     expect(r3.gfaGainM2).toBe(0);
@@ -219,17 +225,24 @@ describe('second review', () => {
     expect(r3.note).toContain('FAR-counted');
     expect(limits.baselineBestGfaM2).toBeCloseTo(base.farAreaM2,6);
   });
-  it('5 The Nest B summary agrees with its failed R17 check', async () => {
+  it('5 real-building B summaries agree with the 1 mm height-plane check', async () => {
     const { readFileSync } = await import('node:fs');
     const { buildInput } = await import('../../scripts/ground-truth/harness');
     const { cases } = JSON.parse(readFileSync(new URL('../../docs/ground-truth/cases.json',import.meta.url),'utf8'));
-    const res = computeSite(buildInput(cases.find((c: {id:string}) => c.id === 'nest22')));
+    // The Nest now has a smaller passing massing. A 2 mm edit to its rear-road
+    // width still exercises the small failed check on the same outline.
+    const i = buildInput(cases.find((c: {id:string}) => c.id === 'nest22'));
+    const nest = computeSite(i);
+    expect(scheme(nest,'B').heights!.heightPlaneMarginM).toBeGreaterThanOrEqual(-0.001);
+    expect(check(nest,'R17').status).toBe('pass');
+    expect(scheme(nest,'B').summary).not.toContain('exceeds the height plane');
+    const res = computeSite({...i, roads:i.roads.map(r=>r.id==='osm-880002258' ? {...r,widthM:7.998} : r)});
     const b = scheme(res,'B');
     expect(b.heights!.heightPlaneMarginM).toBeLessThan(-0.001);
     expect(check(res,'R17').status).toBe('fail');
     expect(b.summary).not.toContain('under the height plane');
     expect(b.summary).toContain('exceeds the height plane (R17)');
-    expect(check(res,'R17').actual).toContain('1.45 mm over the plane');
+    expect(check(res,'R17').actual).toContain('3.20 mm over the plane');
   });
   it('5 height captions use the 1 mm tolerance and an unchecked plane makes no passing claim', async () => {
     const { planeMarginNote } = await import('../ui/format');
@@ -246,5 +259,100 @@ describe('second review', () => {
     const res = computeSite(input(rect(40,40), [road(10,-8.02)]));
     const hint = res.issues.find(i => i.code === 'frontage-width-dependent')!;
     expect(hint.message).toContain('10.04 m');
+  });
+});
+
+describe('third review', () => {
+  const connected = (w: number, end = 300) => [
+    road(w, -w / 2, 'south', [[-200, -w / 2], [end, -w / 2]]),
+    road(w, -w / 2, 'junction', [[-200, -w / 2], [-200, -200]]),
+  ];
+  const mix60 = [{ label: '60 m²', sizeM2: 60, sharePct: 100 }];
+
+  it('1 detects a 12.1 m frontage at the end of a 40 m side', () => {
+    const i = input(rect(40, 40), connected(12, 12.1));
+    const manual = computeSite({ ...i, frontageOverride: { 0: 'south' } });
+    expect(check(manual, 'R24').status).toBe('pass');
+    const res = computeSite(i);
+    expect(res.issues.map(x => x.code)).not.toContain('no-frontage');
+    expect(check(res, 'R24').status).toBe('pass');
+    expect(scheme(res, 'B').gfaM2).toBe(manual.designs[1].gfaM2);
+  });
+
+  it('1 a width hint uses the same end stretch and disappears at the needed width', () => {
+    const i = input(rect(40, 40), [road(10, -9.02, 'south', [[-200, -9.02], [12.1, -9.02]])]);
+    const res = computeSite(i);
+    expect(res.issues.find(x => x.code === 'frontage-width-dependent')?.message).toContain('12.04 m');
+    const wider = computeSite({...i,roads:i.roads.map(r=>({...r,widthM:12.05}))});
+    expect(wider.ok).toBe(true);
+    expect(wider.issues.some(x=>x.code==='frontage-width-dependent')).toBe(false);
+    expect(wider.edges.find(e=>e.roadId==='south')?.frontageSpans?.[0].toM).toBeCloseTo(12.1, 2);
+  });
+
+  it('2 R8a and R8b recognise a qualifying wide stretch on a mixed frontage', () => {
+    const i = input(rect(50, 60), [...connected(12, 12.1), road(8, -4, 'narrow', [[12.1, -4], [300, -4]])]);
+    for (const [buildingType, rule] of [['office', 'R8a'], ['hotel', 'R8b']] as const) {
+      const res = computeSite({ ...i, buildingType });
+      expect(check(res, 'R24').status).toBe('pass');
+      expect(check(res, rule).actual).toContain('road 12');
+      const narrower = computeSite({ ...i, buildingType, roads: i.roads.map(r => r.id === 'south' ? {...r,widthM:11.9} : r) });
+      expect(check(narrower, rule).status).toBe('fail');
+      expect(check(res, rule).status).toBe('pass');
+    }
+  });
+
+  it('3 exempt parking still respects gross OSR and building-law FAR', () => {
+    const i = input(rect(50, 60), connected(31), ['R13']);
+    i.options.unitMix = mix60;
+    const res = computeSite(i);
+    const b = scheme(res, 'B');
+    expect(check(res, 'R5').status).toBe('pass');
+    expect(check(res, 'R26').status).toBe('pass');
+    expect(b.gfaM2).toBeGreaterThanOrEqual(23999);
+    expect(b.feasible).toBe(true);
+    expect(b.openLandM2).toBeGreaterThanOrEqual(0.04 * b.gfaM2 - 1e-6);
+    expect(b.gfaM2 / res.totals!.plotAreaM2).toBeLessThanOrEqual(10 + 1e-9);
+  });
+
+  it('3 gross OSR and FAR are independent caps in the parking-exempt scenario', () => {
+    for (const disabledRules of [[], ['R13'], ['R13','R5'], ['R13','R26']]) {
+      const i = input(rect(50,60), connected(31), disabledRules);
+      i.options.unitMix = mix60;
+      const res = computeSite(i);
+      const b = scheme(res,'B');
+      expect(b.feasible).toBe(true);
+      expect(b.farAreaM2).toBeLessThanOrEqual(res.totals!.gfaCapM2 + 1e-6);
+      if (!disabledRules.includes('R5')) expect(check(res,'R5').status).toBe('pass');
+      if (!disabledRules.includes('R26')) expect(check(res,'R26').status).toBe('pass');
+    }
+  });
+
+  it('5 sizes the podium to actual parking demand on a 24 × 40 m plot', () => {
+    const res = computeSite(input(rect(24, 40), connected(10)));
+    const b = scheme(res, 'B');
+    expect(b.feasible).toBe(true);
+    expect(b.floors.filter(f => f.use === 'lobby' || f.use === 'parking')).toHaveLength(4);
+    expect(b.units).toBeGreaterThanOrEqual(46);
+    expect(b.parkingProvided).toBeGreaterThanOrEqual(b.parkingRequired);
+    expect(b.parkingProvided).toBeLessThanOrEqual(39);
+    expect(b.gfaM2).toBeCloseTo(3666, 0);
+  });
+
+  it('5 removes surplus podium floors even if they increase gross GFA', () => {
+    const b = scheme(computeSite(input(rect(48,32), connected(10))), 'B');
+    const lastParking = b.floors.filter(f => f.use==='parking').at(-1);
+    expect(b.feasible).toBe(true);
+    expect(b.parkingProvided).toBeGreaterThanOrEqual(b.parkingRequired);
+    expect(b.units).toBeGreaterThan(0);
+    if (lastParking) expect(b.parkingProvided - Math.floor(lastParking.areaM2 / 30)).toBeLessThan(b.parkingRequired);
+  });
+
+  it('6 explains zero required spaces below the condominium parking threshold', () => {
+    const i = input(rect(21, 27), connected(6));
+    i.options.unitMix = mix60;
+    const res = computeSite(i);
+    expect(scheme(res, 'A').parkingRequired).toBe(0);
+    expect(check(res, 'R29', 'A').required).toContain('2,000 m²');
+    expect(check(res, 'R29', 'A').required).not.toContain('max(');
   });
 });

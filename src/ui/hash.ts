@@ -37,7 +37,9 @@ export function decodeUnitMix(raw: string): { mix: UnitMixEntry[] } | { problem:
 
 export function encodeHash(s: AppState): string {
   const parts: string[] = [];
-  if (s.plot && s.plot.length >= 3) parts.push('p=' + s.plot.map(([x, y]) => `${x.toFixed(7)},${y.toFixed(7)}`).join(';'));
+  // Number-to-string preserves the exact binary coordinates on parse; fixed decimal
+  // rounding can move a boundary across the engine's millimetre tolerance.
+  if (s.plot && s.plot.length >= 3) parts.push('p=' + s.plot.map(([x, y]) => `${x},${y}`).join(';'));
   parts.push('t=' + s.buildingType);
   const w = Object.entries(s.widthOverrides);
   if (w.length) parts.push('w=' + w.map(([k, v]) => `${encodeURIComponent(k)}:${v}`).join(','));

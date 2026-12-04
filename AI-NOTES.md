@@ -91,3 +91,5 @@ A running list of things an AI is likely to get wrong in this domain, and things
 - The coding agent initially used an untyped transfer-byte reduction; TypeScript caught its Transferable accumulator type. Fixed the numeric accumulator, then reran unit tests and build successfully. No browser was launched.
 
 - Fri 4 Dec 20:24 IST: A second independent review after the first round of fixes confirmed all eleven earlier corrections and The Nest’s 93.5 m maximum, then reproduced six further defects; the coding agent reproduced all six (seven failing Vitest cases including both overlaps) before fixing them.
+
+- Fri 4 Dec 20:54 IST: A third independent review confirmed C6 and reproduced seven further defects; the coding agent reproduced all seven with failing tests before correcting the engine, shared links and report, maintained the 1 mm tolerance and prior review invariants, and re-ran the mapped ground-truth cases.

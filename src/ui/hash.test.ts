@@ -105,3 +105,35 @@ it('preserves unit sizes either side of the parking threshold and small shares e
   const state = { plot: null, buildingType: 'condo', widthOverrides: {}, disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: mix } as unknown as AppState;
   expect(readHash(encodeHash(state)).saved.unitMix).toEqual(mix);
 });
+
+describe('third review', () => {
+  it('4 shared links preserve the full result for perturbed example and random plots', async () => {
+    const { EXAMPLE_PLOT } = await import('./format');
+    const { computeSite } = await import('../engine');
+    const { deriveSite, roadRows, buildInput } = await import('../data/derive');
+    const { readFileSync } = await import('node:fs');
+    const load = (name: string) => JSON.parse(readFileSync('public/data/' + name + '.geojson', 'utf8'));
+    const data = { roads: load('roads'), zones: load('zones'), stations: load('stations'), waterways: load('waterways'), buildings: null, missing: [] };
+    const base = { buildingType: 'condo', widthOverrides: {}, disabledRules: [], farBonusPct: 0, design: 'B', regime: 'highrise', unitMix: null } as const;
+    const perturbed = [1, -1].map(sign => EXAMPLE_PLOT.map(([x, y], k) => [x + sign * (k % 2 ? -1 : 1) * 0.000000049, y + 0.000000049] as [number, number]));
+    let seed = 813;
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+    const plots = [...perturbed, ...Array.from({length: 24}, () => EXAMPLE_PLOT.map(([x,y]) => [x + (random() - 0.5) * 0.00001, y + (random() - 0.5) * 0.00001] as [number, number]))];
+    for (const plot of plots) {
+      const site = deriveSite(plot, data);
+      const id = site.roads.find(r => r.name_en === 'Soi Phrom Chit' || r.name === 'Soi Phrom Chit')!.id;
+      const state = { ...base, disabledRules: [], plot, widthOverrides: { [id]: 9.87 } } as unknown as AppState;
+      const result = (s: AppState) => {
+        const derived = deriveSite(s.plot, data);
+        return computeSite(buildInput(s, roadRows(derived, s.widthOverrides), derived)!);
+      };
+      const original = result(state);
+      expect(original.ok).toBe(true);
+      const decoded = readHash(encodeHash(state));
+      expect(decoded.problem).toBeNull();
+      const restored = result({ ...base, ...decoded.saved } as AppState);
+      expect({ gfa: restored.designs[1].gfaM2, checks: restored.designs[1].checks }).toEqual({ gfa: original.designs[1].gfaM2, checks: original.designs[1].checks });
+      expect(restored).toEqual(original);
+    }
+  });
+});

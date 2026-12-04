@@ -324,11 +324,12 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     let binding: Binding;
     if (d.farAreaM2 >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
     else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys${small ? '; more storeys would require the taller-building road setback (R14)' : '; more storeys would cross the 23.00 m roof-deck line (R19)'}.` };
-    else if (c.dropped) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
+    else if (c.dropped && ctx.gov.pieces.length) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
+    else if (c.dropped) binding = { ruleId: 'ASSUMPTION', label: 'Massing limit', detail: `Above roof deck ${fmt(deck, 1)} m a plate would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped; height plane not checked.` };
     else if (small && n === N) binding = { ruleId: 'R14', label: 'Small-building road setback', detail: `At ${n} storey(s) and top ${fmt(d.heightM, 1)} m, the relaxed setback applies. Another storey would exceed 2 storeys or 8 m and require the taller-building road setback (R14).` };
     else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
     else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
-    const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : `plates limited by the setbacks and height plane`;
+    const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : ctx.gov.pieces.length ? 'plates limited by the setbacks and height plane' : 'plates limited by the setbacks and modelled massing limits';
     d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
     d.binding = binding;
     d.variant = c.m.label;
@@ -380,6 +381,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   };
   const none = (why: string, b: Binding, tried = 0) => {
     const d = finish('B', name, [], ctx, `No fit: ${why}`);
+    if (!ruleEnabled(ctx.opts, 'R17')) d.summary += ' Height plane not checked (R17 off).';
     d.summary += r24Note(d);
     d.binding = b;
     d.variant = 'none';
@@ -395,16 +397,23 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
   const podA = pathsArea(pod0);
   if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `The 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
+  // Gross area is limited independently of the zoning FAR (parking may be exempt there).
+  // Use the actual ground footprint, not coverage at the theoretical zoning cap.
+  const osr = ctx.totals.osrPct / 100;
+  const osrCap = osr > 0 ? (ctx.A - podA) / osr : Infinity;
+  const buildingCap = ruleEnabled(ctx.opts, 'R26') ? RULES.R26.params.far * ctx.A : Infinity;
+  const grossCap = Math.min(osrCap, buildingCap);
+  const grossRule = osrCap <= buildingCap ? 'R5' : 'R26';
   let pStart = 1;
   {
-    // lower bound (no per-unit count); the loop below adds podium floors until the actual floors are served
+    // Search seed only: the actual generated scheme determines how many podium floors are needed.
     const need = requiredParking(ctx.def, { gfaM2: cap, units: 0, bigUnits: 0, useM2: 0 }, ctx.opts);
     const ground = Math.floor(Math.max(0, podA - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace);
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
-  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; nextA?: number; nextZ?: number };
-  const built = new Map<Cand, Design>(); // the winner is built once, not again by pick()
+  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none'; capRule?: string; nextA?: number; nextZ?: number };
+  const built = new Map<Cand, Design>(); // each checked variant is built once
   const build = (c: Cand) => () => {
     const hit = built.get(c);
     if (hit) return hit;
@@ -414,36 +423,66 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const deck = fl[fl.length - 1].zTop;
     const d = finish('B', name, fl, ctx, '');
     let b: Binding;
-    if (c.stop === 'cap') b = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
+    if (c.stop === 'cap') b = c.capRule === 'R5'
+      ? { ruleId: 'R5', label: 'Open space ratio (OSR)', detail: `The actual ${fmt(d.openLandM2)} m² of open land limits gross floor area to ${fmt(osrCap)} m² (R4–R5).` }
+      : c.capRule === 'R26'
+        ? { ruleId: 'R26', label: 'Building-law FAR cap', detail: `Gross floor area is limited to ${fmt(buildingCap)} m² (FAR ${RULES.R26.params.far}:1, including parking).` }
+        : { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
     else if (d.parkingProvided < d.parkingRequired) b = { ruleId: ctx.def.parking.ruleId, label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
-    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks and height plane.` };
+    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` };
+    else if (!ctx.gov.pieces.length) b = { ruleId: 'ASSUMPTION', label: 'Massing height limit', detail: `Above ${fmt(deck, 1)} m roof deck, no further plate fits within the modelled massing limits; height plane not checked.` };
     else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
     B_HINTS.set(d, { mask: c.m, pods });
-    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R5' || b.ruleId === 'R26' ? `stops at the gross floor area cap (${b.ruleId})` : b.ruleId === 'ASSUMPTION' ? 'stops at the modelled massing limit' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m, ${planeSummary(d)}; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
-      : `No tower: ${stopTxt}. Podium only.${r24Note(d)}`;
+      : `No tower: ${stopTxt}. Podium only.${!ruleEnabled(ctx.opts, 'R17') ? ' Height plane not checked (R17 off).' : ''}${r24Note(d)}`;
     built.set(c, d);
     return d;
   };
   let tried = 0;
-  let last: { done: Cand[]; p: number } | null = null;
-  for (let p = hint ? hint.pods : pStart; p <= ASSUMPTIONS.maxPodiumFloors; p++) {
+  let fallback: Design | null = null;
+  let winner: Design | null = null;
+  let winnerStable = false;
+  // Bracket the actual parking fixed point. Seed near the likely solution, but
+  // shrink as well as grow the podium; never replace a legal variant with a failure.
+  let lower = 0, upper = ASSUMPTIONS.maxPodiumFloors + 1;
+  let p = hint ? hint.pods : pStart;
+  const visited = new Set<number>();
+  while (true) {
+    if (p <= lower || p >= upper || visited.has(p)) {
+      // Unit/roof/area thresholds can make the demand discontinuous. If the
+      // bracket never produced a stable legal scheme, test the remaining sizes
+      // before retaining a surplus or a gross-cap-limited failed variant.
+      if (hint || winnerStable || (!winner && ruleEnabled(ctx.opts, 'R13'))) break;
+      lower = 0;
+      upper = ASSUMPTIONS.maxPodiumFloors + 1;
+      p = 1;
+      while (p < upper && visited.has(p)) p++;
+      if (p === upper) break;
+    }
+    visited.add(p);
     const pods: Floor[] = [toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0)];
     let z: number = ASSUMPTIONS.groundFloorM;
     let top = pod0;
     for (let i = 1; i < p; i++) {
       const pl = inter(pod0, R(z + ASSUMPTIONS.parkingFloorM));
       const f = toFloor(i, 'parking', z, z + ASSUMPTIONS.parkingFloorM, pl);
-      if (f.areaM2 < MASSING.minPlateM2) break;
+      if (f.areaM2 < MASSING.minPlateM2 || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
+          farArea(pods, ctx.opts) + (ruleEnabled(ctx.opts, 'R13') ? f.areaM2 : 0) > cap + 1e-6) break;
       pods.push(f);
       top = pl;
       z += ASSUMPTIONS.parkingFloorM;
     }
     const zPod = z;
     const P = farArea(pods, ctx.opts);
+    // For upper floors every m² counts toward both caps. The smaller remaining
+    // allowance governs the tower; exempt podium parking consumes gross allowance.
+    const countedCap = Math.min(cap, P + grossCap - sumArea(pods));
+    const capRule = countedCap < cap - 1e-6 ? grossRule : 'R3';
+    const prov = pods.reduce((s, f) => s + spacesOn(f), 0);
     const R1 = inter(top, R(zPod + typ));
     const ms = hint ? [hint.mask] : masks(ctx, R1, ASSUMPTIONS.towerDepthM.slice().reverse(), true, ASSUMPTIONS.towerMaxLengthM);
     tried = ms.length;
@@ -458,8 +497,8 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
       c.stop = 'plane';
       while (true) {
         const zt = zz + typ;
-        const rem = cap - gfa;
-        if (rem < MASSING.minPlateM2) { c.stop = 'cap'; break; }
+        const rem = countedCap - gfa;
+        if (rem < MASSING.minPlateM2) { c.stop = 'cap'; c.capRule = capRule; break; }
         if (zt > ctx.high.cap + 1e-9) { c.nextZ = zt; c.nextA = 0; break; }
         let pl = inter(base, R(zt));
         let a = pathsArea(pl);
@@ -475,19 +514,67 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
       done.push(c);
       // Stop at the first variant that reaches the cap and passes the massing checks (e.g. R32),
       // not merely the first to reach the cap, or a wider road can make the tower fail.
-      if (!lite && gfa >= cap - MASSING.minPlateM2 && massingOK(build(c)())) break;
+      if (!lite && gfa >= countedCap - MASSING.minPlateM2 && prov >= parkingFor(floors, ctx) && massingOK(build(c)())) break;
     }
     done.sort((a, b) => b.gfa! - a.gfa!);
     if (lite) return done[0]?.floors ?? [];
-    last = { done, p };
     const bestC = done[0];
-    if (!bestC) break;
-    const prov = bestC.floors!.reduce((s, f) => s + spacesOn(f), 0);
-    if (prov >= parkingFor(bestC.floors!, ctx) || pods.length < p) break;
+    if (!bestC) { p = 0; continue; }
+    const bestParking = done.filter(c => parkingFor(c.floors!, ctx) <= prov);
+    // Avoid expensive geometry checks on candidates already known to be short of parking.
+    let legal: Design | undefined;
+    for (const c of bestParking) { const d = build(c)(); if (massingOK(d)) { legal = d; break; } }
+    if (!legal) {
+      const diagnostic = build(bestParking[0] ?? bestC)();
+      // Prefer a parking-served physical scheme when an independent gate
+      // prevents any legal candidate, rather than the first under-parked seed.
+      const served = diagnostic.parkingProvided >= diagnostic.parkingRequired;
+      if (!fallback || (served && fallback.parkingProvided < fallback.parkingRequired) ||
+          (served === (fallback.parkingProvided >= fallback.parkingRequired) && diagnostic.gfaM2 > fallback.gfaM2)) fallback = diagnostic;
+    }
+    if (legal) {
+      legal.variantsTried = tried;
+      // A fixed-point candidate takes precedence over gross area swollen by
+      // surplus parking. Among equally stable variants, keep the largest one.
+      const stable = pods.length === 1 || prov - spacesOn(pods[pods.length - 1]) < legal.parkingRequired;
+      if (!winner || (stable && !winnerStable) || (stable === winnerStable &&
+          (legal.gfaM2 > winner.gfaM2 + 1e-6 ||
+           (Math.abs(legal.gfaM2 - winner.gfaM2) <= 1e-6 && useArea(legal.floors, ctx) > useArea(winner.floors, ctx))))) {
+        winner = legal;
+        winnerStable = stable;
+      }
+    }
+    // Search based on the actual largest massing's parking demand, even where a
+    // separate check fails (e.g. a type gate). With sufficient parking, see
+    // whether removing whole podium floors could still serve the scheme.
+    // A smaller parked candidate may be legal already, but must not prevent
+    // trying another podium for a materially larger candidate.
+    const largestNeed = parkingFor(bestC.floors!, ctx);
+    const req = prov >= largestNeed && legal ? legal.parkingRequired : largestNeed;
+    if (prov >= req) {
+      upper = p;
+      let served = 0, target = 0;
+      for (const f of pods) {
+        target++;
+        served += spacesOn(f);
+        if (served >= req) break;
+      }
+      // If the last podium floor is needed, the bracket has reached its fixed point.
+      p = target >= p ? upper : Math.max(lower + 1, target);
+    } else {
+      lower = p;
+      if (pods.length < p || lower + 1 >= upper) { p = 0; continue; }
+      const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
+      const jump = per > 0 ? Math.max(1, Math.ceil((req - prov) / per)) : 1;
+      p = Math.min(upper - 1, p + jump);
+    }
   }
-  if (!last || !last.done.length) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
-  const { d, why } = pick(last.done.map(build), tried);
-  if (why) d.summary += ` Best variant shown; ${why}.`;
+  if (winner) return winner;
+  if (!fallback) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
+  const d = fallback;
+  d.variantsTried = tried;
+  const fails = d.checks.filter(c => c.status === 'fail').map(c => c.ruleId);
+  if (fails.length) d.summary += ` Best variant shown; no variant passes ${fails.join(', ')}.`;
   return d;
 }
 
@@ -689,7 +776,9 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
       const byArea = Math.ceil(d.gfaM2 / RULES.R29.params.m2PerSpace);
       const p36 = RULES.R36.params;
       const how = pk.kind === 'units-or-area'
-        ? `max(units ≥ ${RULES.R29.params.unitMinM2} m² = ${u.bigUnits}, ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉ = ${byArea})`
+        ? d.gfaM2 <= RULES.R29.params.appliesAboveM2
+          ? `R29 applies only above ${fmt(RULES.R29.params.appliesAboveM2)} m² GFA; this condominium has ${fmt(d.gfaM2)} m²`
+          : `max(units ≥ ${RULES.R29.params.unitMinM2} m² = ${u.bigUnits}, ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉ = ${byArea})`
         : pk.kind === 'use-area-or-large'
           ? `${fmt(useArea(d.floors, ctx))} m² of ${pk.note ?? 'type'} floor: ${parkingRuleText(ctx.def)}; ⌈GFA ÷ ${p36.largeM2PerSpace}⌉ = ${Math.ceil(d.gfaM2 / p36.largeM2PerSpace - 1e-9)}`
           : `${u.total} ${ctx.def.unitNoun}: ${parkingRuleText(ctx.def)}`;
@@ -710,7 +799,9 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
 function zoneUseCheck(d: Design, ctx: DesignContext): Check | null {
   const g = ctx.def.zoneUse;
   if (g.measure === 'none') return { ruleId: g.ruleId, label: g.label, required: g.allowedText ?? 'Allowed', actual: ctx.def.label.en, status: 'pass' };
-  const road = Math.max(0, ...ctx.edges.filter((e) => e.roadId).map((e) => e.widthM ?? 0));
+  // Zone use needs an adjoining public road of the required width; R24's
+  // separate minimum-length and onward-connection requirements do not apply here.
+  const road = Math.max(0, ...ctx.edges.flatMap(e => (e.frontageSpans ?? []).map(s => s.widthM)));
   const station = ctx.opts.stationDistanceM;
   const limit = g.limit ?? Infinity, roadMin = g.roadMinM ?? Infinity, stationMax = g.stationM ?? -Infinity;
   const pct = fmt(ctx.def.netToGross * 100);

@@ -6,7 +6,7 @@ import { WATERWAY_SEARCH_M } from '../data/constants';
 import { ROAD_WIDTH_MAX, ROAD_WIDTH_MIN, useApp, type RoadRow } from '../store';
 import { Empty, Meter, STATUS_COLOUR, STATUS_LABEL, Section, Skeleton, StatusIcon, SubHead } from './bits';
 import { formatRoadWidth } from '../engine/roadWidth';
-import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2, planeMarginNote } from './format';
+import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2, heightPlaneCaption } from './format';
 import { USE_COLOURS, rgb } from './mapPalette';
 import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
@@ -53,7 +53,7 @@ function Heights({ d, compact }: { d: Design; compact?: boolean }) {
       <dd className="num">
         <span className="font-semibold">{m(h.topM)}</span>{' '}
         <span className="text-[var(--c-muted)]">
-          (height plane, R17{planeMarginNote(h.heightPlaneMarginM)})
+          ({heightPlaneCaption(d)})
         </span>
       </dd>
     </dl>
@@ -282,7 +282,7 @@ function ZoneFact() {
 function RoadList({ rows }: { rows: RoadRow[] }) {
   const edges = useApp((s) => s.result?.edges);
   const [open, setOpen] = useState(false);
-  const isFront = (id: string) => edges?.some((e) => e.roadId === id) ?? false;
+  const isFront = (id: string) => edges?.some((e) => e.roadId === id || e.frontageSpans?.some(s => s.roadId === id)) ?? false;
   const sorted = [...rows].sort((a, b) => Number(isFront(b.id)) - Number(isFront(a.id)) || Number(!!b.name) - Number(!!a.name) || a.distM - b.distM);
   const nFront = sorted.filter((r) => isFront(r.id)).length;
   const head = Math.max(1, nFront);
