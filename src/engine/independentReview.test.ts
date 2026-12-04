@@ -995,3 +995,51 @@ describe('fifth review', () => {
     expect(advice).toMatch(/scheme B.*no podium.*R23/i);
   });
 });
+
+describe('sixth review', () => {
+  it.each([[40.02,40.03],[40.01,40.04],[40.03,40.02],[40.04,40.01]])('R18 keeps distinct physical road identities on coincident planes (%s × %s)', (w,h) => {
+    const bend = road(12,-6.2,'a-bend',[[-6.2,100],[-6.2,-6.2],[20,-6.2]]);
+    const continuation = road(12,-6.2,'middle',[[20,-6.2],[300,-6.2]]);
+    const rear = road(8,h+4.2,'rear');
+    const i = input(rect(w,h),[bend,continuation,rear]);
+    const renamed = {...i,roads:[{...bend,id:'z-bend'},continuation,rear]};
+    const ordinary = computeSite({...i,options:{...i.options,disabledRules:['R18']}});
+    for (const v of [i,renamed]) {
+      const r = computeSite(v);
+      expect(r.rules.find(r=>r.id==='R18')!.value).toBe('Nearest road governs per point');
+      expect(scheme(r,'B').gfaM2).toBeCloseTo(scheme(ordinary,'B').gfaM2,3);
+      expect(r.envelopes!.highrise.volumeM3).toBeCloseTo(ordinary.envelopes!.highrise.volumeM3,3);
+    }
+  });
+
+  it('retains the rescue-square floor after reflecting a chamfered bent-road plot', () => {
+    const w = 42.517, h = 39.523;
+    const cutX = 3.487614192068577, cutY = 11.498344431864098;
+    const gap = 0.6242882234510034, offset = 5.421520045027137, slope = 0.12365856883116066;
+    const i = input([[0,0],[w,0],[w,h-cutY],[w-cutX,h],[0,h]],[
+      road(12,-6-gap,'bend',[[-6-gap,100],[-6-gap,-6-gap],[100,-6-gap]]),
+      road(7,h+offset,'near',[[-200,h+offset-200*slope],[300,h+offset+300*slope]]),
+    ]);
+    const reflect = (p: SiteInput['plot'][number]) => {
+      const [x,y] = frame.toLocal(p);
+      return frame.toLngLat([y,x]);
+    };
+    const reflected = {...i,plot:i.plot.map(reflect),roads:i.roads.map(r=>({...r,centerline:r.centerline.map(reflect)}))};
+    const a = scheme(computeSite(i),'B'), b = scheme(computeSite(reflected),'B');
+    expect(a.floors).toHaveLength(19);
+    expect(b.floors).toHaveLength(a.floors.length);
+    expect(b.gfaM2).toBeCloseTo(a.gfaM2,0);
+    expect(check(computeSite(reflected),'R32').status).toBe('pass');
+  });
+
+  it('does not blame disabled R23 for a podium below the assumed minimum plate', () => {
+    const r = computeSite(input(rect(16.02,25.01),[road(8)],['R23']));
+    const b = scheme(r,'B');
+    expect(b.floors).toHaveLength(0);
+    expect(b.binding?.ruleId).toBe('ASSUMPTION');
+    expect(b.binding?.detail).toMatch(/300 m² minimum/i);
+    expect(b.summary).not.toContain('R23');
+    expect(r.assumptions!.find(a=>a.id==='daylight-depth')!.ifWrong).not.toContain('R23');
+    expect(r.assumptions!.find(a=>a.id==='daylight-depth')!.ifWrong).toMatch(/300 m² minimum/i);
+  });
+});

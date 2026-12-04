@@ -78,7 +78,7 @@ export function buildPlanes(ring: Ring, edges: DetectedEdge[], roads: LocalRoad[
     return { roadId: r.id, physicalRoadId: physical.get(r.id) ?? r.id, widthM: r.widthM, nx, ny, s0: -(nx * q[0] + ny * q[1]), dirX, dirY, frontage };
   };
   const groups = new Map<string, LocalRoad[]>();
-  for (const r of [...roads].sort((a,b) => a.id.localeCompare(b.id))) {
+  for (const r of roads) {
     if (r.line.length < 2 || r.privateLane) continue;
     const key = physical.get(r.id) ?? r.id;
     const group = groups.get(key);
@@ -121,11 +121,12 @@ export function buildPlanes(ring: Ring, edges: DetectedEdge[], roads: LocalRoad[
       }
     }
   }
-  // Several OSM ways can describe one straight road. Merge geometrically identical
-  // planes before applying R18; retain the frontage identity if one exists.
+  // Merge redundant planes only within the same physical road. Coincident
+  // stretches of different roads must retain their identities through the R18
+  // eligibility test; nearestCells integrates coincident fields just once.
   const unique: Plane[] = [];
   for (const pl of out) {
-    const same = unique.findIndex(p => Math.abs(p.nx - pl.nx) < 1e-8 && Math.abs(p.ny - pl.ny) < 1e-8 &&
+    const same = unique.findIndex(p => planeRoad(p) === planeRoad(pl) && Math.abs(p.nx - pl.nx) < 1e-8 && Math.abs(p.ny - pl.ny) < 1e-8 &&
       Math.abs(p.s0 - pl.s0) < 1e-6 && p.widthM === pl.widthM);
     if (same < 0) unique.push(pl);
     else if (pl.frontage && !unique[same].frontage) unique[same] = pl;
@@ -203,10 +204,10 @@ function widerFronted(ring: Ring, front: Plane[], opts: { disabledRules: string[
   const p18 = RULES.R18.params;
   // Inclusive geometric lengths, at the mm resolution of the local frame.
   const lengthResolutionM = 0.001;
-  const widest = front.reduce((a,b)=>b.widthM>a.widthM?b:a);
-  const wide = groups.get(planeRoad(widest))!;
-  const other = front.filter(p=>planeRoad(p)!==planeRoad(widest));
-  if (Math.min(...wide.map(p=>p.widthM)) <= Math.max(...other.map(p=>p.widthM))) return null;
+  const wide = [...groups.values()].find(group =>
+    Math.min(...group.map(p=>p.widthM)) > Math.max(...front.filter(p=>planeRoad(p)!==planeRoad(group[0])).map(p=>p.widthM)));
+  if (!wide) return null;
+  const other = front.filter(p=>planeRoad(p)!==planeRoad(wide[0]));
   const cx = ring.reduce((s,p)=>s+p[0],0)/ring.length;
   const cy = ring.reduce((s,p)=>s+p[1],0)/ring.length;
   for (const w of wide) for (const o of other) {

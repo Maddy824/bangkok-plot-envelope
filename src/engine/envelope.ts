@@ -22,8 +22,8 @@ import { ringArea } from './polygon';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
 import { edgeDistances, roadSetbackStretches, setbackStretches, setbackFootprintByStretch, type Regime, type SetbackOpts } from './setbacks';
 import { type Governance, type Lin, planeLin, ceilingAt, clipHalf, bigBox } from './heightPlane';
-import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea } from './clip';
-import type { Paths64 } from 'clipper2-ts';
+import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea, FIT_SCALE, SCALE, pathAtScale } from './clip';
+import { Clipper, JoinType, EndType, type Paths64 } from 'clipper2-ts';
 import { distToPaths } from './waterway';
 
 export interface EnvContext {
@@ -419,11 +419,23 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
       const h = planeLin(gov.pieces[0].plane);
       return pathsToMulti(intersect(F, [halfPlanePath(ring, { a: h.a, b: h.b, c: h.c - zPlane })]));
     }
-    const parts = gov.pieces.flatMap((pc) => {
+    // Remove the below-height parts of the governing cells from the whole
+    // footprint. Independently intersecting permitted cells with F can round
+    // opposite sides of a shared edge differently, splitting an otherwise
+    // continuous roof. Keep the exclusion mask on the fine grid until after
+    // the Boolean operation; a two-unit outward rounding guard closes any
+    // sub-micrometre cracks in the forbidden mask, conservatively.
+    const forbidden = gov.pieces.flatMap(pc => {
       const h = planeLin(pc.plane);
-      return intersect(intersect(F, [toPath(pc.region)]), [halfPlanePath(ring, { a: h.a, b: h.b, c: h.c - zPlane })]);
+      const bad = clipHalf(pc.region, { a: -h.a, b: -h.b, c: zPlane - h.c });
+      if (bad.length < 3 || Math.abs(ringArea(bad)) < 1e-12) return [];
+      return Clipper.inflatePaths([pathAtScale(bad, FIT_SCALE)], 2, JoinType.Miter, EndType.Polygon);
     });
-    return pathsToMulti(union(parts));
+    if (!forbidden.length) return pathsToMulti(F);
+    const ratio = FIT_SCALE / SCALE;
+    const fine = F.map(path => path.map(p => ({x:p.x*ratio,y:p.y*ratio})));
+    const permitted = difference(fine, forbidden);
+    return pathsToMulti(union(permitted.map(path => path.map(p => ({x:Math.round(p.x/ratio),y:Math.round(p.y/ratio)})))));
   };
 
   return { envelope, tierDistances, cap, regionAt, tierAt, ceiling };

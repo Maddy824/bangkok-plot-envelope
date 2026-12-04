@@ -100,3 +100,5 @@ A running list of things an AI is likely to get wrong in this domain, and things
 - Sat 5 Dec 01:04 IST: Fifth independent review reproduced all seven findings before fixes; corrected interval endpoints, bent-road governance and physical-road grouping, inclusive access/roof predicates and assumptions, with 448 passing unit tests, unchanged example numbers, both latency budgets met and the updated browser check blocked only by loopback permissions.
 
 - Sat 5 Dec 01:17 IST: Manual frontage is now editable per cleaned side; measured adjacency is required, unsupported selections are refused, and the link and report disclose manual choices.
+
+- Sat 5 Dec 01:38 IST: Sixth review: six failing cases now pass; road identity, shared-cell roof topology and disabled-R23 rejection corrected, compact frontage disclosure added; example unchanged, both latency budgets met, 482 tests and build pass, browser execution blocked by loopback permission.
