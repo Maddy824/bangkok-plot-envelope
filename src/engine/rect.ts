@@ -133,9 +133,10 @@ export function candidateAngles(ring: Ring, max = 6): number[] {
       const [x, y] = rot(p, c, s);
       x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
     }
-    if ((x1 - x0) * (y1 - y0) < bestArea) { bestArea = (x1 - x0) * (y1 - y0); bestA = a; }
+    const area=(x1-x0)*(y1-y0);
+    if (area<bestArea-1e-6 || (Math.abs(area-bestArea)<=1e-6 && a<bestA)) { bestArea=area; bestA=a; }
   }
-  cand.sort((x, y) => y.w - x.w);
+  cand.sort((x,y)=>Math.abs(y.w-x.w)>1e-6 ? y.w-x.w : x.a-y.a);
   const out: number[] = [bestA];
   for (const { a } of cand) {
     if (out.length >= max) break;

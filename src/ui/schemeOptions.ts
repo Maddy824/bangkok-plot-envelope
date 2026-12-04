@@ -1,4 +1,21 @@
-import type { SiteResult } from '../engine';
+import type { Design, SiteResult } from '../engine';
+
+import { hasUsableMassing as selectableConcept } from '../engine/designStatus';
+export { selectableConcept };
+
+export function fittingOptionsMessage(designs: Design[]): string {
+  const count = designs.filter(d=>d.feasible).length;
+  return count === 0 ? 'No fitting design. Nothing usable fits all the modelled checks.'
+    : count === 1 ? 'One option with no failed checks'
+    : 'Options with no failed checks';
+}
+
+export function restoredDesign(designs: Design[], selected: Design['id']): Design['id'] {
+  return designs.find(d=>d.id===selected && selectableConcept(d))?.id
+    ?? designs.find(d=>d.feasible)?.id
+    ?? designs.find(selectableConcept)?.id
+    ?? 'A';
+}
 
 /** Keep the current-road rejected tower distinct from passing concepts. */
 export function towerScenarioTitle(s: SiteResult['towerScenario']): string {

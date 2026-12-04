@@ -5,7 +5,7 @@ import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, FrontageSpan, R
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
-import { edgeDistances, roadSetbackStretches, stretchStrip, type Regime } from './setbacks';
+import { edgeDistances, roadSetbackStretches, setbackStretches, stretchStrip, type Regime } from './setbacks';
 import { candidateAngles, largestRect } from './rect';
 import { distToSegment } from './polygon';
 import { multiToPaths, multiArea, toPath } from './clip';
@@ -67,6 +67,17 @@ function parkingFor(floors: Floor[], ctx: DesignContext): number {
   return requiredParking(ctx.def, { gfaM2: sumArea(floors), units: u.total, bigUnits: u.bigUnits, useM2: useArea(floors, ctx) }, ctx.opts);
 }
 
+function usable(d: Design, ctx: DesignContext): boolean {
+  return useArea(d.floors,ctx) > 0 && (ctx.def.units.kind === 'none' || d.units > 0);
+}
+
+function noUseReason(d: Design, ctx: DesignContext): string {
+  const use = ctx.def.units.kind === 'fixed-size' ? 'guest-room' : ctx.def.floorUse;
+  return useArea(d.floors,ctx) > 0
+    ? `Nothing usable fits: the main-use area cannot accommodate any of the proposed ${ctx.def.unitNoun}.`
+    : `Nothing usable fits: no ${use} floor fits above the lobby/parking within the modelled setbacks, height and ${MASSING.minPlateM2} m² minimum main-use plate size.${d.gfaM2 > 0 ? ` The attempt contains only ${fmt(d.gfaM2)} m² of lobby/parking.` : ''}`;
+}
+
 /** Floor area counted against the FAR cap: all floors (R13 on), or all but parking floors (R13 switched off). */
 export function farArea(floors: Floor[], opts: { disabledRules: string[] }): number {
   return ruleEnabled(opts, 'R13') ? sumArea(floors) : sumArea(floors.filter((f) => f.use !== 'parking'));
@@ -112,6 +123,7 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
   d.farShareOfCap = d.far / ctx.totals.farCap;
   const frontage = id === 'B' ? r24Check(ctx.edges, ctx.roads, ctx.roadNetwork, gfa, ctx.opts) : null;
   d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, id === 'B' ? 'highrise' : 'lowrise', ctx, plane)];
+  if (!usable(d,ctx)) d.checks.unshift({ruleId:'ASSUMPTION',label:'Usable building concept',required:ctx.def.units.kind === 'none' ? 'At least one office floor' : `At least one of the proposed ${ctx.def.unitNoun}`,actual:noUseReason(d,ctx),status:'fail'});
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
 }
@@ -154,11 +166,12 @@ function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p:
 function inwardNormal(ctx: DesignContext): XY {
   const n = ctx.ring.length;
   let best: XY = [0, 1], L = -1;
+  let start: XY = [Infinity,Infinity];
   for (const e of ctx.edges) {
     if (!e.roadId) continue;
     const p = ctx.ring[e.index], q = ctx.ring[(e.index + 1) % n];
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    if (l > L) { L = l; best = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l]; }
+    if (l>L+1e-6 || (Math.abs(l-L)<=1e-6 && (p[0]<start[0] || (p[0]===start[0] && p[1]<start[1])))) { L = l; start=p; best = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l]; }
   }
   return best;
 }
@@ -279,6 +292,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : 'No floor fits inside the low-rise setbacks and height plane.';
     const d = finish('A', name, [], ctx, `No fit: ${why}`);
     d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: why };
+    d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = 0;
     return d;
@@ -314,7 +328,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     c.floors = floors;
     c.gfa = floors.reduce((s, f) => s + f.areaM2, 0);
     c.trimmed = pathsArea(applyMask(c.m, R0)) > gMax + 1;
-    best = Math.max(best, c.gfa);
+    if (useArea(floors,ctx)>0 && (ctx.def.units.kind==='none' || unitsOf(floors,ctx).total>0)) best = Math.max(best, c.gfa);
     done.push(c);
   }
   done.sort((a, b) => b.gfa! - a.gfa!);
@@ -336,17 +350,19 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (under the 23 m high-rise line, R19); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
     d.binding = binding;
     d.variant = c.m.label;
+    if (!usable(d,ctx)) d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     return d;
   };
   if (!done.length || !done[0].floors!.length) {
     const d = finish('A', name, [], ctx, 'No fit: no plate fits inside the low-rise setbacks and height plane.');
     d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate of ${fmt(MASSING.minPlateM2)} m² fits.` };
+    d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = ms.length;
     return d;
   }
   const { d, why } = pick(done.filter((c) => c.floors!.length).map(build), ms.length);
-  if (why) d.summary += ` Best variant shown; ${why}.`;
+  if (why && usable(d,ctx)) d.summary += ` Best variant shown; ${why}.`;
   return d;
 }
 
@@ -359,27 +375,40 @@ export function designC(ctx: DesignContext, a: Design): Design | null {
   const dir = inwardNormal(ctx);
   const ground = multiToPaths(a.floors[0].polygons);
   const n = a.floors.length > 3 ? a.floors.length - 1 : a.floors.length;
-  let best: Design | null = null;
-  for (const fromLow of [true,false]) {
-    const keep = trimToArea(ctx.ring,ground,dir,a.footprintM2 * 0.7,fromLow);
-    const floors: Floor[] = [];
-    for (const f of a.floors.slice(0,n)) {
-      const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
-      const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
-      if (next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
-      floors.push(next);
+  let tried = 0;
+  // Preserve the original garden target when possible. Smaller trims, a
+  // transverse cut, and retaining the last storey are bounded fallbacks.
+  for (const fraction of [0.7,0.8,0.9,0.95]) {
+    const candidates: Design[] = [];
+    const axes: XY[] = [dir,[-dir[1],dir[0]]];
+    for (const count of n === a.floors.length ? [n] : [n,a.floors.length]) for (const axis of axes) {
+      for (const fromLow of [true,false]) {
+        tried++;
+        const keep = trimToArea(ctx.ring,ground,axis,a.footprintM2 * fraction,fromLow);
+        const floors: Floor[] = [];
+        for (const f of a.floors.slice(0,count)) {
+          const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
+          const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
+          if (next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
+          floors.push(next);
+        }
+        if (floors.length < 2) continue;
+        assignParking(floors,ctx,1);
+        const d = finish('C','Garden low-rise',floors,ctx,'');
+        if (!d.feasible || d.footprintM2 >= a.footprintM2-1e-6 || d.gfaM2 >= a.gfaM2-1e-6) continue;
+        d.variant = `Smaller block ${axis === dir ? (fromLow ? 'at the back' : 'at the front') : 'along one side'}, with a larger open garden`;
+        d.binding = {ruleId:'ASSUMPTION',label:'Garden and lower massing',detail:`Voluntarily reserves about ${fmt(100*(1-fraction))}% of A’s footprint for additional open land${d.floors.length === a.floors.length-1 ? ', with one fewer storey' : d.floors.length < a.floors.length ? ', with fewer storeys' : ''}.`};
+        d.summary = `${d.floors.length} storeys; ${d.variant.toLowerCase()}; ${fmt(d.openLandM2-a.openLandM2)} m² more open land than A, ${planeSummary(d)}. Parking and floor area checked for this alternative.`;
+        candidates.push(d);
+      }
+      if (candidates.length) {
+        const best = candidates.reduce((a,b)=>useArea(b.floors,ctx)>useArea(a.floors,ctx)?b:a);
+        best.variantsTried = tried;
+        return best;
+      }
     }
-    if (!floors.length || (a.units > 0 && floors.length < 2)) continue;
-    assignParking(floors,ctx,1);
-    const d = finish('C','Garden low-rise',floors,ctx,'');
-    if (!d.feasible || (a.units > 0 && d.units === 0)) continue;
-    d.variant = `Smaller block at the ${fromLow ? 'back' : 'front'}, with a larger open garden`;
-    d.variantsTried = 2;
-    d.binding = {ruleId:'ASSUMPTION',label:'Garden and lower massing',detail:'Voluntarily reserves about 30% of A’s footprint for additional open land, with one fewer storey where possible.'};
-    d.summary = `${d.floors.length} storeys; ${d.variant.toLowerCase()}; ${fmt(d.openLandM2-a.openLandM2)} m² more open land than A, ${planeSummary(d)}. Parking and floor area checked for this alternative.`;
-    if (!best || useArea(d.floors,ctx) > useArea(best.floors,ctx)) best = d;
   }
-  return best;
+  return null;
 }
 
 /** Which mask and podium height won design B; lets a re-run (assumptions, R13) search only around it. */
@@ -419,6 +448,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     if (!ruleEnabled(ctx.opts, 'R17')) d.summary += ' Height plane not checked (R17 off).';
     d.summary += r24Note(d);
     d.binding = b;
+    d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = tried;
     return d;
@@ -474,6 +504,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m, ${planeSummary(d)}; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
       : `No tower: ${stopTxt}. Podium only.${!ruleEnabled(ctx.opts, 'R17') ? ' Height plane not checked (R17 off).' : ''}${r24Note(d)}`;
+    if (!usable(d,ctx)) d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     built.set(c, d);
     return d;
   };
@@ -609,7 +640,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const d = fallback;
   d.variantsTried = tried;
   const fails = d.checks.filter(c => c.status === 'fail').map(c => c.ruleId);
-  if (fails.length) d.summary += ` Best variant shown; no variant passes ${fails.join(', ')}.`;
+  if (fails.length && usable(d,ctx)) d.summary += ` Best variant shown; no variant passes ${fails.join(', ')}.`;
   return d;
 }
 
@@ -748,13 +779,25 @@ function fireAccess(d: Design, ctx: DesignContext): boolean {
       if (!e.roadId) return [];
       const a = ctx.ring[i], b = ctx.ring[(i+1)%ctx.ring.length];
       const u: XY = [(b[0]-a[0])/e.lengthM,(b[1]-a[1])/e.lengthM];
-      return (e.frontageSpans?.length ? e.frontageSpans : [{fromM:0,toM:e.lengthM}]).map(s => [[a[0]+s.fromM*u[0],a[1]+s.fromM*u[1]],[a[0]+s.toM*u[0],a[1]+s.toM*u[1]]] as [XY,XY]);
+      const spans = (e.frontageSpans ?? []).filter(s=>s.widthM >= 2*radius).sort((a,b)=>a.fromM-b.fromM);
+      const runs: {fromM:number;toM:number}[] = [];
+      for (const s of spans) {
+        const last = runs.at(-1);
+        if (last && s.fromM <= last.toM + 1e-6) last.toM = Math.max(last.toM,s.toM);
+        else runs.push({fromM:s.fromM,toM:s.toM});
+      }
+      // Both sides of the carriageway must fit across the measured opening.
+      // Test its centreline where it reaches the inset, not mere proximity to
+      // any point of the original (possibly very short) frontage.
+      const at = (t:number):XY => [a[0]+t*u[0]-radius*u[1],a[1]+t*u[1]+radius*u[0]];
+      return runs.filter(s=>s.toM-s.fromM >= 2*radius-1e-6)
+        .map(s=>[at(s.fromM+radius),at(s.toM-radius)] as [XY,XY]);
     });
     const unreachable = components.filter(poly => !(
-      poly[0].some(p => roadSegments.some(([a,b]) => distToSegment(p,a,b) <= radius + 0.01))
+      poly[0].some(p => roadSegments.some(([a,b]) => distToSegment(p,a,b) <= 0.001))
       || roadSegments.some(([a,b]) => poly[0].some((p,i)=> {
         const q = poly[0][(i+1)%poly[0].length];
-        return Math.min(distToSegment(a,p,q),distToSegment(b,p,q)) <= radius + 0.01;
+        return Math.min(distToSegment(a,p,q),distToSegment(b,p,q)) <= 0.001;
       }))
     )).map(poly=>multiToPaths([poly]));
     access = {hasAccess: components.length > unreachable.length, unreachable};
@@ -798,9 +841,10 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   const withoutR23 = { ...opts, disabledRules: [...opts.disabledRules, 'R23'] };
   const r23Only = { ...opts, disabledRules: [...opts.disabledRules, 'R14', 'R21', 'R22'] };
   const roadStretches = ctx.edges.map(e=>roadSetbackStretches(e,tallBuilding));
-  const variable = roadStretches.map(ss => ss.length > 1 && ss.some(s=>s.requiredM !== ss[0].requiredM));
-  let maxStretch = 0, stretchIntrusion = false;
-  const stretchZones = roadStretches.flatMap((ss,i) => variable[i] ? ss.flatMap(s => {
+  const roadEdge = roadStretches.map(ss=>ss.some(s=>s.road));
+  const variable = roadStretches.map(ss => ss.length > 1 && ss.some(s=>s.requiredM !== ss[0].requiredM || s.road !== ss[0].road));
+  let maxStretch = 0, stretchIntrusion = false, sideIntrusion = false, maxSide = 0, partialSide = false;
+  const stretchZones = roadStretches.flatMap((ss,i) => variable[i] ? ss.filter(s=>s.road).flatMap(s => {
     maxStretch = Math.max(maxStretch,s.requiredM);
     return s.requiredM > 0.001 ? [toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM - 0.001))] : [];
   }) : []);
@@ -809,10 +853,18 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
     const zEff = regime === 'lowrise' && f.index >= RULES.R21.params.lowFloors ? Math.max(f.zTop, RULES.R21.params.lowM + 1e-6) : f.zTop;
     const dist = edgeDistances(ctx.edges, regime, zEff, withoutR23, tallBuilding);
     if (on('R14') && stretchZones.length && pathsArea(inter(multiToPaths(f.polygons),stretchZones)) > 1e-6) stretchIntrusion = true;
+    if (!r23On && variable.some(Boolean)) {
+      const zones = ctx.edges.flatMap((e,i)=>variable[i] ? setbackStretches(e,i,regime,zEff,withoutR23,tallBuilding).filter(s=>!s.road).flatMap(s=>{
+        partialSide = true;
+        maxSide = Math.max(maxSide,s.requiredM);
+        return s.requiredM > 0.001 ? [toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM-0.001))] : [];
+      }) : []);
+      if (zones.length && pathsArea(inter(multiToPaths(f.polygons),zones)) > 1e-6) sideIntrusion = true;
+    }
     for (const poly of f.polygons) for (const p of poly[0]) for (let i = 0; i < n; i++) {
       const distance = distToSegment(p, ctx.ring[i], ctx.ring[(i + 1) % n]);
       const s = distance - dist[i];
-      if (ctx.edges[i].roadId) { if (!variable[i] && s < worstRoad) { worstRoad = s; reqRoad = dist[i]; } }
+      if (roadEdge[i]) { if (!variable[i] && s < worstRoad) { worstRoad = s; reqRoad = dist[i]; } }
       else if (s < worstSide) { worstSide = s; reqSide = dist[i]; }
       if (r23On) worstR23 = Math.min(worstR23, distance - r23Distances[i]);
     }
@@ -822,7 +874,8 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   if (r23On) {
     // All high-rise plates have also been clipped against every mapped public road buffer.
     out.push({ ruleId: 'R23', label: '6 m from public roads and other plot boundaries', required: '≥ 6 m from actual road boundaries and other owners’ land', actual: worstR23 < -1e-3 ? 'A plate intrudes into the required setback' : ctx.roadOverlap ? '6 m clearance modelled from the road boundary, but the drawn plot overlaps the right-of-way; verify the boundary' : '6 m clearance from mapped road boundaries and plot boundaries (by construction)', status: worstR23 < -1e-3 ? 'fail' : ctx.roadOverlap ? 'warn' : 'pass' });
-  } else if (on('R21') && isFinite(worstSide)) out.push({ ruleId: 'R21', label: 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });
+  } else if (partialSide && on('R21')) out.push({ruleId:'R21',label:'Boundary distance (including unfronted stretches)',required:`Each neighbouring boundary stretch: up to ${fmt(Math.max(maxSide,reqSide),2)} m`,actual:sideIntrusion || worstSide < -1e-3 ? 'A plate intrudes into a required neighbour setback' : 'Every plate clears the required neighbour setbacks',status:st(!sideIntrusion && worstSide >= -1e-3)});
+  else if (on('R21') && isFinite(worstSide)) out.push({ ruleId: 'R21', label: 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });
   // height plane at every plate vertex: highest point above that vertex
   if (on('R17') && ctx.gov.pieces.length) {
     const { margin, at, lim, ruleId } = plane;

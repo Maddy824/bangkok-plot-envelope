@@ -5,6 +5,7 @@ import { encodeHash, readHash } from './hash';
 import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT, heightPlaneCaption } from './format';
+import { selectableConcept, fittingOptionsMessage } from './schemeOptions';
 import { AssumptionsSection } from './assumptions/AssumptionsSection';
 const SunControl = lazy(() => import('./sun/SunControl').then(m => ({ default: m.SunControl })));
 import { ShareStudyButton } from './report';
@@ -353,7 +354,7 @@ function ResultNotice() {
   const regime = useApp(s => s.regime);
   const d = result?.designs.find(x => x.id === design);
   return <div role="status" aria-live="polite" aria-atomic="true" data-testid="result-status" className={pending || !result ? 'px-5 py-2 text-sm text-[var(--c-muted)]' : 'sr-only'}>
-    {!data || !data.roads || !data.zones ? 'Waiting for site data. Retry loading if it fails.' : pending ? 'Updating the study. Previous results may still be shown.' : result?.ok ? `Study updated. ${regime === 'lowrise' ? 'Low-rise' : 'High-rise / extra-large'} volume. Scheme ${design}${d ? ', ' + Math.round(d.gfaM2).toLocaleString('en-US') + ' square metres' : ''}. Revision ${version}.` : result ? 'Calculation could not complete. Read the problem above for next steps.' : 'Preparing the plot study…'}
+    {!data || !data.roads || !data.zones ? 'Waiting for site data. Retry loading if it fails.' : pending ? 'Updating the study. Previous results may still be shown.' : result?.ok ? `Study updated. ${regime === 'lowrise' ? 'Low-rise' : 'High-rise / extra-large'} volume. ${fittingOptionsMessage(result.designs)}. ${d && selectableConcept(d) ? 'Scheme '+design+', '+Math.round(d.gfaM2).toLocaleString('en-US')+' square metres. ' : ''}Revision ${version}.` : result ? 'Calculation could not complete. Read the problem above for next steps.' : 'Preparing the plot study…'}
   </div>;
 }
 
@@ -362,7 +363,7 @@ function MapCaption({ showMassing }: { showMassing: boolean }) {
   const hasPlot = useApp(s => !!s.plot);
   const quality = useApp(s => s.mapQuality);
   return <div className="flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
-    {hasPlot && showMassing && design?.floors.length ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
+    {hasPlot && showMassing && design && selectableConcept(design) ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
     <div className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
       {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;

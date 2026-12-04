@@ -1,5 +1,5 @@
 import { RuleIdLink, RuleSource } from './RuleSource';
-import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE } from './schemeOptions';
+import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE, selectableConcept, fittingOptionsMessage } from './schemeOptions';
 import { NUMERIC_RULE_LIMITS } from '../engine/rules';
 import { roundedGroupAreas } from './report/model';
 import { parseCoordinates } from './coordinates';
@@ -490,7 +490,7 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
         <span>{formatRoadWidth(w1)} m</span>
       </div>
       <p className="mt-1 text-[12px] text-[var(--c-muted)]">
-        Best floor area across plausible widths. <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({formatRoadWidth(cur)} m)
+        Best usable floor area across plausible widths (0 means no usable concept; other checks may still fail). <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({formatRoadWidth(cur)} m)
         {s.flips.length ? '; dashed lines are where the answer changes.' : '.'}
       </p>
       {s.flips.length > 0 && (
@@ -509,7 +509,7 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
         <thead>
           <tr>
             <th>Width from</th>
-            <th className="r">Best floor area</th>
+            <th className="r">Best usable area</th>
             <th className="r">FAR</th>
             <th className="r">Tower</th>
           </tr>
@@ -969,9 +969,10 @@ export function SchemesSection() {
   const area = result?.totals?.plotAreaM2 ?? 0;
   const farCap = result?.totals?.farCap ?? 0;
   const maxH = Math.max(24, ...designs.map((d) => heightsOf(d).topM));
-  const d = designs.find((x) => x.id === selected) ?? designs[0];
-  const rejectedTower = designs.find(x=>x.id==='B' && !x.feasible);
-  const options = designs.filter(x=>x !== rejectedTower);
+  const d = designs.find(x=>x.id===selected && selectableConcept(x));
+  const rejectedTower = designs.find(x=>x.id==='B' && !x.feasible && selectableConcept(x));
+  const options = designs.filter(x=>x.feasible);
+  const rejected = designs.filter(x=>!x.feasible && x!==rejectedTower);
 
   return (
     <Section id="schemes" title="Design options" lead="Compare concepts with their own rule checks and floor tables. Passing the modelled checks does not establish a building permit. Pick one to draw it on the map.">
@@ -980,18 +981,24 @@ export function SchemesSection() {
       ) : (
         <div className="space-y-8">
           <div data-testid="design-options">
-            <SubHead>{options.every(x=>x.feasible) ? 'Options with no failed checks' : 'Design concepts'}</SubHead>
+            <SubHead>{fittingOptionsMessage(designs)}</SubHead>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {options.map((x) => (
               <SchemeCard key={x.id} d={x} on={x.id === d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={() => setDesign(x.id)} />
             ))}
             </div>
           </div>
-          {rejectedTower && <section className="border-t border-[var(--c-line)] pt-5" data-testid="conditional-tower">
+          {rejected.length > 0 && <section data-testid="rejected-concepts" className="space-y-2">
+            <SubHead>Attempts that do not fit</SubHead>
+            {rejected.map(x=>selectableConcept(x)
+              ? <SchemeCard key={x.id} d={x} on={x.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(x.id)} />
+              : <p key={x.id} className="text-[12.5px] text-[var(--c-muted)]"><b>Scheme {x.id}:</b> {x.summary}</p>)}
+          </section>}
+          {(rejectedTower || result?.towerScenario?.feasible) && <section className="border-t border-[var(--c-line)] pt-5" data-testid="conditional-tower">
             <SubHead>{towerScenarioTitle(result?.towerScenario)}</SubHead>
             <p className="mb-3 text-[12.5px] text-[var(--c-muted)]">{towerScenarioSummary(result?.towerScenario)}</p>
-            <p className="text-[12px]">{TOWER_SCENARIO_NOTE}</p>
-            <SchemeCard d={rejectedTower} on={rejectedTower.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(rejectedTower.id)} />
+            {rejectedTower && <p className="text-[12px]">{TOWER_SCENARIO_NOTE}</p>}
+            {rejectedTower && <SchemeCard d={rejectedTower} on={rejectedTower.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(rejectedTower.id)} />}
           </section>}
           {d && <SchemeDetail d={d} plotArea={area} />}
         </div>

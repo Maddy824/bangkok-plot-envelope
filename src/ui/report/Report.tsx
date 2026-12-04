@@ -1,7 +1,7 @@
 // One A4 feasibility summary; the browser prints the same sheet shown in the preview.
 import './report.css';
 import { RuleSource, RuleIdLink } from '../RuleSource';
-import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE } from '../schemeOptions';
+import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE, selectableConcept, fittingOptionsMessage } from '../schemeOptions';
 import { NUMERIC_RULE_LIMITS } from '../../engine/rules';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AssumptionItem, Design, Envelope, Ring } from '../../engine';
@@ -116,8 +116,9 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   const place = fronts.length ? fronts.map(roadName).join(' and ') : 'Plot without a mapped frontage road';
   const zoneCode = site.zone?.code ?? 'zone not mapped';
   const designs = result?.designs ?? [];
-  const rejectedTower = designs.find(d=>d.id==='B' && !d.feasible);
-  const shownDesign = showMassing ? designs.find((d) => d.id === selected) : undefined;
+  const rejectedTower = designs.find(d=>d.id==='B' && !d.feasible && selectableConcept(d));
+  const rejected = designs.filter(d=>!d.feasible && d!==rejectedTower);
+  const shownDesign = showMassing ? designs.find(d=>d.id===selected && selectableConcept(d)) : undefined;
   const rules = useMemo(() => (result ? rulesToPrint(result, !!data && !data.waterways) : []), [result, data]);
   const ok = !!result?.ok && !!t;
   const pages = 'A4, 1 page';
@@ -255,16 +256,23 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                   {/* Schemes */}
                   <section className="rp-block" aria-labelledby="rp-sch">
                     <h2 id="rp-sch">Design options</h2>
+                    <p className="rp-note" data-testid="report-fitting-options">{fittingOptionsMessage(designs)}</p>
                     <div className="rp-schemes">
-                      {designs.filter(d=>d!==rejectedTower).map((d) => (
+                      {designs.filter(d=>d.feasible).map((d) => (
                         <Scheme key={d.id} d={d} area={area} farCap={t.farCap} shown={d.id === shownDesign?.id} />
                       ))}
                     </div>
-                    {rejectedTower && <div className="rp-conditional" data-testid="report-conditional-tower">
+                    {rejected.length > 0 && <div data-testid="report-rejected-concepts">
+                      <h3>Attempts that do not fit</h3>
+                      {rejected.map(d=>selectableConcept(d)
+                        ? <Scheme key={d.id} d={d} area={area} farCap={t.farCap} shown={d.id===shownDesign?.id} />
+                        : <p key={d.id} className="rp-note"><b>Scheme {d.id}:</b> {d.summary}</p>)}
+                    </div>}
+                    {(rejectedTower || result?.towerScenario?.feasible) && <div className="rp-conditional" data-testid="report-conditional-tower">
                       <h3>{towerScenarioTitle(result?.towerScenario)}</h3>
                       <p className="rp-note">{towerScenarioSummary(result?.towerScenario)}</p>
-                      <p className="rp-note">{TOWER_SCENARIO_NOTE}</p>
-                      <Scheme d={rejectedTower} area={area} farCap={t.farCap} shown={rejectedTower.id===shownDesign?.id} />
+                      {rejectedTower && <p className="rp-note">{TOWER_SCENARIO_NOTE}</p>}
+                      {rejectedTower && <Scheme d={rejectedTower} area={area} farCap={t.farCap} shown={rejectedTower.id===shownDesign?.id} />}
                     </div>}
                   </section>
 

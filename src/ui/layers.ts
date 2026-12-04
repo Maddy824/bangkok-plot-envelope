@@ -1,3 +1,4 @@
+import { selectableConcept } from './schemeOptions';
 // deck.gl layers for the plot, the allowed envelope and the selected design.
 // All engine geometry is in metres around result.origin (METER_OFFSETS).
 import { COORDINATE_SYSTEM, type Layer } from '@deck.gl/core';
@@ -123,7 +124,7 @@ export function buildLayers(s: LayerState): Layer[] {
   }
 
   const design = r.designs.find((d) => d.id === s.design);
-  if (s.showMassing && design) {
+  if (s.showMassing && design && selectableConcept(design)) {
     const floors: FloorDatum[] = [];
     for (const f of design.floors) {
       for (const poly of f.polygons) {

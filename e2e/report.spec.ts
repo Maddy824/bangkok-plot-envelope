@@ -173,3 +173,37 @@ test('third review: R17 off is shown as not checked on the scheme and report', a
     await expect(scheme).not.toContainText('tested against the height plane');
   }
 });
+
+test('fourth review: zero or one fitting option stays clear in the study, report and shared link', async ({ page }) => {
+  const cases: { plot: [number,number][]; count: number }[] = [
+    {plot:[[100.575326,13.727798],[100.575184,13.727864],[100.575013,13.727857],[100.575179,13.727703]],count:0},
+    {plot:[[100.5706,13.737068],[100.5707844728551,13.737055455845853],[100.57079858798123,13.7372538251448],[100.57061411512613,13.737266369298947]],count:1},
+  ];
+  await openWithPlot(page);
+  for (const {plot,count} of cases) {
+    // Restore a formerly selected C from a link, even when C no longer fits.
+    await page.goto('/?review='+count+'#p='+plot.map(p=>p.join(',')).join(';')+'&t=condo&d=C');
+    await page.waitForFunction(() => window.__app?.isSettled() && window.__app.getResult()?.ok);
+    const expected = count ? 'One option with no failed checks' : 'Nothing usable fits';
+    await expect(page.getByTestId('design-options')).toContainText(expected);
+    await expect(page.getByTestId('design-options').locator('[data-testid^="scheme-"]')).toHaveCount(count);
+    await expect(page.getByTestId('design-tab-C')).toHaveCount(0);
+    if (!count) {
+      await expect(page.getByTestId('rejected-concepts')).toContainText('no residential floor fits');
+      await expect(page.getByTestId('scheme-map-label')).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId('design-tab-A')).toHaveAttribute('aria-pressed','true');
+    }
+    await page.getByTestId('share-study').click();
+    await expect(page.getByTestId('report-fitting-options')).toContainText(expected);
+    await expect(page.getByTestId('report-scheme-A')).toHaveCount(count);
+    await expect(page.getByTestId('report-rejected-concepts')).toBeVisible();
+    const href = await page.getByTestId('report-link').getAttribute('href');
+    expect(href).toBeTruthy();
+    await page.goto(href!);
+    await page.reload();
+    await page.waitForFunction(() => window.__app?.isSettled() && window.__app.getResult()?.ok);
+    expect(await page.evaluate(()=>window.__app.getResult()!.designs.filter(d=>d.feasible).length)).toBe(count);
+    await expect(page.getByTestId('design-options')).toContainText(expected);
+  }
+});

@@ -5,6 +5,7 @@ import type { SiteInput, WidthSample, WidthSensitivity } from './types';
 import { RULES, ruleEnabled } from './rules';
 import { computeSite } from './index';
 import { bestDesign } from './limits';
+import { hasUsableMassing } from './designStatus';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
 
 export { plausibleRange };
@@ -51,7 +52,7 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
       bestFar: best?.far ?? 0,
       towerAllowed: !!B?.feasible && B.gfaM2 > 0 && B.isHighRise &&
         ['R23', 'R24', 'R25'].every(id => !ruleEnabled(input.options, id) || B.checks.find(c => c.ruleId === id)?.status === 'pass'),
-      lowriseGfaM2: A?.gfaM2 ?? 0,
+      lowriseGfaM2: A && hasUsableMassing(A) ? A.gfaM2 : 0,
       highriseGfaM2: B?.feasible ? B.gfaM2 : 0,
     };
   });
