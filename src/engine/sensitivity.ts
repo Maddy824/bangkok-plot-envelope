@@ -39,8 +39,22 @@ export function computeWidthSensitivity(input: SiteInput, roadId: string): Width
   const road = input.roads.find((x) => x.id === roadId);
   if (!road) return { roadId, currentWidthM: 0, widthSource: 'class-default', rangeM: [0, 0], samples: [], flips: [], computeMs: performance.now() - t0 };
   const rangeM = plausibleRange(road.widthM, road.widthSource, road.osmClass);
+  const canRevertChoice = Object.values(input.frontageOverride ?? {}).includes(roadId) && computeSite(input, false).ok;
   const samples: WidthSample[] = sampleWidths(rangeM[0], rangeM[1], road.widthM).map((w) => {
-    const res = computeSite({ ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) }, false);
+    const trial = { ...input, roads: input.roads.map((r) => (r.id === roadId ? { ...r, widthM: w } : r)) };
+    let res = computeSite(trial, false);
+    // A valid manual label may cease to adjoin at a narrower hypothetical
+    // width. Revert only those labels to automatic for this sample, not for
+    // the actual study; other choices and all mapped road checks still apply.
+    if (!res.ok && canRevertChoice && w < road.widthM) {
+      const lost = res.issues.filter(i => i.code === 'frontage-override-refused')
+        .flatMap(i => i.edgeIndices ?? []).filter(i => input.frontageOverride?.[i] === roadId);
+      if (lost.length) {
+        const frontageOverride = { ...input.frontageOverride };
+        for (const i of lost) delete frontageOverride[i];
+        res = computeSite({ ...trial, frontageOverride }, false);
+      }
+    }
     if (!res.ok) return { widthM: w, bestGfaM2: 0, bestFar: 0, towerAllowed: false, lowriseGfaM2: 0, highriseGfaM2: 0 };
     const A = res.designs.find((d) => d.id === 'A');
     const B = res.designs.find((d) => d.id === 'B');
