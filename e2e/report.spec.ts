@@ -151,3 +151,17 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
 
   expect(problems, problems.join('\n')).toEqual([]);
 });
+
+test('third review: R17 off is shown as not checked on the scheme and report', async ({ page }) => {
+  await openWithPlot(page);
+  await page.getByTestId('rule-toggle-R17').click();
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.rules.find(r => r.id === 'R17')?.enabled === false);
+  await page.getByTestId('design-tab-B').click();
+  await expect(page.getByTestId('scheme-B')).toContainText('height plane not checked');
+  await page.getByTestId('share-study').click();
+  for (const id of ['A', 'B']) {
+    const scheme = page.getByTestId('report-scheme-' + id);
+    await expect(scheme).toContainText('height plane not checked');
+    await expect(scheme).not.toContainText('tested against the height plane');
+  }
+});

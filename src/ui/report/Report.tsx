@@ -7,7 +7,7 @@ import { useApp } from '../../store';
 import { STATUS_COLOUR, STATUS_LABEL } from '../bits';
 import { heightsOf } from '../sections';
 import { formatRoadWidth } from '../../engine/roadWidth';
-import { m, m2, n0, n1, n2, planeMarginNote } from '../format';
+import { m, m2, n0, n1, n2, heightPlaneCaption } from '../format';
 import { captureViews, PERSPECTIVE_ASPECT, PLAN_ASPECT, type Captured } from './capture';
 import { useAssumptions } from '../assumptions/useAssumptions';
 import { buildingTypeLabel, roundedGroupAreas, printScale, checkCounts, CONFIDENCE_WORD, floorName, groundFootprint, groupFloors, rulesToPrint, USE_LABEL } from './model';
@@ -107,7 +107,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   const scale = usePreviewScale();
   const t = result?.totals ?? null;
   const area = t?.plotAreaM2 ?? 0;
-  const frontIds = new Set((result?.edges ?? []).map((e) => e.roadId).filter(Boolean));
+  const frontIds = new Set((result?.edges ?? []).flatMap(e => [e.roadId, ...(e.frontageSpans ?? []).map(s => s.roadId)]).filter(Boolean));
   const fronts = rows.filter((r) => frontIds.has(r.id));
   const roadName = (r: (typeof rows)[number]) => r.name_en || r.name || 'Unnamed lane';
   const place = fronts.length ? fronts.map(roadName).join(' and ') : 'Plot without a mapped frontage road';
@@ -382,7 +382,7 @@ function VolumeRow({ label, e }: { label: string; e: Envelope }) {
   );
 }
 
-function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: number; shown: boolean }) {
+export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: number; shown: boolean }) {
   const h = heightsOf(d);
   const c = checkCounts(d);
   const share = d.farShareOfCap ?? (farCap > 0 ? d.far / farCap : 0);
@@ -393,7 +393,6 @@ function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: n
   const warns = d.checks.filter((x) => x.status === 'warn');
   const passes = d.checks.filter((x) => x.status === 'pass');
   const notPass = [...fails, ...warns];
-  const planeNote = planeMarginNote(h.heightPlaneMarginM);
   const mix = d.unitBreakdown?.filter((u) => u.count > 0);
   return (
     <article className="rp-scheme" data-testid={`report-scheme-${d.id}`}>
@@ -419,7 +418,7 @@ function Scheme({ d, area, farCap, shown }: { d: Design; area: number; farCap: n
         </dd>
         <dt>Top</dt>
         <dd className="num">
-          <b>{m(h.topM)}</b>, tested against the height plane (R17){planeNote}
+          <b>{m(h.topM)}</b>, {heightPlaneCaption(d, 'report')}
         </dd>
         <dt>Storeys</dt>
         <dd className="num">

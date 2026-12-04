@@ -83,10 +83,10 @@ export interface FrontageSpan {
 export interface EdgeInfo {
   index: number; // edge i runs from vertex i to vertex i+1
   lengthM: number;
-  roadId: string | null; // frontage road, or null for a side/rear boundary
+  roadId: string | null; // selected setback road, or null for a side/rear boundary
   /** Distance from this edge to the road centreline (m), if a frontage. */
   centerlineDistM: number | null;
-  /** Mapped public-road stretches along this side (R24); not the full midpoint-tagged edge. */
+  /** Mapped public-road stretches along this side (R8a/R8b/R24); not the full side. */
   frontageSpans?: FrontageSpan[];
   /** Required distance from this edge per envelope tier (m), low-rise tiers then high-rise. */
   setbacksM?: { lowrise: number[]; highrise: number[] };

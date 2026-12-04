@@ -250,6 +250,7 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:frontage-width-dependent",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-4 100%",
@@ -327,6 +328,7 @@
       "ok": true,
       "issues": [
         "warning:crosses-private-lane",
+        "warning:frontage-width-dependent",
         "warning:plot-in-road"
       ],
       "zone": "ย.10-4 100%",
@@ -681,11 +683,10 @@
         {
           "id": "B",
           "feasible": false,
-          "gfaM2": 32266,
-          "far": 7.23,
+          "gfaM2": 29008,
+          "far": 6.5,
           "fails": [
-            "R24",
-            "R17"
+            "R24"
           ],
           "roadChecks": {
             "R24": "fail",
