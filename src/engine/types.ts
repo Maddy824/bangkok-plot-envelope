@@ -292,7 +292,7 @@ export interface WidthSample {
   bestFar: number;
   towerAllowed: boolean; // nonempty high-rise design with no fails and verified road/setback checks
   lowriseGfaM2: number; // design A
-  highriseGfaM2: number; // design B (0 if it fails)
+  highriseGfaM2: number; // confirmed tower, else fitting high-rise study (or fitting B below threshold)
 }
 
 export interface WidthSensitivity {

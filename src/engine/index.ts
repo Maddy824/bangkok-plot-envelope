@@ -207,7 +207,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     issues.push({ code: 'plot-in-road', severity: 'warning', message: `The drawn plot overlaps the right-of-way of road ${input.roads.find(x => x.id === r.id)?.name || r.id}. Check the plot boundary or the road width.`, edgeIndices: overlap });
   }
 
-  const roadForbidden = ruleEnabled(opts, 'R23') ? intersect(union(roads.filter(r => !r.privateLane && r.line.length >= 2).flatMap(r =>
+  const roadForbidden = (ruleEnabled(opts, 'R23') || ruleEnabled(opts, 'R25')) ? intersect(union(roads.filter(r => !r.privateLane && r.line.length >= 2).flatMap(r =>
     Clipper.inflatePaths([toPath(r.line)], (r.widthM / 2 + RULES.R23.params.setbackM) * SCALE, JoinType.Round, EndType.Round))), [toPath(ring)]) : [];
   const A = ringArea(ring);
   const totals = computeTotals(A, def, opts);
@@ -257,7 +257,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
   // candidates as a fallback and recheck them in the CURRENT context.
   // R10 and R18 are allowances, not restrictions: removing them can tighten
   // the legal envelope. Keep their current setting in every parent search.
-  const searchRules = new Set(['R3','R5','R13','R14','R17','R19','R20','R21','R22','R23','R24','R26','R27','R32',
+  const searchRules = new Set(['R3','R5','R13','R14','R17','R19','R20','R21','R22','R23','R24','R25','R26','R27','R32',
     def.openSpaceRuleId, def.parking.ruleId, def.zoneUse.ruleId, ...def.ruleIds.filter(id=>id==='R31')]);
   if (!opts.blankWallEdges?.length) searchRules.delete('R22');
   if (!water.near.length) searchRules.delete('R27');

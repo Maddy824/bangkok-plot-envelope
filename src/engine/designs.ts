@@ -935,39 +935,69 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   }
   // setbacks per floor
   const n = ctx.ring.length;
-  let worstRoad = Infinity, worstSide = Infinity, reqRoad = 0, reqSide = 0, worstR23 = Infinity;
+  let worstRoad = Infinity, reqRoad = 0, worstR23 = Infinity;
   const p14 = RULES.R14.params;
   const tallBuilding = d.floors.length > p14.smallFloors || d.heightM > p14.smallHeightM;
   const r23On = regime === 'highrise' && on('R23');
+  const r25On = (hr || regime === 'highrise') && on('R25');
+  const independentLane = r25On && !r23On;
+  // Keep the established combined neighbour row for the all-on study. In
+  // toggle studies attribute opening-wall and blank-wall measurements separately.
+  const separateBlank = opts.disabledRules.length > 0 && opts.blankWallEdges.length > 0;
+  const sideRule = (i: number) => separateBlank && opts.blankWallEdges.includes(i) ? 'R22' : 'R21';
+  const sideMeasures = {
+    R21: { worst: Infinity, req: 0, intrusion: false, max: 0, partial: false },
+    R22: { worst: Infinity, req: 0, intrusion: false, max: 0, partial: false },
+  };
   const withoutR23 = { ...opts, disabledRules: [...opts.disabledRules, 'R23'] };
   const r23Only = { ...opts, disabledRules: [...opts.disabledRules, 'R14', 'R21', 'R22'] };
   const roadStretches = ctx.edges.map(e=>roadSetbackStretches(e,tallBuilding));
   const roadEdge = roadStretches.map(ss=>ss.some(s=>s.road));
   const variable = roadStretches.map(ss => ss.length > 1 && ss.some(s=>s.requiredM !== ss[0].requiredM || s.road !== ss[0].road));
-  let maxStretch = 0, stretchIntrusion = false, sideIntrusion = false, maxSide = 0, partialSide = false;
+  let maxStretch = 0, stretchIntrusion = false;
   const stretchZones = roadStretches.flatMap((ss,i) => variable[i] ? ss.filter(s=>s.road).flatMap(s => {
     maxStretch = Math.max(maxStretch,s.requiredM);
     return s.requiredM > 0.001 ? [toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM - 0.001))] : [];
   }) : []);
   const r23Distances = r23On ? edgeDistances(ctx.edges, regime, 0, r23Only, tallBuilding) : [];
+  const laneM = RULES.R25.params.laneM;
+  let worstLane = Infinity;
   for (const f of d.floors) {
     const zEff = regime === 'lowrise' && f.index >= RULES.R21.params.lowFloors ? Math.max(f.zTop, RULES.R21.params.lowM + 1e-6) : f.zTop;
     const dist = edgeDistances(ctx.edges, regime, zEff, withoutR23, tallBuilding);
     if (on('R14') && stretchZones.length && pathsArea(inter(multiToPaths(f.polygons),stretchZones)) > 1e-6) stretchIntrusion = true;
     if (!r23On && variable.some(Boolean)) {
-      const zones = ctx.edges.flatMap((e,i)=>variable[i] ? setbackStretches(e,i,regime,zEff,withoutR23,tallBuilding).filter(s=>!s.road).flatMap(s=>{
-        partialSide = true;
-        maxSide = Math.max(maxSide,s.requiredM);
-        return s.requiredM > 0.001 ? [toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM-0.001))] : [];
-      }) : []);
-      if (zones.length && pathsArea(inter(multiToPaths(f.polygons),zones)) > 1e-6) sideIntrusion = true;
+      const zones: Record<'R21' | 'R22', Paths> = { R21: [], R22: [] };
+      ctx.edges.forEach((e,i)=>{
+        if (!variable[i]) return;
+        const id = sideRule(i), m = sideMeasures[id];
+        for (const s of setbackStretches(e,i,regime,zEff,withoutR23,tallBuilding).filter(s=>!s.road)) {
+          m.partial = true;
+          m.max = Math.max(m.max,s.requiredM);
+          if (s.requiredM > 0.001) zones[id].push(toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM-0.001)));
+        }
+      });
+      for (const id of ['R21','R22'] as const) {
+        if (on(id) && zones[id].length && pathsArea(inter(multiToPaths(f.polygons),zones[id])) > 1e-6) sideMeasures[id].intrusion = true;
+      }
     }
     for (const poly of f.polygons) for (const p of poly[0]) for (let i = 0; i < n; i++) {
       const distance = distToSegment(p, ctx.ring[i], ctx.ring[(i + 1) % n]);
       const s = distance - dist[i];
       if (roadEdge[i]) { if (!variable[i] && s < worstRoad) { worstRoad = s; reqRoad = dist[i]; } }
-      else if (s < worstSide) { worstSide = s; reqSide = dist[i]; }
+      else {
+        const m = sideMeasures[sideRule(i)];
+        if (s < m.worst) { m.worst = s; m.req = dist[i]; }
+      }
       if (r23On) worstR23 = Math.min(worstR23, distance - r23Distances[i]);
+      if (independentLane) worstLane = Math.min(worstLane, distance - laneM);
+    }
+    // On concave plots a boundary vertex can approach the interior of a
+    // plate edge more closely than either plate vertex approaches the plot.
+    if (independentLane && worstLane >= -1e-3) {
+      for (const poly of f.polygons) for (const p of ctx.ring) for (let j=0;j<poly[0].length;j++) {
+        worstLane = Math.min(worstLane, distToSegment(p,poly[0][j],poly[0][(j+1)%poly[0].length]) - laneM);
+      }
     }
   }
   if (on('R14') && variable.some(Boolean)) out.push({ruleId:'R14',label:'Road setback',required:`Each frontage stretch: up to ${fmt(Math.max(maxStretch,reqRoad),2)} m from the drawn edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`,actual:stretchIntrusion || worstRoad < -1e-3 ? 'A plate intrudes into a required setback' : 'Every plate clears the setback for its frontage stretch',status:st(!stretchIntrusion && worstRoad >= -1e-3)});
@@ -977,8 +1007,13 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
     // B, its plates were not necessarily clipped against every public road.
     if (d.id !== 'B' && ctx.roadForbidden?.length && d.floors.some(f=>pathsArea(inter(multiToPaths(f.polygons),ctx.roadForbidden!)) > 0.01)) worstR23 = -1;
     out.push({ ruleId: 'R23', label: '6 m from public roads and other plot boundaries', required: '≥ 6 m from actual road boundaries and other owners’ land', actual: worstR23 < -1e-3 ? 'A plate intrudes into the required setback' : ctx.roadOverlap ? '6 m clearance modelled from the road boundary, but the drawn plot overlaps the right-of-way; verify the boundary' : '6 m clearance from mapped road boundaries and plot boundaries (by construction)', status: worstR23 < -1e-3 ? 'fail' : ctx.roadOverlap ? 'warn' : 'pass' });
-  } else if (partialSide && on('R21')) out.push({ruleId:'R21',label:'Boundary distance (including unfronted stretches)',required:`Each neighbouring boundary stretch: up to ${fmt(Math.max(maxSide,reqSide),2)} m`,actual:sideIntrusion || worstSide < -1e-3 ? 'A plate intrudes into a required neighbour setback' : 'Every plate clears the required neighbour setbacks',status:st(!sideIntrusion && worstSide >= -1e-3)});
-  else if (on('R21') && isFinite(worstSide)) out.push({ ruleId: 'R21', label: 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)', required: `≥ ${fmt(reqSide, 2)} m at the tightest point`, actual: `${fmt(reqSide + worstSide, 2)} m`, status: st(worstSide >= -1e-3) });
+  } else for (const id of ['R21','R22'] as const) {
+    if (!on(id)) continue;
+    const m = sideMeasures[id];
+    const label = id === 'R22' ? 'Blank-wall boundary distance (1 m ≤ 15 m, 2 m above)' : 'Boundary distance (2 m ≤ 9 m / floors 1–2, 3 m above)';
+    if (m.partial) out.push({ruleId:id,label:id === 'R22' ? 'Blank-wall boundary distance (including unfronted stretches)' : 'Boundary distance (including unfronted stretches)',required:`Each neighbouring boundary stretch: up to ${fmt(Math.max(m.max,m.req),2)} m`,actual:m.intrusion || m.worst < -1e-3 ? 'A plate intrudes into a required neighbour setback' : 'Every plate clears the required neighbour setbacks',status:st(!m.intrusion && m.worst >= -1e-3)});
+    else if (isFinite(m.worst)) out.push({ruleId:id,label,required:`≥ ${fmt(m.req, 2)} m at the tightest point`,actual:`${fmt(m.req + m.worst, 2)} m`,status:st(m.worst >= -1e-3)});
+  }
   // height plane at every plate vertex: highest point above that vertex
   if (on('R17') && ctx.gov.pieces.length) {
     const { margin, at, lim, ruleId } = plane;
@@ -990,9 +1025,18 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   if (on('R20') && regime === 'lowrise') out.push({ ruleId: 'R20', label: 'Below extra-large (10,000 m²)', required: '< 10,000 m²', actual: `${fmt(d.gfaM2)} m²`, status: st(d.gfaM2 < RULES.R20.params.extraLargeM2) });
   if (hr || regime === 'highrise') {
     if (on('R25')) {
-      const clearance = out.find(c => c.ruleId === 'R23')?.status === 'pass';
+      // R25 requires a clear ring in its own right. Removing R23 from the
+      // envelope must not remove the measurement or downgrade a known breach.
+      const breached = worstR23 < -1e-3 || worstLane < -1e-3 || (independentLane && !!ctx.roadForbidden?.length &&
+        d.floors.some(f=>pathsArea(inter(multiToPaths(f.polygons),ctx.roadForbidden!)) > 0.01));
+      const clearance = !breached && !ctx.roadOverlap;
       const access = clearance && fireAccess(d, ctx);
-      out.push({ ruleId: 'R25', label: 'Fire lane all round', required: '≥ 6 m clear all round and accessible from the road', actual: !clearance ? 'R23 clearance is not confirmed: fire lane not guaranteed' : !access ? 'The plot narrows below the required 6 m lane or access to a building plate cannot be established; verify fire-lane access through the neck' : '6 m ring and width of access modelled; actual carriageway layout needs verification', status: access ? 'pass' : 'warn' });
+      const actual = breached
+        ? (independentLane && worstLane < -1e-3 ? `Minimum plot clearance ${fmt(laneM + worstLane, 3)} m; ` : '') + 'A plate intrudes into the required 6 m clear fire lane'
+        : !clearance ? (independentLane ? 'Drawn plot overlaps the mapped right-of-way; fire lane clearance needs verification' : 'R23 clearance is not confirmed: fire lane not guaranteed')
+        : !access ? 'The plot narrows below the required 6 m lane or access to a building plate cannot be established; verify fire-lane access through the neck'
+        : '6 m ring and width of access modelled; actual carriageway layout needs verification';
+      out.push({ ruleId: 'R25', label: 'Fire lane all round', required: '≥ 6 m clear all round and accessible from the road', actual, status: breached ? 'fail' : access ? 'pass' : 'warn' });
     }
     if (on('R26')) out.push({ ruleId: 'R26', label: 'Building-law FAR cap (high-rise)', required: `≤ ${RULES.R26.params.far}`, actual: fmt(d.gfaM2 / A, 2), status: st(d.gfaM2 / A <= RULES.R26.params.far + 1e-9) });
     if (on('R32')) {

@@ -1,10 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { computeSite } from './index';
+import { computeSite, computeWidthSensitivity } from './index';
+import { distToSegment } from './polygon';
 import { makeFrame } from './geo';
-import { RULES } from './rules';
-import type { SiteInput, SiteResult, XY } from './types';
+import { ASSUMPTIONS, RULES } from './rules';
+import { buildingTypeOf } from './buildingType';
+import type { Design, SiteInput, SiteResult, XY } from './types';
 import { createHash } from 'node:crypto';
 import { rulesToPrint } from '../ui/report/model';
 import { readFileSync } from 'node:fs';
@@ -17,6 +19,13 @@ function plot(w: number,h: number,road: number,type='condo'): SiteInput {
   return {plot:ll([[0,0],[w,0],[w,h],[0,h]]),roads:[{id:'r',name:'Soi',widthM:road,widthSource:'user',centerline:ll([[-200,-road/2],[300,-road/2]])}],buildingType:type,zoneCode:'ย.10-4',options:{disabledRules:[],farBonusPct:0,blankWallEdges:[],stationDistanceM:null},waterways:[]};
 }
 const run = (p:SiteInput, disabledRules:string[]=[])=>computeSite({...p,options:{...p.options,disabledRules}},false);
+function clearance(r: SiteResult, d: Design): number {
+  let min=Infinity;
+  for(const f of d.floors) for(const [poly] of f.polygons) for(const v of poly) for(let i=0;i<r.plotLocal.length;i++) {
+    min=Math.min(min,distToSegment(v,r.plotLocal[i],r.plotLocal[(i+1)%r.plotLocal.length]));
+  }
+  return min;
+}
 const best = (r:SiteResult)=>Math.max(0,...r.designs.filter(d=>d.feasible).map(d=>d.gfaM2));
 function examplePlot(): SiteInput {
   const load=<T>(name:string):T=>JSON.parse(readFileSync(new URL('../../public/data/'+name+'.geojson',import.meta.url),'utf8'));
@@ -45,6 +54,7 @@ describe('rule toggles',()=>{
     const a=result.designs[0];
     expect(a.gfaM2).toBeGreaterThan(10000);
     expect(a.checks.find(c=>c.ruleId==='R23')?.status).toBe('fail');
+    expect(a.checks.find(c=>c.ruleId==='R25')?.status).toBe('fail');
     expect(a.checks.find(c=>c.ruleId==='R24')).toBeDefined();
     expect(a.checks.find(c=>c.ruleId==='R20')?.actual).toMatch(/not checked.*at or above 10,000/i);
     expect(a.feasible).toBe(false);
@@ -57,6 +67,54 @@ describe('rule toggles',()=>{
     expect(off.designs[1].gfaM2).toBeGreaterThan(30000);
     expect(off.designs[1].feasible).toBe(false);
     expect(off.designs.find(d=>d.id==='C'&&d.feasible)?.name).toBe('Retained tower on podium');
+  });
+  it('R25 fails measured clearance breaches even with R23 off',()=>{
+    const p=plot(30,40,12);
+    const r=run(p,['R23']);
+    const b=r.designs.find(d=>d.id==='B')!;
+    expect(b.isHighRise).toBe(true);
+    expect(clearance(r,b)).toBeLessThan(6);
+    expect(b.checks.find(c=>c.ruleId==='R25')?.status).toBe('fail');
+    expect(b.feasible).toBe(false);
+    expect(run(p,['R23','R25']).designs.find(d=>d.id==='B')?.feasible).toBe(true);
+  });
+  it('R25 independently passes retained geometry that clears the lane with R23 off',()=>{
+    const p=plot(30,120,12);
+    p.roads.push({id:'cross',name:'Cross road',widthM:12,widthSource:'user',centerline:ll([[300,-6],[300,-100]])});
+    const r=run(p,['R23']);
+    const c=r.designs.find(d=>d.feasible && d.isHighRise)!;
+    expect(c).toBeDefined();
+    expect(clearance(r,c)).toBeGreaterThanOrEqual(5.999);
+    expect(c.checks.find(x=>x.ruleId==='R25')?.status).toBe('pass');
+    expect(c.checks.find(x=>x.ruleId==='R23')?.notChecked).toBe(true);
+  });
+  it('width sensitivity counts a retained confirmed tower even when B fails',()=>{
+    const p=plot(30,120,12);
+    p.roads.push({id:'cross',name:'Cross road',widthM:12,widthSource:'user',centerline:ll([[300,-6],[300,-100]])});
+    p.options.disabledRules=['R13'];
+    const r=computeSite(p,false);
+    const c=r.designs.find(d=>d.id==='C')!;
+    expect(c).toMatchObject({feasible:true,isHighRise:true});
+    expect(c.gfaM2).toBeCloseTo(28800,0);
+    for(const id of ['R23','R24','R25']) expect(c.checks.find(x=>x.ruleId===id)?.status).toBe('pass');
+    const current=computeWidthSensitivity(p,'r').samples.find(s=>s.widthM===12)!;
+    expect(current.towerAllowed).toBe(true);
+    expect(current.highriseGfaM2).toBe(c.gfaM2);
+  });
+  it('R22 has its own measured check when R21 is off, including partial frontage',()=>{
+    for(const partial of [false,true]) {
+      const p=plot(30,40,12);
+      if(partial) p.roads[0].centerline=ll([[-200,-6],[15,-6]]);
+      p.options.blankWallEdges=[partial?0:2];
+      const a=run(p,['R21']).designs[0];
+      expect(a.feasible).toBe(true);
+      expect(a.checks.find(c=>c.ruleId==='R22')?.status).toBe('pass');
+      expect(a.checks.find(c=>c.ruleId==='R21')?.notChecked).toBe(true);
+      const both=run(p,['R14']).designs[0];
+      for(const id of ['R21','R22']) expect(both.checks.find(c=>c.ruleId===id)?.status).toBe('pass');
+      const openings=run(p,['R22']).designs[0];
+      expect(openings.checks.find(c=>c.ruleId==='R21')?.status).toBe('pass');
+    }
   });
   it('discloses the modelling limit with both FAR caps off',()=>{
     const t=run(plot(65,65,12),['R3','R26']).totals!;
@@ -84,6 +142,29 @@ describe('rule toggles',()=>{
       const verify=(r:SiteResult,off:string[])=>{
         expect(r.ok,off.join('+')).toBe(true);
         expect(r.issues.some(i=>i.code==='internal'),off.join('+')).toBe(false);
+        // Check enabled measured constraints against the returned geometry and
+        // totals, even when a different constraint caused the scheme to fail.
+        const t=r.totals!, def=buildingTypeOf(p.buildingType)!;
+        const widest=Math.max(0,...r.edges.flatMap(e=>(e.frontageSpans??[]).map(s=>s.widthM)));
+        for(const d of r.designs.filter(d=>d.floors.length)) {
+          const mustFail=(id:string,breach:boolean)=>{
+            if(breach && !off.includes(id)) expect(d.checks.some(c=>c.ruleId===id && c.status==='fail'),`${off.join('+')}: ${d.id} ${id}`).toBe(true);
+          };
+          expect(d.feasible).toBe(!d.checks.some(c=>c.status==='fail'));
+          mustFail('R3',d.farAreaM2>t.gfaCapM2+1e-6);
+          mustFail('R5',d.openLandM2<t.osrPct/100*d.gfaM2-1e-6);
+          mustFail(def.openSpaceRuleId,d.openLandM2<t.openSpacePctOfPlot/100*t.plotAreaM2-1e-6);
+          mustFail(def.parking.ruleId,d.parkingProvided<d.parkingRequired);
+          if(!off.includes('R17') && d.heights!.heightPlaneMarginM < -ASSUMPTIONS.heightPlaneToleranceM) {
+            expect(d.checks.some(c=>['R17','R18'].includes(c.ruleId)&&c.status==='fail')).toBe(true);
+          }
+          if(d.isHighRise || d.id==='B') {
+            mustFail('R26',d.gfaM2/t.plotAreaM2>RULES.R26.params.far+1e-9);
+            mustFail('R24',widest<(d.gfaM2>RULES.R24.params.largeGfaM2?RULES.R24.params.roadMinLargeM:RULES.R24.params.roadMinM));
+            if(off.includes('R23')) mustFail('R25',clearance(r,d)<RULES.R25.params.laneM-0.001);
+            else mustFail('R25',d.checks.some(c=>c.ruleId==='R23'&&c.status==='fail'));
+          }
+        }
         for(const id of off) {
           expect(r.rules.find(x=>x.id===id),off.join('+')).toMatchObject({enabled:false,value:expect.stringMatching(/not checked/i)});
           expect(rulesToPrint(r,false).find(x=>x.id===id),off.join('+')).toMatchObject({enabled:false,value:expect.stringMatching(/not checked/i)});
