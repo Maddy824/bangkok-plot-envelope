@@ -97,7 +97,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
 
   // roads, width clamped (R34)
   const { minM, maxM } = RULES.R34.params;
-  const roads: LocalRoad[] = input.roads.map((r) => {
+  const allRoads: LocalRoad[] = input.roads.map((r) => {
     let w = r.widthM;
     if (!(w >= minM && w <= maxM)) {
       const c = Math.min(maxM, Math.max(minM, isFinite(w) ? w : minM));
@@ -106,7 +106,20 @@ function computeSiteInner(input: SiteInput): SiteResult {
     }
     return { id: r.id, widthM: w, line: r.centerline.filter(finitePt).map((p) => frame.toLocal(p)) };
   });
-  const crossing = input.roads.filter((r, k) => roads[k].line.length >= 2 && polylineCrossesInterior(roads[k].line, ring));
+  const through = input.roads.filter((r, k) => allRoads[k].line.length >= 2 && polylineCrossesInterior(allRoads[k].line, ring));
+  // An OSM service lane that is not in the BMA road register is most likely a private lane inside
+  // the land being studied: warn and leave it out, rather than refuse the plot.
+  const isPrivateLane = (r: SiteInput['roads'][number]) => r.osmClass === 'service' && r.widthSource === 'class-default';
+  const lanes = through.filter(isPrivateLane);
+  const crossing = through.filter((r) => !isPrivateLane(r));
+  const roads = allRoads.filter((_, k) => !lanes.includes(input.roads[k]));
+  if (lanes.length) {
+    issues.push({
+      code: 'crosses-private-lane',
+      severity: 'warning',
+      message: `${lanes.map((r) => r.name || 'An unnamed lane').join(' and ')} (a service lane mapped in OpenStreetMap, not in the BMA road register) runs through the plot. It is treated as a private lane inside the land and ignored; if it is a public way, the plot cannot be built across it.`,
+    });
+  }
   if (crossing.length) {
     return fail(origin, ring, [
       ...issues,

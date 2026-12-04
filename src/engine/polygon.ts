@@ -99,6 +99,9 @@ export function validateRing(ring: Ring): Issue[] {
   if (n < 3) {
     return [{ code: 'too-few-vertices', severity: 'error', message: 'A plot needs at least three corners. Keep drawing, then close the shape.' }];
   }
+  if (n > ASSUMPTIONS.maxVertices) {
+    return [{ code: 'too-many-vertices', severity: 'error', message: `The outline has ${n.toLocaleString('en-US')} corners; this tool handles up to ${ASSUMPTIONS.maxVertices}. Redraw the plot with fewer corners.` }];
+  }
   const issues: Issue[] = [];
   const e = (i: number): [XY, XY] => [r[i], r[(i + 1) % n]];
   const adjacent = (i: number, j: number) => i === j || (i + 1) % n === j || (j + 1) % n === i;
