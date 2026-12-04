@@ -174,6 +174,9 @@ export function bigBox(ring: Ring, pad = 2000): Ring {
 function widerFronted(ring: Ring, front: Plane[], opts: { disabledRules: string[] }): Plane | null {
   if (front.length < 2 || !ruleEnabled(opts, 'R18')) return null;
   const p18 = RULES.R18.params;
+  // Inclusive geometric lengths, at the mm resolution of the local frame.
+  // Road widths and the R17/R18 vertical check retain their own exact tests.
+  const lengthResolutionM = 0.001;
   const wide = front.reduce((a, b) => (b.widthM > a.widthM ? b : a));
   // A wider-road exemption requires a strictly wider road.
   if (front.some(p => p !== wide && p.widthM === wide.widthM)) return null;
@@ -185,11 +188,11 @@ function widerFronted(ring: Ring, front: Plane[], opts: { disabledRules: string[
     const angle = (Math.acos(Math.min(1, cosA)) * 180) / Math.PI;
     let ok: boolean;
     if (angle > p18.cornerAngleDeg) {
-      ok = extentAlong(ring, o.dirX, o.dirY) <= p18.maxLengthM;
+      ok = extentAlong(ring, o.dirX, o.dirY) <= p18.maxLengthM + lengthResolutionM;
     } else {
       const opposite = o.nx * wide.nx + o.ny * wide.ny < 0;
       const apart = nearDist(o, [cx, cy]) + nearDist(wide, [cx, cy]);
-      ok = opposite && apart <= p18.maxApartM && extentAlong(ring, wide.dirX, wide.dirY) <= p18.maxLengthM;
+      ok = opposite && apart <= p18.maxApartM + lengthResolutionM && extentAlong(ring, wide.dirX, wide.dirY) <= p18.maxLengthM + lengthResolutionM;
     }
     if (!ok) return null;
   }

@@ -102,7 +102,7 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   // Numbers from the result; floor schedules add up to the GFA.
   for (const d of result.designs) {
     const s = page.getByTestId(`report-scheme-${d.id}`);
-    await expect(s.getByTestId('report-gfa')).toHaveText(n0(d.gfaM2));
+    await expect(s.getByTestId('report-gfa')).toHaveText(n0(Math.round(d.gfaM2)));
     await expect(s).toContainText('all floor area counted in FAR');
     await expect(s).toContainText('FAR ' + d.far.toFixed(2));
     // The printed height caption follows the same millimetre comparison as the checklist.
@@ -111,7 +111,7 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
       const note = margin < -0.001 ? 'over it' : margin < 0.05 ? 'at the plane' : 'under it';
       await expect(s).toContainText(note);
     }
-    await expect(page.getByTestId(`report-floors-total-${d.id}`)).toHaveText(n0(d.gfaM2));
+    await expect(page.getByTestId(`report-floors-total-${d.id}`)).toHaveText(n0(Math.round(d.gfaM2)));
     await expect(s.getByTestId('report-units')).toContainText(n0(d.units));
     await expect(s.getByTestId('report-parking')).toContainText(`${n0(d.parkingProvided)} spaces`);
     const pass = d.checks.filter((c) => c.status === 'pass').length;
@@ -133,7 +133,8 @@ test('share study: one A4 study sheet, numbers match the result', async ({ page 
   for (const d of result.designs) {
     const rows = page.getByTestId(`report-floors-${d.id}`).locator('tbody tr');
     const areas = await rows.locator('td:last-child').allTextContents();
-    expect(areas.reduce((sum, v) => sum + Number(v.replace(/,/g, '')), 0)).toBe(Math.round(d.gfaM2));
+    const headline = await page.getByTestId(`report-scheme-${d.id}`).getByTestId('report-gfa').textContent();
+    expect(areas.reduce((sum, v) => sum + Number(v.replace(/,/g, '')), 0)).toBe(Number(headline!.replace(/,/g, '')));
   }
   await expect(page.getByTestId('report-status')).toHaveText('A4, 1 page');
 

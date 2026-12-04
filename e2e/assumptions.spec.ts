@@ -126,6 +126,9 @@ test('assumptions panel: one click from the results, sorted, rule links, data it
   await expect(item('parking-in-gfa').getByTestId('assumption-if-wrong')).toContainText('If parking floor area were excluded from FAR (R13), scheme B could add about');
   await expect(item('parking-in-gfa')).toContainText('conservative');
   await expect(item('unit-mix')).toContainText('Default mix');
+  await expect(item('unit-mix').getByTestId('assumption-if-wrong')).toContainText('Scheme C requires');
+  await expect(item('parking-in-gfa')).toContainText('scheme C');
+  await expect(item('parking-efficiency').getByTestId('assumption-if-wrong')).toContainText('(C)');
   await expect(item('plan-2013')).toContainText('2013');
   await expect(item('neighbour-heights')).toContainText('91 %');
   await expect(item('map-vintage')).toContainText('4 Dec 2026');

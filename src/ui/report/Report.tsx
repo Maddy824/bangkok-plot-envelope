@@ -406,8 +406,8 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
   const c = checkCounts(d);
   const share = d.farShareOfCap ?? (farCap > 0 ? d.far / farCap : 0);
   const groups = groupFloors(d.floors);
-  const total = groups.reduce((s, g) => s + g.total, 0);
-  const rounded = roundedGroupAreas(groups);
+  const total = Math.round(d.gfaM2);
+  const rounded = roundedGroupAreas(groups, d.gfaM2);
   const fails = d.checks.filter((x) => x.status === 'fail');
   const warns = d.checks.filter((x) => x.status === 'warn' && x.ruleId !== 'R27');
   const passes = d.checks.filter((x) => x.status === 'pass' && x.ruleId !== 'R27');
@@ -427,7 +427,7 @@ export function Scheme({ d, area, farCap, shown }: { d: Design; area: number; fa
       </h3>
       <div className="rp-gfa">
         <span className="num" data-testid="report-gfa">
-          {n0(d.gfaM2)}
+          {n0(Math.round(d.gfaM2))}
         </span>{' '}
         m² floor area, <span className="num">FAR {n2(d.far)}</span> of {n2(farCap)} ({n1(share * 100)} % of the cap; {d.farAreaM2 < d.gfaM2 - 1e-6 ? 'parking excluded from FAR' : 'all floor area counted in FAR'})
       </div>

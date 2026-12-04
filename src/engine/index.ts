@@ -11,11 +11,11 @@ import { makeFrame } from './geo';
 import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
 import { cleanRing, ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
-import { detectFrontage, frontageHints, type LocalRoad } from './frontage';
+import { detectFrontage, frontageHints, straightRoadLine, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
-import { designA, designB, designC, designBFloors, designBHint, parkingBalance } from './designs';
+import { designA, designB, designC, designBFloors, designBHint, parkingBalance, frontageRuns } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
 import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
@@ -121,7 +121,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
       issues.push({ code: 'road-width-clamped', severity: 'warning', message: `Road ${r.name} width ${w} m is outside ${minM}–${maxM} m; using ${c} m.` });
       w = c;
     }
-    return { id: r.id, widthM: w, line: r.centerline.filter(finitePt).map((p) => frame.toLocal(p)), privateLane: isPrivateLane(r) };
+    return { id: r.id, widthM: w, line: straightRoadLine(r.centerline.filter(finitePt).map((p) => frame.toLocal(p))), privateLane: isPrivateLane(r) };
   });
   const through = input.roads.filter((r, k) => allRoads[k].line.length >= 2 && polylineCrossesInterior(allRoads[k].line, ring));
   const lanes = through.filter(isPrivateLane);
@@ -232,9 +232,21 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
   if (includeRoadScenario && designs[1].floors.length && designs[1].checks.some(c=>c.ruleId==='R24' && c.status==='fail')) {
     const p = RULES.R24.params;
     const need = designs[1].gfaM2 > p.largeGfaM2 ? p.roadMinLargeM : p.roadMinM;
-    const span = edges.flatMap(e=>e.frontageSpans ?? []).filter(s=>s.widthM<need && s.toM-s.fromM >= p.frontageM-0.001)
-      .sort((a,b)=>b.widthM-a.widthM || (b.toM-b.fromM)-(a.toM-a.fromM) || a.roadId.localeCompare(b.roadId))[0];
-    const road = span && input.roads.find(r=>r.id===span.roadId);
+    // A single width edit affects every stretch of that mapped road, not
+    // merely one polyline segment. Include neighbouring same-name stretches
+    // already meeting the width minimum, using the same run logic as R24.
+    const candidates = edges.flatMap(e => {
+      const spans = e.frontageSpans ?? [];
+      const narrow = [...new Map(spans.filter(s=>s.widthM<need).map(s=>[s.roadId,s.widthM])).entries()];
+      return narrow.flatMap(([id,widthM])=>{
+        const promoted = spans.filter(s=>s.roadId===id || s.widthM>=need)
+          .map(s=>s.roadId===id ? {...s,widthM:need} : s);
+        return frontageRuns(promoted,dctx.roadNetwork)
+          .filter(run=>run.roadIds.includes(id) && run.lengthM>=p.frontageM-0.001)
+          .map(run=>({id,widthM,lengthM:run.lengthM}));
+      });
+    }).sort((a,b)=>b.widthM-a.widthM || b.lengthM-a.lengthM || a.id.localeCompare(b.id));
+    const road = candidates.length ? input.roads.find(r=>r.id===candidates[0].id) : undefined;
     if (road) {
       const trial = computeSite({...input,roads:input.roads.map(r=>r.id===road.id?{...r,widthM:need}:r)},false);
       const tower = trial.designs.find(d=>d.id==='B');

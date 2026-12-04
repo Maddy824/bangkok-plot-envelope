@@ -1034,7 +1034,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
 
       <div className="mt-3">
         <div className="flex items-baseline justify-between text-[13px]">
-          <span className="cond num text-[22px] font-semibold">{m2(d.gfaM2)}</span>
+          <span className="cond num text-[22px] font-semibold">{m2(Math.round(d.gfaM2))}</span>
           <span className="num text-[var(--c-muted)]">
             FAR {n2(d.far)} / {n2(farCap)}
           </span>
@@ -1083,8 +1083,9 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
 }
 
 export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
-  const total = d.floors.reduce((s, f) => s + f.areaM2, 0);
-  const rounded = roundedGroupAreas(d.floors.map(f => ({ total: f.areaM2 })));
+  const total = d.gfaM2;
+  const actualTotal = d.floors.reduce((s,f)=>s+f.areaM2,0);
+  const rounded = roundedGroupAreas(d.floors.map(f => ({ total: f.areaM2 })), d.gfaM2);
   return (
     <div className="space-y-8">
       <div>
@@ -1155,14 +1156,14 @@ export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
                   Total floor area (GFA), {d.floors.length} storeys
                 </td>
                 <td className="r pt-2 font-semibold" data-testid="gfa-total">
-                  {m2(total)}
+                  {m2(Math.round(total))}
                 </td>
               </tr>
             </tfoot>
           </table>
         </div>
         <p className="mt-1 text-[12px] text-[var(--c-muted)]">Whole-m² floor areas reconciled to total GFA.</p>
-        {Math.abs(total - d.gfaM2) > 0.5 && <p className="mt-1 text-[12px] text-[var(--c-fail)]">Floor areas add up to {m2(total)} but the scheme reports {m2(d.gfaM2)}.</p>}
+        {Math.abs(actualTotal - d.gfaM2) > 0.5 && <p className="mt-1 text-[12px] text-[var(--c-fail)]">Floor areas add up to {m2(actualTotal)} but the scheme reports {m2(d.gfaM2)}.</p>}
       </div>
     </div>
   );

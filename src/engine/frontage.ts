@@ -11,6 +11,26 @@ export interface LocalRoad {
   privateLane?: boolean;
 }
 
+/** Ignore redundant vertices for geometric calculations only. The original
+ * road vertices are retained for network/junction evidence. Do not collapse
+ * a reversal or a genuine bend. */
+export function straightRoadLine(line: XY[]): XY[] {
+  const out: XY[] = [];
+  for (const p of line) {
+    const last = out.at(-1);
+    if (last && Math.hypot(p[0]-last[0],p[1]-last[1]) < 1e-6) continue;
+    while (out.length >= 2) {
+      const a = out[out.length-2], b = out[out.length-1];
+      const dx = p[0]-a[0], dy = p[1]-a[1];
+      const along = (b[0]-a[0])*dx+(b[1]-a[1])*dy;
+      if (along <= 0 || along >= dx*dx+dy*dy || distToSegment(b,a,p)>1e-6) break;
+      out.pop();
+    }
+    out.push(p);
+  }
+  return out;
+}
+
 export function nearestSegment(p: XY, line: XY[]): { i: number; d: number } {
   let best = { i: 0, d: Infinity };
   for (let i = 0; i + 1 < line.length; i++) {
@@ -39,7 +59,7 @@ function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], overri
   if (override === null || length <= 0) return [];
   const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
   const minCos = Math.cos(ASSUMPTIONS.frontageAngleDeg * Math.PI / 180);
-  const spans: MeasuredSpan[] = [];
+  const parts: {span: MeasuredSpan; offset: number; slope: number}[] = [];
   for (const r of roads) {
     if (r.privateLane || (override !== undefined && r.id !== override)) continue;
     const reach = hint ? ASSUMPTIONS.frontageHintM : r.widthM / 2 + ASSUMPTIONS.frontageExtraM;
@@ -67,11 +87,34 @@ function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], overri
       if (hi - lo > 1e-6) {
         const d0 = d + lo * slope, d1 = d + hi * slope;
         const distanceM = d0 * d1 <= 0 ? 0 : Math.min(Math.abs(d0), Math.abs(d1));
-        spans.push({ roadId: r.id, widthM: r.widthM, fromM: lo, toM: hi, distanceM });
+        // Normalise the signed line equation to the edge direction, so
+        // opposite digitisation directions describe the same physical line.
+        const sign = cos < 0 ? -1 : 1;
+        parts.push({span:{roadId:r.id,widthM:r.widthM,fromM:lo,toM:hi,distanceM},offset:sign*d,slope:sign*slope});
       }
     }
   }
-  return spans;
+  // Different mapped ways can also split one straight, equal-width road.
+  // Preserve their IDs and intervals for R24, but use the minimum distance
+  // over the entire contiguous physical stretch for the conservative R14
+  // setback. A bend, width change or actual gap remains a separate stretch.
+  parts.sort((a,b)=>a.span.fromM-b.span.fromM);
+  const parent=parts.map((_,i)=>i);
+  const root=(i:number):number => parent[i]===i ? i : (parent[i]=root(parent[i]));
+  for (let i=0;i<parts.length;i++) for (let j=i+1;j<parts.length;j++) {
+    const a=parts[i], b=parts[j];
+    if (b.span.fromM>a.span.toM+1e-6) break;
+    if (a.span.widthM!==b.span.widthM ||
+        Math.abs(a.offset-b.offset)>1e-6 ||
+        Math.abs(a.offset-b.offset+(a.slope-b.slope)*length)>1e-6) continue;
+    parent[root(j)]=root(i);
+  }
+  const distances=new Map<number,number>();
+  for (let i=0;i<parts.length;i++) {
+    const k=root(i);
+    distances.set(k,Math.min(distances.get(k)??Infinity,parts[i].span.distanceM));
+  }
+  return parts.map((p,i)=>({...p.span,distanceM:distances.get(root(i))!}));
 }
 
 /** Width-dependent warning uses the same projected stretches, in the wider hint band. */

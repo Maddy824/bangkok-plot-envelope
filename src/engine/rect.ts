@@ -1,6 +1,9 @@
 // Largest axis-aligned rectangle (in a rotated frame) fully inside a region, on a raster.
 import type { Ring, XY } from './types';
 import { ASSUMPTIONS } from './rules';
+import { clipHalf } from './heightPlane';
+import { Clipper } from 'clipper2-ts';
+import { difference, toPath, union } from './clip';
 
 export interface RectFit {
   ring: Ring; // CCW, original frame
@@ -165,4 +168,51 @@ export function largestRect(region: Ring[][], angles: number[], o: RectOpts): Re
     if (r && (!best || r.area > best.area + 1e-9)) best = r;
   }
   return best;
+}
+
+
+/** Check for a clear square at one of the candidate edge orientations. Unlike
+ * a raster anchored at the bounding box, this does not miss a square just
+ * because it sits between two grid rows after rotation.
+ *
+ * For convex plates, intersect the exact inward half-planes for the square's
+ * centre. For non-convex plates/holes, remove the swept square around each
+ * boundary from the plate — a remaining centre cannot cross any boundary.
+ */
+export function roofSquareFits(region: Ring[][], side: number): boolean {
+  const half = side / 2;
+  for (const poly of region) {
+    const outer = poly[0];
+    const convex = poly.length === 1 && outer.every((p,i) => {
+      const q=outer[(i+1)%outer.length], r=outer[(i+2)%outer.length];
+      return (q[0]-p[0])*(r[1]-q[1])-(q[1]-p[1])*(r[0]-q[0]) >= -1e-9;
+    });
+    for (const angle of candidateAngles(outer)) {
+      const c=Math.cos(angle), s=Math.sin(angle);
+      if (convex) {
+        let centres = outer;
+        for(let i=0;i<outer.length && centres.length;i++){
+          const a=outer[i], b=outer[(i+1)%outer.length];
+          const nx=a[1]-b[1], ny=b[0]-a[0];
+          const support=half*(Math.abs(nx*c+ny*s)+Math.abs(-nx*s+ny*c));
+          centres=clipHalf(centres,{a:nx,b:ny,c:-nx*a[0]-ny*a[1]-support});
+        }
+        if (centres.length) return true;
+      } else {
+        // Use an enlarged pattern to keep the centre search conservative
+        // after converting to the mm clipping grid.
+        const h=half+0.002;
+        const pattern=toPath([[-h,-h],[h,-h],[h,h],[-h,h]]);
+        const rings=poly.map(r=>toPath(r.map(p=>rot(p,c,s))));
+        const forbidden=rings.flatMap(r=>[
+          ...Clipper.minkowskiSum(pattern,r,true),
+          // Include the complete square at each vertex, not just its swept
+          // boundary (important for small holes and very short segments).
+          ...r.map(p=>pattern.map(q=>({x:p.x+q.x,y:p.y+q.y}))),
+        ]);
+        if (difference(rings,union(forbidden)).length) return true;
+      }
+    }
+  }
+  return false;
 }

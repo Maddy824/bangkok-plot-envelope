@@ -229,8 +229,8 @@ describe('second review', () => {
     const { readFileSync } = await import('node:fs');
     const { buildInput } = await import('../../scripts/ground-truth/harness');
     const { cases } = JSON.parse(readFileSync(new URL('../../docs/ground-truth/cases.json',import.meta.url),'utf8'));
-    // The Nest now has a smaller passing massing. A 2 mm edit to its rear-road
-    // width still exercises the small failed check on the same outline.
+    // A 2 mm edit previously made the generator overshoot the plane by
+    // 3.20 mm. The generated plates must now stay inside it on both inputs.
     const i = buildInput(cases.find((c: {id:string}) => c.id === 'nest22'));
     const nest = computeSite(i);
     expect(scheme(nest,'B').heights!.heightPlaneMarginM).toBeGreaterThanOrEqual(-0.001);
@@ -238,11 +238,10 @@ describe('second review', () => {
     expect(scheme(nest,'B').summary).not.toContain('exceeds the height plane');
     const res = computeSite({...i, roads:i.roads.map(r=>r.id==='osm-880002258' ? {...r,widthM:7.998} : r)});
     const b = scheme(res,'B');
-    expect(b.heights!.heightPlaneMarginM).toBeLessThan(-0.001);
-    expect(check(res,'R17').status).toBe('fail');
-    expect(b.summary).not.toContain('under the height plane');
-    expect(b.summary).toContain('exceeds the height plane (R17)');
-    expect(check(res,'R17').actual).toContain('3.20 mm over the plane');
+    expect(ASSUMPTIONS.heightPlaneToleranceM).toBe(0.001);
+    expect(b.heights!.heightPlaneMarginM).toBeGreaterThanOrEqual(-0.001);
+    expect(check(res,'R17').status).toBe('pass');
+    expect(b.summary).not.toContain('exceeds the height plane');
   });
   it('5 height captions use the 1 mm tolerance and an unchecked plane makes no passing claim', async () => {
     const { planeMarginNote } = await import('../ui/format');
@@ -335,7 +334,7 @@ describe('third review', () => {
     expect(b.units).toBeGreaterThanOrEqual(46);
     expect(b.parkingProvided).toBeGreaterThanOrEqual(b.parkingRequired);
     expect(b.parkingProvided).toBeLessThanOrEqual(39);
-    expect(b.gfaM2).toBeCloseTo(3666, 0);
+    expect(b.gfaM2).toBeCloseTo(3663, 0); // 3 mm construction inset, same podium and usable floors
   });
 
   it('5 removes surplus podium floors even if they increase gross GFA', () => {
@@ -434,11 +433,11 @@ describe('audit', () => {
   it('6 assumptions respect the R29 small-condo exemption', () => {
     // The earlier 50 × 24 fixture was a lobby-only false pass. Keep
     // the exemption test on a model with actual residential floor area.
-    const r = computeSite(input(rect(42,22),[road(4)]));
+    const r = computeSite(input(rect(42.5,22.5),[road(4)]));
     expect(scheme(r,'B').units).toBeGreaterThan(0);
     expect(scheme(r,'B').gfaM2).toBeLessThanOrEqual(2000);
     expect(scheme(r,'B').parkingRequired).toBe(0);
-    expect(r.assumptions!.find(a=>a.id==='unit-mix')!.ifWrong).toMatch(/0 spaces|exempt/i);
+    expect(r.assumptions!.find(a=>a.id==='unit-mix')!.ifWrong).toMatch(/Scheme B.*exempt from R29/i);
   });
 });
 
@@ -511,6 +510,228 @@ describe('audit rule transparency', () => {
 });
 
 describe('fourth review', () => {
+  const transform = (i: SiteInput, fn: (p: XY) => XY): SiteInput => ({
+    ...i, plot: ll(i.plot.map(p => fn(frame.toLocal(p)))),
+    roads: i.roads.map(r => ({ ...r, centerline: ll(r.centerline.map(p => fn(frame.toLocal(p)))) })),
+  });
+  const rotate = (i: SiteInput, angle = 0.37) => transform(i, ([x,y]) =>
+    [x*Math.cos(angle)-y*Math.sin(angle),x*Math.sin(angle)+y*Math.cos(angle)]);
+  const corner = (south: number, west: number) => [
+    road(south,-south/2,'south',[[-west/2,-south/2],[300,-south/2]]),
+    road(west,0,'west',[[-west/2,-south/2],[-west/2,300]]),
+  ];
+  const connectedSouth = (w: number, y: number, vertices: XY[] = [[-200,y],[300,y]]) => [
+    road(w,y,'south',vertices), road(12,y,'junction',[[300,y],[300,-200]]),
+  ];
+  const sameCapacity = (a: SiteResult, b: SiteResult, label = '') => {
+    expect(b.ok,label).toBe(a.ok);
+    expect(b.designs.map(d=>[d.id,d.feasible,d.checks.map(c=>[c.ruleId,c.status])]),label)
+      .toEqual(a.designs.map(d=>[d.id,d.feasible,d.checks.map(c=>[c.ruleId,c.status])]));
+    for (const d of a.designs) {
+      expect(Math.abs(b.designs.find(e=>e.id===d.id)!.gfaM2-d.gfaM2),`${label} scheme ${d.id}`).toBeLessThanOrEqual(Math.max(0.01,d.gfaM2*0.01));
+    }
+  };
+
+  it('7 rotating a legal 44.8 × 55.2 m corner tower keeps R17 passing', () => {
+    const i = input(rect(44.8,55.2),corner(10,10));
+    const a = computeSite(i), b = computeSite(rotate(i));
+    expect(scheme(a,'B').feasible).toBe(true);
+    expect(check(b,'R17').status).toBe('pass');
+    sameCapacity(a,b);
+  });
+  it('8 widening a rotated L from 4 to 5 m retains a feasible A', () => {
+    const plot: XY[] = [[0,0],[51,0],[51,17.1],[30.6,17.1],[30.6,38],[0,38]];
+    const a = computeSite(rotate(input(plot,[road(4,-3.75)])));
+    const b = computeSite(rotate(input(plot,[road(5,-3.75)])));
+    expect(scheme(a,'A').feasible).toBe(true);
+    expect(check(b,'R21','A').status).toBe('pass');
+    expect(scheme(b,'A').feasible).toBe(true);
+  });
+  it('9 extending a rotated L rear does not substantially reduce passing tower area', () => {
+    const plot = (h:number): XY[] => [[0,0],[49.2,0],[49.2,20.97],[29.52,20.97],[29.52,h],[0,h]];
+    const a = computeSite(rotate(input(plot(46.6),connectedSouth(12,-7.75))));
+    const b = computeSite(rotate(input(plot(51.6),connectedSouth(12,-7.75))));
+    expect(scheme(a,'B').feasible).toBe(true);
+    expect(scheme(b,'B').feasible).toBe(true);
+    expect(b.envelopes!.highrise.volumeM3).toBeGreaterThan(a.envelopes!.highrise.volumeM3);
+    expect(scheme(b,'B').gfaM2).toBeGreaterThanOrEqual(scheme(a,'B').gfaM2);
+  });
+  it('9 tower search retains the legal prefix when only the highest roof is too small', async () => {
+    const { roofSquareFits } = await import('./rect');
+    const i = input(rect(60.518715,31.844510),connectedSouth(12,-6.348400));
+    const unrestricted = scheme(computeSite({...i,options:{...i.options,disabledRules:['R32']}}),'B');
+    expect(unrestricted.feasible).toBe(true);
+    expect(roofSquareFits(unrestricted.floors.at(-1)!.polygons,10)).toBe(false);
+    expect(roofSquareFits(unrestricted.floors.at(-2)!.polygons,10)).toBe(true);
+    const prefix = unrestricted.gfaM2-unrestricted.floors.at(-1)!.areaM2;
+    const legal = scheme(computeSite(i),'B');
+    expect(legal.feasible).toBe(true);
+    expect(legal.gfaM2).toBeGreaterThanOrEqual(prefix*0.99);
+  });
+  it('9 roof-square check uses geometry, including holes and narrow wings', async () => {
+    const { roofSquareFits } = await import('./rect');
+    const rotated: XY[] = rect(10.02,20).map(([x,y])=>[x*Math.cos(0.37)-y*Math.sin(0.37),x*Math.sin(0.37)+y*Math.cos(0.37)]);
+    expect(roofSquareFits([[rotated]],10)).toBe(true);
+    expect(roofSquareFits([[rect(9.99,20)]],10)).toBe(false);
+    const wing=(w:number):XY[]=>[[0,0],[25,0],[25,w],[w,w],[w,25],[0,25]];
+    expect(roofSquareFits([[wing(9)]],10)).toBe(false);
+    expect(roofSquareFits([[wing(11)]],10)).toBe(true);
+    const hole: XY[]=[[5.5,5.5],[5.5,6.5],[6.5,6.5],[6.5,5.5]];
+    expect(roofSquareFits([[rect(12,12),hole]],10)).toBe(false);
+  });
+  it('10 inclusive R18 60 m corner threshold survives a 90 degree rotation', () => {
+    const i = input(rect(60,40),corner(10,16));
+    const a = computeSite(i), b = computeSite(rotate(i,Math.PI/2));
+    expect(b.rules.find(r=>r.id==='R18')!.value).toEqual(a.rules.find(r=>r.id==='R18')!.value);
+    expect(b.envelopes!.highrise.volumeM3).toBeCloseTo(a.envelopes!.highrise.volumeM3,0);
+    for (const variant of [input(rect(60.01,40),corner(10,16)),rotate(input(rect(60.01,40),corner(10,16)),Math.PI/2)]) {
+      expect(computeSite(variant).rules.find(r=>r.id==='R18')!.value).toBe('Nearest road governs per point');
+    }
+  });
+  it('11 splitting a straight oblique road does not change R14 tier area', async () => {
+    const { multiArea } = await import('./clip');
+    const i = input(rect(60,40),[road(12,0,'south',[[-20,-5.1],[100,-11.1]])]);
+    const a = computeSite(i);
+    const b = computeSite({...i,roads:[road(12,0,'south',[[-20,-5.1],[30,-7.6],[100,-11.1]])]});
+    expect(multiArea(b.envelopes!.lowrise.tiers.at(-1)!.polygons)).toBeCloseTo(multiArea(a.envelopes!.lowrise.tiers.at(-1)!.polygons),1);
+    // Distinct mapped ways with identical width/line are the same physical
+    // frontage too, while their IDs must remain for the network check.
+    const ways = computeSite({...i,roads:[
+      {...road(12,0,'left',[[-20,-5.1],[30,-7.6]]),name:'south'},
+      {...road(12,0,'right',[[30,-7.6],[100,-11.1]]),name:'south'},
+    ]});
+    expect(multiArea(ways.envelopes!.lowrise.tiers.at(-1)!.polygons)).toBeCloseTo(multiArea(a.envelopes!.lowrise.tiers.at(-1)!.polygons),1);
+  });
+  it('12 splitting an 8 m road retains its conditional 10 m tower preview', () => {
+    const i = input(rect(22.1,55.3),connectedSouth(8,-5.5));
+    const a = computeSite(i), b = computeSite({...i,roads:connectedSouth(8,-5.5,[[-200,-5.5],[11.05,-5.5],[300,-5.5]])});
+    expect(a.towerScenario?.feasible).toBe(true);
+    expect(b.towerScenario?.feasible).toBe(true);
+    expect(b.towerScenario!.gfaM2).toBeCloseTo(a.towerScenario!.gfaM2,0);
+    const bent=computeSite({...i,roads:connectedSouth(8,-5.5,[[-200,-5.5],[11.05,-5.6],[300,-5.5]])});
+    expect(bent.towerScenario?.widthM).toBe(10);
+  });
+  it('12 a width edit can complete an adjoining already-qualifying stretch', () => {
+    const roads=[
+      road(8,-6,'south-a',[[-200,-6],[11.05,-6]]),
+      road(12,-6,'south-b',[[11.05,-6],[300,-6]]),
+      road(12,-6,'junction',[[300,-6],[300,-200]]),
+    ];
+    roads[0].name=roads[1].name='South Road';
+    const r=computeSite(input(rect(22.1,55.3),roads));
+    expect(check(r,'R24').status).toBe('fail');
+    expect(r.towerScenario).toMatchObject({roadId:'south-a',widthM:10,feasible:true});
+  });
+  it('13 reflecting a 22.9 × 27.5 m corner preserves scheme area', () => {
+    const i = input(rect(22.9,27.5),[road(8,-5.5),road(24,0,'west',[[-13.5,-200],[-13.5,300]])]);
+    sameCapacity(computeSite(i),computeSite(transform(i,([x,y])=>[-x,y])));
+  });
+  it('14 grouped report areas reconcile to the headline for a flag lot', async () => {
+    const { groupFloors, roundedGroupAreas } = await import('../ui/report/model');
+    const { n0 } = await import('../ui/format');
+    const plot: XY[] = [[7.3,0],[15.3,0],[15.3,12],[22.6,12],[22.6,60.5],[0,60.5],[0,12],[7.3,12]];
+    const b = scheme(computeSite(input(plot,[road(8,-4.2)])),'B');
+    expect(b.floors.length).toBeGreaterThan(0);
+    expect(n0(roundedGroupAreas(groupFloors(b.floors),b.gfaM2).reduce((s,v)=>s+v,0))).toBe(n0(Math.round(b.gfaM2)));
+    // Regrouping the original flag's floating-point sums rounded the wrong way.
+    expect(roundedGroupAreas([{total:386.9},{total:1934.5},{total:5602.1}],7923.499999999998).reduce((s,v)=>s+v,0)).toBe(7923);
+    // Verify the actual report, not just its allocation helper.
+    const {vi}=await import('vitest');
+    vi.stubGlobal('window',{location:{search:''}});
+    try {
+      const {createElement}=await import('react');
+      const {renderToStaticMarkup}=await import('react-dom/server');
+      const {Scheme}=await import('../ui/report/Report');
+      const html=renderToStaticMarkup(createElement(Scheme,{d:b,area:22.6*48.5+8*12,farCap:8,shown:true}));
+      const headline=html.match(/data-testid="report-gfa">([\d,]+)<\/span>/)![1];
+      const body=html.match(/data-testid="report-floors-B".*?<tbody>(.*?)<\/tbody>/s)![1];
+      const rows=[...body.matchAll(/<td class="r">([\d,]+)<\/td><\/tr>/g)].map(m=>Number(m[1].replaceAll(',','')));
+      expect(rows).toHaveLength(groupFloors(b.floors).length);
+      expect(n0(rows.reduce((s,v)=>s+v,0))).toBe(headline);
+      expect(html).toContain(`data-testid="report-floors-total-B">${headline}</td>`);
+    } finally {vi.unstubAllGlobals();}
+  });
+  it('15 parking advice includes actual fitting low-rise alternatives, not an empty B', () => {
+    const r = computeSite(input(rect(30,25),[road(8)]));
+    const [a,b,c] = r.designs;
+    expect(a.feasible).toBe(true);
+    expect(b.floors).toHaveLength(0);
+    expect(c?.feasible).toBe(true);
+    const mix = r.assumptions!.find(x=>x.id==='unit-mix')!;
+    expect(a.parkingRequired).toBe(29);
+    expect(c.parkingRequired).toBe(18);
+    expect(mix.ifWrong).toContain('Scheme A requires 29 spaces');
+    expect(mix.ifWrong).toContain('Scheme C requires 18 spaces');
+    expect(mix.ifWrong).not.toContain('Scheme B');
+    const efficiency = r.assumptions!.find(x=>x.id==='parking-efficiency')!;
+    expect(efficiency.ifWrong).toContain('(C)');
+    expect(efficiency.ifWrong).not.toContain('(B)');
+  });
+
+  it('property: generated plots preserve verdicts and areas under rotation, reflection and road subdivision', async () => {
+    const { multiArea } = await import('./clip');
+    // Deterministic, varied convex and concave outlines; frontage widths
+    // straddle material R14/R24 thresholds. Include one- and two-road sites.
+    let seed=1543;
+    const random=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296;
+    for (let k=0;k<64;k++) {
+      const w=22+random()*43, h=22+random()*44;
+      const sw=[4,8,10,12,16,20][k%6], ww=[8,10,16,24][k%4];
+      const y=-sw/2-random()*2, x=-ww/2-random()*2;
+      const plot: XY[] = k%3===0 ? rect(w,h) : k%3===1
+        ? [[0,0],[w,0],[w,h*0.48],[w*0.63,h*0.48],[w*0.63,h],[0,h]]
+        : [[0,0],[w,0],[w*0.92,h*0.58],[w*0.64,h],[w*0.07,h*0.88]];
+      const roads=[
+        road(sw,y,'south',[[x,y],[300,y]]),
+        k%2 ? road(Math.max(10,sw),y,'junction',[[300,y],[300,-200]]) : road(ww,0,'west',[[x,y],[x,300]]),
+      ];
+      const i=input(plot,roads), angle=random()*Math.PI;
+      const split={...i,roads:i.roads.map(r=>{
+        const [a,b]=r.centerline;
+        const t=r.id==='south' ? (w/2-x)/(300-x) : r.id==='west' ? (h/2-y)/(300-y) : 0.5;
+        return {...r,centerline:[a,[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t] as typeof a,b]};
+      })};
+      const base=computeSite(i,false);
+      for (const [kind,variant] of [
+        ['rotation',rotate(i,angle)], ['reflection',transform(i,([x,y])=>[-x,y])], ['subdivision',split],
+      ] as const) {
+        const r=computeSite(variant,false);
+        sameCapacity(base,r,`generated plot ${k}, ${kind}`);
+        for (const regime of ['lowrise','highrise'] as const) {
+          const a=base.envelopes![regime], b=r.envelopes![regime];
+          expect(Math.abs(b.volumeM3-a.volumeM3)).toBeLessThanOrEqual(Math.max(0.01,a.volumeM3*0.01));
+          expect(b.tiers).toHaveLength(a.tiers.length);
+          for (const [j,t] of a.tiers.entries()) {
+            const area=multiArea(t.polygons);
+            expect(Math.abs(multiArea(b.tiers[j].polygons)-area)).toBeLessThanOrEqual(Math.max(0.01,area*0.01));
+          }
+        }
+      }
+    }
+  },15_000); // hundreds of engine calls; allow slower CI while keeping one bounded property test.
+
+  it('property: equal-length frontage anchors are invariant under physical transforms', () => {
+    const sites=[
+      input(rect(40,40),corner(8,24)),
+      input(rect(60,60),corner(10,16)),
+      input([[0,0],[40,0],[40,28],[25,40],[0,40]], [
+        road(12,0,'bend',[[-6,100],[-6,-6],[100,-6]]),
+        road(8,44,'north',[[0,44],[25,44]]),
+      ]),
+    ];
+    for (const [k,i] of sites.entries()) {
+      const base=computeSite(i,false);
+      for (const v of [rotate(i,Math.PI/2),rotate(i,0.37),transform(i,([x,y])=>[-x,y])]) {
+        const r=computeSite(v,false);
+        sameCapacity(base,r,`tied frontage ${k}`);
+        for(const regime of ['lowrise','highrise'] as const) {
+          const a=base.envelopes![regime].volumeM3;
+          expect(Math.abs(r.envelopes![regime].volumeM3-a),`tied frontage ${k}`).toBeLessThanOrEqual(a*0.01);
+        }
+      }
+    }
+  });
+
   const cornerRoads = [
     road(8), road(16,0,'west',[[-8,-200],[-8,300]]),
     road(10,-5,'near',[[-35,-5],[-5,-5]]),

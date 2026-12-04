@@ -78,10 +78,11 @@ export const USE_LABEL: Record<FloorUse, string> = {
   amenity: 'Amenity',
 };
 
-/** Largest-remainder rounding keeps integer group areas reconciled with headline GFA. */
-export function roundedGroupAreas(groups: { total: number }[]): number[] {
+/** Largest-remainder rounding keeps integer group areas reconciled with the
+ * authoritative scheme GFA, not a re-sum in a different floating-point order. */
+export function roundedGroupAreas(groups: { total: number }[], gfaM2: number): number[] {
   const values = groups.map(g => Math.floor(g.total));
-  const target = Math.round(groups.reduce((s,g) => s + g.total, 0));
+  const target = Math.round(gfaM2);
   const ranked = groups.map((g,i) => ({ i, fraction: g.total - values[i] })).sort((a,b) => b.fraction - a.fraction || a.i - b.i);
   const remainder = target - values.reduce((s,v) => s + v, 0);
   for (const { i } of ranked.slice(0, remainder)) values[i]++;
