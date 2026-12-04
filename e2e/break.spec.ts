@@ -47,13 +47,13 @@ async function openApp(page: Page, hash = '') {
   await page.waitForFunction(() => !!document.body.dataset.siteData, null, { timeout: 30_000 });
 }
 
-/** Set the plot and wait for the engine result for it (ok or not). */
+/** Set the plot and wait for the engine result for it (ok or not); results arrive from a worker. */
 async function setPlot(page: Page, plot: P) {
   await page.evaluate((p) => {
     (window as unknown as { __prev: unknown }).__prev = window.__app.getResult();
     window.__app.setPlot(p);
   }, plot);
-  await page.waitForFunction(() => window.__app.getResult() !== (window as unknown as { __prev: unknown }).__prev, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult() !== (window as unknown as { __prev: unknown }).__prev, null, { timeout: 30_000 });
 }
 
 test.describe('URL hash tampering', () => {
@@ -106,30 +106,117 @@ test.describe('plots the rules do not cover', () => {
   });
 });
 
-test('huge plot just under the cap stays responsive; over the cap is refused', async ({ page }) => {
+test('huge plot just under the cap: no main-thread long task over 200 ms while it computes, the map keeps drawing; over the cap is refused', async ({ page }) => {
   const problems = watchProblems(page);
   await openApp(page);
-  await page.evaluate(() => {
-    const w = window as unknown as { __long: number[] };
-    w.__long = [];
-    new PerformanceObserver((l) => l.getEntries().forEach((e) => w.__long.push(Math.round(e.duration)))).observe({ type: 'longtask' });
-  });
-  const t0 = Date.now();
-  await setPlot(page, BIG);
-  const ms = Date.now() - t0;
-  expect(ms).toBeLessThan(5000);
+  // The first envelope ever drawn compiles deck.gl's shaders on the main thread (0.5–3 s in software
+  // WebGL); that is not the plot's computation, so draw a small plot first.
+  await setPlot(page, EXAMPLE);
+  await page.waitForFunction(() => Number(document.body.dataset.envelopeVersion ?? 0) > 0, null, { timeout: 30_000 });
+  // From setPlot until the envelope is drawn and the lazy analyses are done: record long tasks and frame times.
+  const m = await page.evaluate(
+    (plot) =>
+      new Promise<{ ms: number; envMs: number; long: number[]; frames: number; maxGapMs: number; renders: number; beatGapMs: number }>((resolve) => {
+        const long: number[] = [];
+        const obs = new PerformanceObserver((l) => l.getEntries().forEach((e) => long.push(Math.round(e.duration))));
+        obs.observe({ type: 'longtask' });
+        const map = window.__app.map!;
+        let renders = 0;
+        const onRender = () => renders++;
+        map.on('render', onRender);
+        const ts: number[] = [];
+        let on = true;
+        const tick = (t: number) => {
+          ts.push(t);
+          if (on) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        // Main-thread heartbeat: frame pacing also depends on the (software) GPU, this does not.
+        let beat = performance.now();
+        let beatGapMs = 0;
+        const hb = window.setInterval(() => {
+          const t = performance.now();
+          beatGapMs = Math.max(beatGapMs, t - beat);
+          beat = t;
+        }, 10);
+        const v0 = Number(document.body.dataset.envelopeVersion ?? 0);
+        const t0 = performance.now();
+        let envMs = 0;
+        window.__app.setPlot(plot);
+        const poll = () => {
+          const now = performance.now();
+          if (!envMs && Number(document.body.dataset.envelopeVersion ?? 0) > v0) envMs = now - t0;
+          const busy = !window.__app.isSettled() || !envMs || document.querySelector('[data-testid="limits-loading"]');
+          if (busy && now - t0 < 30_000) return void setTimeout(poll, 20);
+          on = false;
+          window.clearInterval(hb);
+          map.off('render', onRender);
+          setTimeout(() => {
+            obs.disconnect();
+            const gaps = ts.slice(1).map((t, i) => t - ts[i]);
+            resolve({ ms: Math.round(now - t0), envMs: Math.round(envMs), long, frames: ts.length, maxGapMs: Math.round(Math.max(0, ...gaps)), renders, beatGapMs: Math.round(beatGapMs) });
+          }, 300);
+        };
+        poll();
+      }),
+    BIG,
+  );
+  console.log(
+    `big plot: envelope ${m.envMs} ms, settled ${m.ms} ms after setPlot; ${m.frames} frames (longest gap ${m.maxGapMs} ms), ${m.renders} map renders; ` +
+      `longest main-thread gap ${m.beatGapMs} ms; long tasks (ms): ${m.long.join(', ') || 'none'}`,
+  );
   expect(await page.evaluate(() => window.__app.getResult()?.ok)).toBe(true);
+  expect(m.envMs).toBeGreaterThan(0);
+  expect(Math.max(0, ...m.long)).toBeLessThanOrEqual(200);
+  // The main thread stayed free and the map kept drawing. Frame gaps are only logged: in Playwright's
+  // software WebGL (SwiftShader) they measure the emulated GPU, not the main thread.
+  expect(m.beatGapMs).toBeLessThan(250);
+  expect(m.frames).toBeGreaterThanOrEqual(3);
+  expect(m.renders).toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId('issues')).toContainText('private lane');
-  await expect(page.getByTestId('limits-loading')).toHaveCount(0, { timeout: 30_000 });
   // over the cap
   await setPlot(page, BIG.map(([x, y], i) => [i === 1 || i === 2 ? x + 0.0002 : x, y] as [number, number]));
   await expect(page.getByTestId('issues')).toContainText('above the 50,000 m² maximum');
   expect(problems, problems.join('\n')).toEqual([]);
-  const long = await page.evaluate(() => (window as unknown as { __long: number[] }).__long);
-  console.log(`big plot: result ${ms} ms after setPlot; main-thread long tasks (ms): ${long.join(', ')}`);
-  // Guard against a hard freeze only: on this plot single main-thread tasks of 0.6–3 s were seen
-  // (dev build, unthrottled; cause not yet profiled, the engine itself takes ~5 ms per run here).
-  expect(Math.max(0, ...long)).toBeLessThan(5000);
+});
+
+test('during a fast drag the shown result never rolls back to an older shape, and ends on the final shape', async ({ page }) => {
+  const problems = watchProblems(page);
+  await openApp(page);
+  await setPlot(page, EXAMPLE);
+  // One corner moves outwards a little every frame for 60 frames, as in a vertex drag; the plot only
+  // grows, so every applied result must show an area at least as large as the one before.
+  const seen = await page.evaluate(
+    (ex) =>
+      new Promise<number[]>((resolve) => {
+        const areas: number[] = [];
+        let last: unknown = window.__app.getResult();
+        const watch = () => {
+          const r = window.__app.getResult();
+          if (r !== last) {
+            last = r;
+            areas.push(r?.totals?.plotAreaM2 ?? -1);
+          }
+          if (window.__app.isSettled() && k >= 60) resolve(areas);
+          else requestAnimationFrame(watch);
+        };
+        let k = 0;
+        const drag = () => {
+          k++;
+          window.__app.setPlot(ex.map(([x, y], i) => [x + (i === 2 ? k * 2e-6 : 0), y + (i === 2 ? k * 1e-6 : 0)] as [number, number]));
+          if (k < 60) requestAnimationFrame(drag);
+        };
+        requestAnimationFrame(drag);
+        requestAnimationFrame(watch);
+      }),
+    EXAMPLE,
+  );
+  expect(seen.length).toBeGreaterThan(1);
+  for (let i = 1; i < seen.length; i++) expect(seen[i], `area went back at step ${i}: ${seen.join(', ')}`).toBeGreaterThanOrEqual(seen[i - 1]);
+  // settled: the shown result belongs to the last shape sent (frame 60), and it is the largest seen
+  expect(await page.evaluate(() => window.__app.isSettled())).toBe(true);
+  expect(seen[seen.length - 1]).toBe(Math.max(...seen));
+  expect(problems, problems.join('\n')).toEqual([]);
 });
 
 test('200 rapid plot edits, type, width and rule toggles: no errors, the final result matches the final input', async ({ page }) => {
@@ -152,7 +239,8 @@ test('200 rapid plot edits, type, width and rule toggles: no errors, the final r
   // the last click (k = 14) is 'Condominium'
   // rule toggles: R14 switched 9 times (ends off), R21 8 times (ends on)
   for (let k = 0; k < 17; k++) await page.getByTestId(k % 2 ? 'rule-toggle-R21' : 'rule-toggle-R14').click();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => window.__app.isSettled(), null, { timeout: 30_000 });
   const final = await page.evaluate(() => {
     const r = window.__app.getResult()!;
     return { ok: r.ok, uses: r.designs.flatMap((d) => d.floors.map((f) => f.use)), area: r.totals?.plotAreaM2, gfa: r.designs.map((d) => d.gfaM2), off: r.rules.filter((x) => !x.enabled).map((x) => x.id) };
@@ -280,7 +368,7 @@ test.describe('drawing with the mouse', () => {
     }
     const first = await px(page, EXAMPLE[0]);
     await page.mouse.click(first.x, first.y);
-    await page.waitForFunction(() => !!window.__app.getResult(), null, { timeout: 10_000 });
+    await page.waitForFunction(() => !!window.__app.getResult() && window.__app.isSettled(), null, { timeout: 10_000 });
     const r = await page.evaluate(() => window.__app.getResult()!);
     // A repeated click on the last corner finishes the outline (terra-draw's convention), so the plot may
     // have fewer corners than clicked, but never a zero-length edge, and it computes.

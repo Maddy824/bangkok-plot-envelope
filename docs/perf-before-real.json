@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-04T11:00:13.720Z",
+  "base": "http://127.0.0.1:5191/bangkok-plot-envelope/",
+  "gpu": "real",
+  "cpuThrottle": 4,
+  "chromeArgs": [],
+  "results": [
+    {
+      "run": 1,
+      "mapMs": 1132,
+      "envelopeMs": 202,
+      "orbitP95Ms": 33.3,
+      "orbitMeanMs": 18.6,
+      "frames": 322,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 147,
+      "hugeLongestTaskMs": 315,
+      "hugeLongTasks": 3,
+      "hugeLongTaskTotalMs": 540,
+      "hugeWindowMs": 1824,
+      "hugeFrames": 41,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    }
+  ]
+}

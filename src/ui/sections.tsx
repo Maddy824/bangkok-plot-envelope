@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { computeLimits, computeWidthSensitivity, type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
+import { type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
 import { formatRaiNganWa, ringAreaM2 } from '../data/geo';
 import { WATERWAY_SEARCH_M } from '../data/site';
 import { ROAD_WIDTH_MAX, ROAD_WIDTH_MIN, useApp, type RoadRow } from '../store';
 import { Empty, Meter, STATUS_COLOUR, STATUS_LABEL, Section, Skeleton, StatusIcon, SubHead } from './bits';
 import { CONFIDENCE, EXAMPLE_PLOT, m, m2, n0, n1, n2 } from './format';
 import { USE_COLOURS, rgb } from './layers';
-import { useLazy } from './lazy';
+import { analyse, useLazy } from './lazy';
 import { mapCtl, useDrawMode } from './MapView';
 
 const CLS_LABEL: Record<string, string> = {
@@ -427,7 +427,7 @@ function SensitivityDisclosure({ r, title }: { r: RoadRow; title: string }) {
 function WidthSensitivityView({ roadId, name }: { roadId: string; name: string }) {
   const input = useApp((s) => s.input);
   const ok = useApp((s) => !!s.result?.ok);
-  const lazy = useLazy(ok ? input : null, () => computeWidthSensitivity(input!, roadId), ok);
+  const lazy = useLazy(ok ? input : null, () => analyse<WidthSensitivity>(`sens:${roadId}`, { kind: 'sensitivity', input: input!, roadId }), ok);
   if (!ok) return <p className="text-[12.5px] text-[var(--c-muted)]">Fix the problems above to see how the width changes the result.</p>;
   if (lazy.status === 'pending' || lazy.status === 'idle')
     return (
@@ -680,7 +680,7 @@ function Limits() {
   const area = useApp((s) => s.result?.totals?.plotAreaM2 ?? 0);
   const disabled = useApp((s) => s.disabledRules);
   const toggleRule = useApp((s) => s.toggleRule);
-  const lazy = useLazy<LimitsResult>(ok ? input : null, () => computeLimits(input!), ok);
+  const lazy = useLazy<LimitsResult>(ok ? input : null, () => analyse<LimitsResult>('limits', { kind: 'limits', input: input! }), ok);
   if (!ok) return null;
   let body: ReactNode;
   if (lazy.status === 'pending' || lazy.status === 'idle') {

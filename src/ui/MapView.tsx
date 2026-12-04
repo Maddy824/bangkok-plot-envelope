@@ -74,6 +74,23 @@ function padFor(map: MLMap) {
 
 const round = (p: number[]): LngLat => [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];
 
+/** "Updating…" only when the shown result has been older than the inputs for a moment (no flicker on fast computes). */
+function Updating() {
+  const stale = useApp((s) => s.inputVersion > s.resultVersion);
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!stale) return setShow(false);
+    const t = window.setTimeout(() => setShow(true), 150);
+    return () => window.clearTimeout(t);
+  }, [stale]);
+  if (!show) return null;
+  return (
+    <div role="status" data-testid="updating" className="pointer-events-none absolute left-1/2 top-16 -translate-x-1/2 rounded-md bg-[var(--c-surface)]/90 px-2.5 py-1 text-xs text-[var(--c-muted)] shadow-sm">
+      Updating…
+    </div>
+  );
+}
+
 export function MapView({ showMassing }: { showMassing: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -350,20 +367,25 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         return ring.length >= 3 ? ring : null;
       };
 
+      // While a corner is dragged the shape is sent at most once per frame (the worker channel keeps
+      // only the latest while it is busy); when the drag ends the final shape goes out at once.
       let raf = 0;
       const commit = () => {
+        if (raf) cancelAnimationFrame(raf);
         raf = 0;
         const plot = readPlot();
         if (!plot) return;
         lastFromDraw = JSON.stringify(plot);
-        useApp.getState().setPlot(plot);
+        useApp.getState().setPlot(plot, { now: true });
       };
       draw.on('change', () => {
         if (draw!.getMode() !== 'select') return;
         if (!raf) raf = requestAnimationFrame(commit);
       });
-      draw.on('finish', (id) => {
-        if (draw!.getMode() === 'polygon') {
+      draw.on('finish', (id, ctx) => {
+        if (draw!.getMode() === 'select' && ctx?.action !== 'draw') {
+          commit();
+        } else if (draw!.getMode() === 'polygon') {
           // Keep exactly one plot.
           const others = draw!.getSnapshot().filter((f) => f.id !== id).map((f) => f.id!);
           if (others.length) draw!.removeFeatures(others);
@@ -486,6 +508,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
   return (
     <div className="relative h-full w-full">
       <div ref={el} className="h-full w-full" data-testid="map" />
+      <Updating />
       {basemapDown && (
         <div role="status" className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-md border border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1.5 text-xs text-[var(--c-ink-2)]">
           Street map tiles did not load. Buildings, the plot and the volume are still drawn.

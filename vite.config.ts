@@ -6,6 +6,8 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig(({ command, isPreview }) => ({
   base: command === 'build' || isPreview ? '/bangkok-plot-envelope/' : '/',
   plugins: [react(), tailwindcss()],
+  // Compute workers (src/worker) are module workers.
+  worker: { format: 'es' },
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',

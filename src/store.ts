@@ -1,8 +1,11 @@
 // One store for the whole app. Inputs live here; the engine result is derived from them.
-// Input changes are coalesced: however many arrive in a frame (a vertex drag, typing a width),
-// the engine runs once on the next animation frame with the latest inputs. Nothing is queued.
+// Input changes are coalesced: however many arrive in a frame (a vertex drag, typing a width), the
+// engine input is rebuilt once on the next animation frame with the latest inputs. computeSite runs
+// in a worker (src/worker): at most one request in flight, only the latest waiting input is kept,
+// and a result is applied only if it is newer than the one shown, so the plot never rolls back.
 import { create } from 'zustand';
-import { computeSite, type BuildingType, type LngLat, type RoadInput, type SiteInput, type SiteResult } from './engine';
+import type { BuildingType, LngLat, RoadInput, SiteInput, SiteResult } from './engine';
+import { siteChannel, Superseded, type EnginePayload } from './worker/client';
 import type { SiteData } from './data/load';
 import {
   buildingsOnPlot,
@@ -52,11 +55,16 @@ export interface AppState {
   /** The exact engine input behind `result` (lazy analyses reuse it). */
   input: SiteInput | null;
   result: SiteResult | null;
+  /** Version of the latest inputs (bumped on every input change; a coalesced recompute uses the latest). */
+  inputVersion: number;
+  /** Input version behind `result`; less than `inputVersion` while a newer result is being computed. */
   resultVersion: number;
+  /** Engine time for `result`, measured inside the worker. */
   computeMs: number;
 
   setData(d: SiteData): void;
-  setPlot(p: LngLat[] | null): void;
+  /** `now`: rebuild the input and send it at once instead of on the next frame (end of a drag). */
+  setPlot(p: LngLat[] | null, opts?: { now?: boolean }): void;
   setBuildingType(t: BuildingType): void;
   setRoadWidth(id: string, w: number | null): void;
   toggleRule(id: string): void;
@@ -104,9 +112,9 @@ function roadRows(site: Derived, overrides: Record<string, number>): RoadRow[] {
   });
 }
 
-function run(s: AppState, rows: RoadRow[], site: Derived): { input: SiteInput | null; result: SiteResult | null; computeMs: number } {
-  if (!s.plot || s.plot.length < 3) return { input: null, result: null, computeMs: 0 };
-  const input: SiteInput = {
+function buildInput(s: AppState, rows: RoadRow[], site: Derived): SiteInput | null {
+  if (!s.plot || s.plot.length < 3) return null;
+  return {
     plot: s.plot,
     roads: rows.map((r) => ({
       id: r.id,
@@ -127,56 +135,73 @@ function run(s: AppState, rows: RoadRow[], site: Derived): { input: SiteInput | 
     waterways: site.water.inputs,
     zoneOverlaps: site.zoneShares.map((z) => ({ code: z.code, sharePct: z.sharePct })),
   };
-  const t0 = performance.now();
-  try {
-    let result = computeSite(input);
-    if (import.meta.env.DEV && devMock && result.issues.some((i) => i.code === 'engine-pending')) result = devMock(input);
-    return { input, result, computeMs: performance.now() - t0 };
-  } catch (err) {
-    console.error(err);
-    return {
-      input,
-      result: {
-        ok: false,
-        issues: [
-          {
-            code: 'engine-error',
-            severity: 'error',
-            message: `The calculation stopped on this shape (${err instanceof Error ? err.message : String(err)}). Adjust the outline and it will retry.`,
-          },
-        ],
-        origin: s.plot[0],
-        plotLocal: [],
-        edges: [],
-        rules: [],
-        totals: null,
-        envelopes: null,
-        designs: [],
+}
+
+function engineError(plot: LngLat[], err: unknown): SiteResult {
+  return {
+    ok: false,
+    issues: [
+      {
+        code: 'engine-error',
+        severity: 'error',
+        message: `The calculation stopped on this shape (${err instanceof Error ? err.message : String(err)}). Adjust the outline and it will retry.`,
       },
-      computeMs: performance.now() - t0,
-    };
-  }
+    ],
+    origin: plot[0],
+    plotLocal: [],
+    edges: [],
+    rules: [],
+    totals: null,
+    envelopes: null,
+    designs: [],
+  };
 }
 
 export const useApp = create<AppState>((set, get) => {
-  // Coalescing: inputs are written at once (the panel reflects them immediately); the engine runs
-  // once per animation frame on whatever the inputs are by then.
+  // Coalescing: inputs are written at once (the panel reflects them immediately); the engine input is
+  // rebuilt once per animation frame on whatever the inputs are by then and sent to the site worker.
   let frame = 0;
   let resitePending = false;
+  // Zone, roads, etc. for the latest plot. The shown `site` and `roadRows` change together with the
+  // result they belong to, so the panel and the map never mix two plots.
+  let latestSite: Derived = EMPTY_SITE;
   const flush = () => {
+    if (frame) cancelAnimationFrame(frame);
     frame = 0;
     const s = get();
-    const site = resitePending ? deriveSite(s.plot, s.data) : s.site;
+    if (resitePending) latestSite = deriveSite(s.plot, s.data);
     resitePending = false;
+    const site = latestSite;
     const rows = roadRows(site, s.widthOverrides);
-    const { input, result, computeMs } = run(s, rows, site);
-    set({ site, roadRows: rows, input, result, computeMs, resultVersion: s.resultVersion + 1 });
+    const input = buildInput(s, rows, site);
+    const v = s.inputVersion;
+    if (!input) {
+      set({ site, roadRows: rows, input: null, result: null, computeMs: 0, resultVersion: v });
+      return;
+    }
+    // Same plot as shown (a width, type or rule change): the road rows are inputs, show them at once.
+    if (site === s.site) set({ roadRows: rows });
+    const payload: EnginePayload = { kind: 'site', input };
+    siteChannel()
+      .request<SiteResult>('site', payload)
+      .then(
+        (r) => ({ result: r.value, ms: r.ms }),
+        (err) => (err instanceof Superseded ? null : (console.error(err), { result: engineError(input.plot, err), ms: 0 })),
+      )
+      .then((done) => {
+        // Apply only results newer than the one shown: an older plot never replaces a newer one.
+        if (!done || v <= get().resultVersion) return;
+        let result = done.result;
+        if (import.meta.env.DEV && devMock && result.issues.some((i) => i.code === 'engine-pending')) result = devMock(input);
+        set({ site, roadRows: rows, input, result, computeMs: done.ms, resultVersion: v });
+      });
   };
   /** Record inputs and schedule a recompute; `resite` re-derives zone/roads/stations/water (plot or data changed). */
-  const update = (patch: Partial<AppState>, resite: boolean) => {
+  const update = (patch: Partial<AppState>, resite: boolean, now = false) => {
     if (resite) resitePending = true;
-    set(patch);
-    if (!frame) frame = requestAnimationFrame(flush);
+    set({ ...patch, inputVersion: get().inputVersion + 1 });
+    if (now) flush();
+    else if (!frame) frame = requestAnimationFrame(flush);
   };
 
   return {
@@ -194,11 +219,12 @@ export const useApp = create<AppState>((set, get) => {
     roadRows: [],
     input: null,
     result: null,
+    inputVersion: 0,
     resultVersion: 0,
     computeMs: 0,
 
     setData: (data) => update({ data }, true),
-    setPlot: (plot) => update({ plot, drawMessage: null }, true),
+    setPlot: (plot, opts) => update({ plot, drawMessage: null }, true, opts?.now),
     setBuildingType: (buildingType) => update({ buildingType }, false),
     setRoadWidth: (id, w) => {
       const widthOverrides = { ...get().widthOverrides };
