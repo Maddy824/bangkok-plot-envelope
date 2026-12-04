@@ -27,7 +27,9 @@ function idle(cb: () => void): () => void {
  * A version counter discards stale results; pending timers are cancelled on every new key.
  */
 export function useLazy<T>(key: unknown, compute: () => T, enabled = true): Lazy<T> {
-  const [state, setState] = useState<Lazy<T>>({ status: 'idle' });
+  // The state remembers which key it belongs to: in the render right after the key changes (before
+  // the effect below runs) the old value would otherwise be painted next to the new inputs.
+  const [state, setState] = useState<{ key: unknown; lazy: Lazy<T> }>({ key: undefined, lazy: { status: 'idle' } });
   const version = useRef(0);
   const computeRef = useRef(compute);
   computeRef.current = compute;
@@ -35,20 +37,20 @@ export function useLazy<T>(key: unknown, compute: () => T, enabled = true): Lazy
   useEffect(() => {
     const v = ++version.current;
     if (!enabled || key == null) {
-      setState({ status: 'idle' });
+      setState({ key, lazy: { status: 'idle' } });
       return;
     }
-    setState((s) => (s.status === 'pending' ? s : { status: 'pending' }));
+    setState((s) => (s.key === key && s.lazy.status === 'pending' ? s : { key, lazy: { status: 'pending' } }));
     let cancelIdle: (() => void) | null = null;
     const timer = window.setTimeout(() => {
       cancelIdle = idle(() => {
         if (v !== version.current) return;
         try {
           const value = computeRef.current();
-          if (v === version.current) setState({ status: 'done', value });
+          if (v === version.current) setState({ key, lazy: { status: 'done', value } });
         } catch (err) {
           console.error(err);
-          if (v === version.current) setState({ status: 'error', message: err instanceof Error ? err.message : String(err) });
+          if (v === version.current) setState({ key, lazy: { status: 'error', message: err instanceof Error ? err.message : String(err) } });
         }
       });
     }, DEBOUNCE_MS);
@@ -58,5 +60,6 @@ export function useLazy<T>(key: unknown, compute: () => T, enabled = true): Lazy
     };
   }, [key, enabled]);
 
-  return state;
+  if (state.key !== key) return enabled && key != null ? { status: 'pending' } : { status: 'idle' };
+  return state.lazy;
 }

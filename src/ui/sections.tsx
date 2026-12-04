@@ -103,8 +103,15 @@ export function Welcome() {
   const mode = useDrawMode();
   const drawing = mode === 'draw';
   const coreMissing = data ? data.missing.filter((x) => x !== 'stations') : [];
+  const message = useApp((s) => s.drawMessage);
   return (
     <div className="px-5 pb-10 pt-9 md:px-7" data-testid="welcome">
+      {message && (
+        <p role="alert" data-testid="welcome-message" className="mb-6 flex gap-2.5 rounded-md bg-[var(--c-fail-soft)] px-3 py-2 text-[13px] leading-snug">
+          <span className="flex-none font-semibold text-[var(--c-fail)]">Problem</span>
+          <span>{message}</span>
+        </p>
+      )}
       <h1 className="cond max-w-[22ch] text-[32px] font-semibold leading-[1.08] tracking-[-0.01em] md:text-[36px]">Find out how much you can build on a Bangkok plot</h1>
       <p className="mt-3 max-w-[48ch] text-[15px] leading-relaxed text-[var(--c-ink-2)]">
         Outline the land on the map. You get the ย.10 rules that apply to it, the volume they leave you in 3D, and two schemes that fill it.
@@ -301,10 +308,18 @@ function RoadList({ rows }: { rows: RoadRow[] }) {
 function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
   const setRoadWidth = useApp((s) => s.setRoadWidth);
   const [draft, setDraft] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const inRange = (v: number) => Number.isFinite(v) && v >= ROAD_WIDTH_MIN && v <= ROAD_WIDTH_MAX;
+  // Out-of-range entries are refused with a reason, not silently clamped: a 0 typed by mistake would
+  // otherwise become 2 m, which can cut the plot off from its road.
   const commit = () => {
     if (draft == null) return;
     const v = Number(draft);
-    if (draft.trim() !== '' && Number.isFinite(v)) setRoadWidth(r.id, v);
+    if (draft.trim() === '') setErr(null);
+    else if (inRange(v)) {
+      setRoadWidth(r.id, v);
+      setErr(null);
+    } else setErr(`${draft} m was not applied: enter a width between ${ROAD_WIDTH_MIN} and ${ROAD_WIDTH_MAX} m. Still using ${n1(r.widthM)} m.`);
     setDraft(null);
   };
   const title = r.name_en || r.name || 'Unnamed lane';
@@ -352,7 +367,10 @@ function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
             onChange={(e) => {
               setDraft(e.target.value);
               const v = Number(e.target.value);
-              if (e.target.value.trim() !== '' && Number.isFinite(v) && v >= ROAD_WIDTH_MIN && v <= ROAD_WIDTH_MAX) setRoadWidth(r.id, v);
+              if (e.target.value.trim() !== '' && inRange(v)) {
+                setRoadWidth(r.id, v);
+                setErr(null);
+              }
             }}
             onBlur={commit}
             onKeyDown={(e) => e.key === 'Enter' && commit()}
@@ -361,6 +379,11 @@ function RoadRowItem({ r, frontage }: { r: RoadRow; frontage: boolean }) {
           m
         </label>
       </div>
+      {err && (
+        <p role="alert" data-testid="width-error" className="border-t border-[var(--c-line)] bg-[var(--c-fail-soft)] px-3.5 py-2 text-[12.5px] leading-snug">
+          {err}
+        </p>
+      )}
       {frontage && guess && (
         <div className="border-t border-[var(--c-check-line)] bg-[var(--c-check-soft)] px-3.5 py-3" data-testid="width-guess">
           <p className="flex gap-2 text-[13px] font-medium leading-snug text-[#5c3700]">
@@ -677,7 +700,7 @@ function Limits() {
     else if (!rows.length) body = <p className="text-[13px] text-[var(--c-muted)]">No single rule costs floor area here: switching any one off leaves the best scheme the same.</p>;
     else
       body = (
-        <ol className="space-y-1.5" data-testid="limits-list">
+        <ol className="space-y-1.5" data-testid="limits-list" data-baseline={Math.round(res.baselineBestGfaM2)}>
           {rows.map((r, i) => {
             const off = disabled.includes(r.ruleId);
             return (

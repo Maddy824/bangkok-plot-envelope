@@ -18,16 +18,46 @@ export function encodeHash(s: AppState): string {
   return '#' + parts.join('&');
 }
 
+/** Max corners accepted from a link (the engine refuses more; this stops a huge hash before any work). */
+export const MAX_HASH_CORNERS = 200;
+const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r'];
+const decode = (x: string) => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return x;
+  }
+};
+
 export function decodeHash(hash: string): Saved {
+  return readHash(hash).saved;
+}
+
+/** Decode the hash, and say in words what could not be used (null if nothing was wrong). */
+export function readHash(hash: string): { saved: Saved; problem: string | null } {
+  const raw = hash.replace(/^#/, '');
+  let problem: string | null = null;
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(raw);
+  } catch {
+    params = new URLSearchParams();
+  }
   const out: Saved = {};
-  const params = new URLSearchParams(hash.replace(/^#/, ''));
   const p = params.get('p');
-  if (p) {
-    const pts = p
-      .split(';')
-      .map((s) => s.split(',').map(Number) as LngLat)
-      .filter((q) => q.length === 2 && q.every(Number.isFinite) && Math.abs(q[0]) <= 180 && Math.abs(q[1]) <= 90);
-    if (pts.length >= 3) out.plot = pts;
+  if (p != null) {
+    const parts = p.split(';');
+    if (parts.length > MAX_HASH_CORNERS) {
+      problem = `The plot in this link has ${parts.length.toLocaleString('en-US')} corners; up to ${MAX_HASH_CORNERS} are supported. Draw the plot again.`;
+    } else {
+      const pts = parts.map((s) => s.split(',').map((x) => (x.trim() === '' ? NaN : Number(x))) as LngLat);
+      const bad = pts.findIndex((q) => q.length !== 2 || !q.every(Number.isFinite) || Math.abs(q[0]) > 180 || Math.abs(q[1]) > 90);
+      if (bad >= 0) problem = `The plot in this link could not be read (corner ${bad + 1} has no valid coordinates). Draw the plot again.`;
+      else if (pts.length < 3) problem = 'The plot in this link has fewer than three corners. Draw the plot again.';
+      else out.plot = pts;
+    }
+  } else if (raw.trim() !== '' && ![...params.keys()].some((k) => KNOWN.includes(k))) {
+    problem = 'This link could not be read, so the study starts empty. Draw a plot or try the example.';
   }
   const t = params.get('t');
   if (t === 'condo' || t === 'office') out.buildingType = t as BuildingType;
@@ -37,16 +67,16 @@ export function decodeHash(hash: string): Saved {
     for (const kv of w.split(',')) {
       const i = kv.lastIndexOf(':');
       const v = Number(kv.slice(i + 1));
-      if (i > 0 && Number.isFinite(v)) out.widthOverrides[decodeURIComponent(kv.slice(0, i))] = Math.min(80, Math.max(2, v));
+      if (i > 0 && Number.isFinite(v)) out.widthOverrides[decode(kv.slice(0, i))] = Math.min(80, Math.max(2, v));
     }
   }
   const off = params.get('off');
-  if (off) out.disabledRules = off.split(',').filter(Boolean).map(decodeURIComponent);
+  if (off) out.disabledRules = off.split(',').filter(Boolean).map(decode);
   const b = Number(params.get('b'));
   if (Number.isFinite(b) && b > 0) out.farBonusPct = Math.min(20, b);
   const d = params.get('d');
   if (d === 'A' || d === 'B') out.design = d as DesignId;
   const r = params.get('r');
   if (r === 'lowrise' || r === 'highrise') out.regime = r as Regime;
-  return out;
+  return { saved: out, problem };
 }
