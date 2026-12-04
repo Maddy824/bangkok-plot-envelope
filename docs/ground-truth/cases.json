@@ -1,0 +1,559 @@
+{
+  "about": "Ground-truth inputs: real condominiums in BMA 2013 plan zone ย.10, central Sukhumvit. Coordinates [lng, lat] WGS84. Run with: npx vitest run --config scripts/ground-truth/vitest.config.ts. OSM extracts used to draw outlines are in docs/ground-truth/osm/ (ODbL, © OpenStreetMap contributors). Retrieved 4 Dec 2026.",
+  "cases": [
+    {
+      "id": "esse36",
+      "name": "The ESSE Sukhumvit 36",
+      "nameTh": "ดิ เอส สุขุมวิท 36",
+      "developer": "Singha Estate (JV with Hongkong Land)",
+      "plot": {
+        "outline": [
+          [
+            100.577679,
+            13.724647
+          ],
+          [
+            100.5775982,
+            13.7244215
+          ],
+          [
+            100.5773069,
+            13.723608
+          ],
+          [
+            100.5776373,
+            13.723515
+          ],
+          [
+            100.5779466,
+            13.7244699
+          ],
+          [
+            100.5778665,
+            13.7245229
+          ]
+        ],
+        "method": "OSM site boundary: way/1150671007 (landuse=residential, residential=apartments), which encloses the tower (way/678266774, tagged name=The Esse Sukhumvit 36, building:levels=43) and its garden (way/1251724262, name=The Esse Sukhumvit 36). 4,118 m² in the engine's frame vs 4,000 m² published (+2.9%). Its north tip reaches 8.8 m from the Sukhumvit Road centreline, inside the BMA 31 m right-of-way (engine warns plot-in-road).",
+        "osmRefs": [
+          "way/1150671007",
+          "way/678266774",
+          "way/1251724262"
+        ]
+      },
+      "building": {
+        "footprint": [
+          [
+            [
+              100.5776423,
+              13.7243216
+            ],
+            [
+              100.5778024,
+              13.7242723
+            ],
+            [
+              100.5775842,
+              13.7236043
+            ],
+            [
+              100.5774241,
+              13.7236537
+            ],
+            [
+              100.5776423,
+              13.7243216
+            ]
+          ]
+        ],
+        "footprintSource": "OSM way/678266774 (same ring as buildings.geojson, h = 138.6 m from 43 levels × 3.2 + 1)",
+        "topM": 177,
+        "roofDeckM": 170,
+        "heightSource": "Top 177 m published by the architect (SOM). Roof deck not published; any value ≥ 23 m gives the same regime, 170 m used."
+      },
+      "published": {
+        "plotM2": 4000,
+        "plotRaiNganWa": "2-2-0",
+        "gfaM2": 38352,
+        "storeys": 43,
+        "basements": null,
+        "heightM": 177,
+        "units": 338,
+        "roadName": "Soi Sukhumvit 36, at its corner with Sukhumvit Road (BTS Thong Lo)",
+        "roadWidthM": null,
+        "approved": null,
+        "completed": "2020",
+        "greenBuilding": null
+      },
+      "sources": [
+        {
+          "figure": "plot",
+          "value": "2-2-0 rai; 43 floors; 338 units; > 6.5 bn baht; on Soi Sukhumvit 36 adjacent to BTS Thonglor; 80% built in May 2020, move-in Q4 2020",
+          "url": "https://www.singhaestate.co.th/news-room/the-esse-sukhumvit-36",
+          "lang": "EN",
+          "kind": "primary",
+          "confidence": "H",
+          "note": "developer news release, 25 May 2020"
+        },
+        {
+          "figure": "gfa, height",
+          "value": "gross building area 38,352 m²; 43 stories; 177 m; complete 2020; podium with automated parking 'due to limited space on the site'",
+          "url": "https://www.som.com/projects/sukhumvit-36-luxury-condominium/",
+          "lang": "EN",
+          "kind": "primary",
+          "confidence": "M",
+          "note": "architect's page; 'gross building area' is the architect's measure, which may include areas the plan's FAR definition treats differently"
+        },
+        {
+          "figure": "plot",
+          "value": "2-2-0 rai",
+          "url": "https://propholic.com/en/?p=80949",
+          "lang": "EN",
+          "kind": "secondary",
+          "confidence": "M"
+        },
+        {
+          "figure": "units, storeys",
+          "value": "43 floors, 338 units",
+          "url": "https://www.fazwaz.com/projects/thailand/bangkok/khlong-toei/phra-khanong/the-esse-sukhumvit-36",
+          "lang": "EN",
+          "kind": "secondary",
+          "confidence": "M",
+          "note": "aggregator; also gives 'approx. 2 rai' and '4,000 sqm project area'; PropertyScout gives 12,000 m² (rejected, conflicts with the developer)"
+        }
+      ],
+      "variants": [
+        {
+          "label": "soi36-frontage",
+          "why": "The OSM site boundary is 13 m from the Soi 36 centreline, outside the 12 m class-default right-of-way + 3 m tolerance, so the engine does not see Soi 36 as a frontage. Mark it by hand as the UI allows (cleaned edge 0 = the west edge along Soi 36).",
+          "frontageOverride": {
+            "0": "osm-156261482"
+          }
+        },
+        {
+          "label": "bonus-20",
+          "why": "The published 38,352 m² is FAR 9.59 on 4,000 m², i.e. 8 × 1.199: what the 20% bonus cap of CP56 ข้อ 57 allows. Re-run with the bonus.",
+          "farBonusPct": 20
+        }
+      ],
+      "expected": {
+        "gfaUnderCap": false,
+        "highRiseLegalR24": true,
+        "topUnderPlane": false,
+        "footprintInside": true
+      }
+    },
+    {
+      "id": "be33",
+      "name": "Noble BE33",
+      "nameTh": "โนเบิล บี33",
+      "developer": "Noble Development",
+      "plot": {
+        "outline": [
+          [
+            100.5676467,
+            13.7351974
+          ],
+          [
+            100.5677446,
+            13.7356433
+          ],
+          [
+            100.567167,
+            13.7357644
+          ],
+          [
+            100.5670692,
+            13.7353185
+          ]
+        ],
+        "method": "No OSM site boundary. Rectangle aligned with Soi 33 from its BMA right-of-way boundary (9.5 m), enclosing the OSM footprint, equal 7.26 m side and rear margins solved to the published 3,223.6 m² (scripts/ground-truth/rect-plot.mjs). The source calls the plot rectangular. Check against OSM: the north margin ends ~1 m short of Noble Around 33 (built later on the north neighbour), but the south margin overlaps the OSM outline of Beverly 33 (the 8-storey south neighbour), whose mapped outline touches the BE33 tower; one of the two OSM outlines (Bing/Grab import) is likely shifted. Setback results depend on these margins.",
+        "osmRefs": [
+          "way/1038970953",
+          "way/1038970955",
+          "way/1230362480",
+          "way/1382898106"
+        ]
+      },
+      "building": {
+        "footprint": [
+          [
+            [
+              100.567232,
+              13.735684
+            ],
+            [
+              100.56715,
+              13.735375
+            ],
+            [
+              100.567313,
+              13.735335
+            ],
+            [
+              100.567395,
+              13.735643
+            ],
+            [
+              100.567232,
+              13.735684
+            ]
+          ]
+        ],
+        "footprintSource": "OSM way/1038970953 (name=Noble BE33, building:levels=31), via buildings.geojson",
+        "topM": 100.2,
+        "roofDeckM": 96,
+        "heightSource": "No published height. OSM 31 levels × 3.2 m + 1 m = 100.2 m (buildings.geojson rule). Roof deck ≈ 30 × 3.2 m."
+      },
+      "published": {
+        "plotM2": 3223.6,
+        "plotRaiNganWa": "2-0-5.9",
+        "gfaM2": null,
+        "storeys": 31,
+        "basements": 5,
+        "heightM": null,
+        "units": 277,
+        "roadName": "Soi Sukhumvit 33",
+        "roadWidthM": null,
+        "approved": "sales from 21 Jun 2015; construction expected from May 2016",
+        "completed": "2019",
+        "greenBuilding": null
+      },
+      "sources": [
+        {
+          "figure": "plot, storeys, basements, units, dates, plot shape, neighbours",
+          "value": "ขนาดที่ดินทั้งโครงการ 2-0-5.9 ไร่; อาคารชุดพักอาศัยสูง 31 ชั้น 1 อาคาร; ชั้นใต้ดิน 5 ชั้น; 277 ยูนิต; plot 'ลักษณะสี่เหลี่ยมผืนผ้า' (rectangular); soi 'ถนน 2 เลน ที่ค่อนข้างแคบ' (2 lanes, fairly narrow), no width in metres; ~350 m from the soi mouth; neighbours: 2-storey restaurant N, 2-storey house W, Beverly 33 (8 storeys) S; sales open 21 Jun 2015, construction ~May 2016, completion ~Aug/late 2019",
+          "url": "https://www.checkraka.com/condo/article/112301",
+          "lang": "TH",
+          "kind": "secondary",
+          "confidence": "M",
+          "note": "pre-launch review dated 26 May 2015"
+        },
+        {
+          "figure": "plot",
+          "value": "project area 3,223.2 m²; 31 floors; 277 units; completed 2019",
+          "url": "https://propertyscout.co.th/en/bangkok/condo/noble-be-33/",
+          "lang": "EN",
+          "kind": "secondary",
+          "confidence": "M"
+        },
+        {
+          "figure": "road width",
+          "value": "Soi Sukhumvit 33: ROAD_WIDTH 9.5 m",
+          "url": "https://cpudgiapp.bangkok.go.th/arcgis/rest/services (BMA road register ROAD_BMA, via public/data/roads.geojson)",
+          "lang": "TH",
+          "kind": "primary",
+          "confidence": "M",
+          "note": "register value; RULES.md notes register widths can be wrong"
+        }
+      ],
+      "variants": [
+        {
+          "label": "soi33-10m",
+          "why": "R24 flips at 10 m. If the right-of-way at the frontage is 10 m (e.g. the register is out of date or land was dedicated to widen the soi), the tower becomes legal.",
+          "widthOverrides": {
+            "osm-156261441": 10
+          }
+        }
+      ],
+      "expected": {
+        "highRiseLegalR24": false,
+        "footprintInside": true,
+        "topUnderPlane": false
+      }
+    },
+    {
+      "id": "diplomat39",
+      "name": "The Diplomat 39",
+      "nameTh": "เดอะ ดิโพลแมท 39",
+      "developer": "Raimon Land",
+      "plot": {
+        "outline": [
+          [
+            100.5706637,
+            13.7311796
+          ],
+          [
+            100.570745,
+            13.7315179
+          ],
+          [
+            100.5700549,
+            13.7316764
+          ],
+          [
+            100.5699735,
+            13.7313382
+          ]
+        ],
+        "method": "No OSM site boundary. Rectangle aligned with Soi 39 from its right-of-way boundary (12 m class default), enclosing the OSM footprint, equal 6.27 m side and rear margins solved to the published 2,948 m² (rect-plot.mjs). Check against OSM: the plot stays clear of 39 by Sansiri (north) and the Soi 37 spur (south). Plot area is M-L: one 2015 listing gives 0-3-30 rai (1,320 m²), which cannot hold the 1,304 m² mapped footprint, so it was rejected.",
+        "osmRefs": [
+          "way/1195022786",
+          "way/340474223"
+        ]
+      },
+      "building": {
+        "footprint": [
+          [
+            [
+              100.570094,
+              13.73159
+            ],
+            [
+              100.570051,
+              13.731379
+            ],
+            [
+              100.570548,
+              13.731284
+            ],
+            [
+              100.570591,
+              13.731495
+            ],
+            [
+              100.570094,
+              13.73159
+            ]
+          ]
+        ],
+        "footprintSource": "OSM way/1195022786 (name=The Diplomat 39, building:levels=31), via buildings.geojson",
+        "topM": 100.2,
+        "roofDeckM": 96,
+        "heightSource": "No published height. OSM 31 levels × 3.2 m + 1 m = 100.2 m. Roof deck ≈ 30 × 3.2 m."
+      },
+      "published": {
+        "plotM2": 2948,
+        "plotRaiNganWa": null,
+        "gfaM2": null,
+        "storeys": 31,
+        "basements": null,
+        "heightM": null,
+        "units": 156,
+        "roadName": "Soi Sukhumvit 39",
+        "roadWidthM": null,
+        "approved": null,
+        "completed": "2019 (June, aggregators)",
+        "greenBuilding": null
+      },
+      "sources": [
+        {
+          "figure": "storeys, units",
+          "value": "31 floors; 156 units; 150 m from BTS Phrom Phong, 100 m from Sukhumvit Road",
+          "url": "https://www.raimonland.com/project/the-diplomat-39",
+          "lang": "EN",
+          "kind": "primary",
+          "confidence": "H",
+          "note": "developer page, read by the research pass"
+        },
+        {
+          "figure": "plot",
+          "value": "project area 2,948 m²; completed June 2019",
+          "url": "https://www.fazwaz.com/projects/thailand/bangkok/watthana/khlong-tan-nuea/the-diplomat-39",
+          "lang": "EN",
+          "kind": "secondary",
+          "confidence": "M",
+          "note": "aggregator; unit counts elsewhere vary (156/158/227/459)"
+        }
+      ],
+      "variants": [],
+      "expected": {
+        "highRiseLegalR24": true,
+        "topUnderPlane": false,
+        "footprintInside": true
+      }
+    },
+    {
+      "id": "nest22",
+      "name": "The Nest Sukhumvit 22",
+      "nameTh": "เดอะ เนสท์ สุขุมวิท 22",
+      "developer": "The Nest Property Co., Ltd.",
+      "plot": {
+        "outline": [
+          [
+            100.5630922,
+            13.7249619
+          ],
+          [
+            100.56316,
+            13.72533
+          ],
+          [
+            100.56372,
+            13.72526
+          ],
+          [
+            100.56372,
+            13.724408
+          ],
+          [
+            100.5633587,
+            13.7247267
+          ]
+        ],
+        "method": "No OSM site boundary. Quadrilateral drawn from OSM evidence: south-west and south side on the right-of-way boundary of Soi Sukhumvit 16 (way/294808467, 8 m class default, offset 4 m from its centreline, i.e. the corners on the soi are the OSM centreline vertices moved 4 m north-east), west and north just outside the project's service lane (way/1154888211, way/1427234095), east just west of the lane way/880002258 that ends at the building. Encloses the mapped building (way/525504895, name=The Nest Sukhumvit 22, 8 levels); the second building (B) is not in OSM. North and east edges placed by eye between mapped features; the area is a result, not a fit.",
+        "osmRefs": [
+          "way/525504895",
+          "way/294808467",
+          "way/1154888211",
+          "way/1427234095",
+          "way/880002258"
+        ]
+      },
+      "building": {
+        "footprint": [
+          [
+            [
+              100.5632155,
+              13.7249405
+            ],
+            [
+              100.5632652,
+              13.7252611
+            ],
+            [
+              100.5636291,
+              13.7252079
+            ],
+            [
+              100.5635411,
+              13.7246398
+            ],
+            [
+              100.563424,
+              13.7246569
+            ],
+            [
+              100.5634853,
+              13.7250528
+            ],
+            [
+              100.5633498,
+              13.7250726
+            ],
+            [
+              100.5633269,
+              13.7249242
+            ],
+            [
+              100.5632155,
+              13.7249405
+            ]
+          ]
+        ],
+        "footprintSource": "OSM way/525504895 (building A only; building B not mapped)",
+        "topM": 25.5,
+        "roofDeckM": 22.9,
+        "heightSource": "Not published. 8 storeys; roof deck assumed just under 23 m (Bangkok 8-storey condos are designed to stay below the R19 line), top 25.5 m incl. parapet/roof structures. Confidence L."
+      },
+      "published": {
+        "plotM2": 4236,
+        "plotRaiNganWa": "2-2-59",
+        "gfaM2": null,
+        "storeys": 8,
+        "basements": null,
+        "heightM": null,
+        "units": 316,
+        "roadName": "ถนนม้าศึก / Soi Sukhumvit 22 area (OSM: on Soi Sukhumvit 16, a lane between Soi 16 and Soi 22)",
+        "roadWidthM": null,
+        "approved": "EIA approved 27 Mar 2015",
+        "completed": null,
+        "greenBuilding": null
+      },
+      "sources": [
+        {
+          "figure": "plot, storeys, buildings, units",
+          "value": "มีขนาดพื้นที่โครงการ 2-2-59 ไร่ ... อาคารอยู่อาศัยรวม สูง 8 ชั้น จำนวน 2 อาคาร (อาคาร A และอาคาร B) ... ห้องชุดพักอาศัย รวมทั้งสิ้น 316 ห้อง; located ถนนม้าศึก ซอยสุขุมวิท 22 แขวงคลองเตย เขตคลองเตย",
+          "url": "https://eia.onep.go.th/eia/detail?id=8557",
+          "lang": "TH",
+          "kind": "primary",
+          "confidence": "H",
+          "note": "full EIA report (June 2015), page 1/168 of the mitigation-measures summary (PDF page 32), read as a scan; the EIA approval letter read by the research pass gives 2-2-54 rai in Thai numerals (2-2-59 in Arabic numerals here is taken)"
+        },
+        {
+          "figure": "approval",
+          "value": "EIA approval letter ทส 1009.5/3731, 27 Mar 2015",
+          "url": "https://eia.onep.go.th/services/web//doc/download-eia-approval?id=8557",
+          "lang": "TH",
+          "kind": "primary",
+          "confidence": "H"
+        }
+      ],
+      "variants": [
+        {
+          "label": "lane-private",
+          "why": "The OSM lane way/880002258 (+ way/1580119537) is tagged residential, so it gets an 8 m class default and counts as a public road: the engine makes it a frontage and its height plane (14 m at the building's east corner) binds. It dead-ends at the building and is most likely the project's own access lane. Re-run without it.",
+          "excludeRoads": [
+            "osm-880002258",
+            "osm-1580119537"
+          ]
+        },
+        {
+          "label": "xl-if-gfa-13500",
+          "why": "GFA is not published in the pages read. 316 units at ~30 m² average and ~70% net-to-gross gives ~13,500 m² (estimate, L). At ≥ 10,000 m² the building is extra-large (R20): 6 m all round and R24 apply even though it is 8 storeys. Run without the private lane.",
+          "gfaM2": 13500,
+          "excludeRoads": [
+            "osm-880002258",
+            "osm-1580119537"
+          ]
+        }
+      ],
+      "expected": {
+        "topUnderPlane": false,
+        "footprintInside": false
+      }
+    },
+    {
+      "id": "fynn31",
+      "name": "FYNN Sukhumvit 31",
+      "nameTh": "ฟินน์ สุขุมวิท 31",
+      "developer": "Blacfynn Development Co., Ltd. (บริษัท แบล็คฟินน์ ดิเวลลอปเม้นท์ จำกัด)",
+      "notRun": "Location not found: not in OSM or Nominatim; listing sites with maps (Hipflat, FazWaz, DDproperty) refused automated requests. Address '77 Soi Sukhumvit 31'. Figures-only check (FAR, regime, open space); no outline, road or envelope test.",
+      "plot": {
+        "outline": [],
+        "method": "none (location not found)"
+      },
+      "building": {
+        "footprint": [],
+        "footprintSource": "none",
+        "topM": 0,
+        "roofDeckM": 0,
+        "heightSource": "not published; 8 storeys"
+      },
+      "published": {
+        "plotM2": 1284,
+        "plotRaiNganWa": "0-3-21.0",
+        "gfaM2": 8242.82,
+        "storeys": 8,
+        "basements": 2,
+        "heightM": null,
+        "units": 63,
+        "roadName": "Soi Sukhumvit 31",
+        "roadWidthM": null,
+        "approved": "EIA approved 6 Dec 2016",
+        "completed": "Dec 2019 / Feb 2020 (listings disagree)",
+        "greenBuilding": null
+      },
+      "sources": [
+        {
+          "figure": "gfa, plot, storeys, basements, units, approval",
+          "value": "ขนาดพื้นที่ใช้สอยรวมของโครงการ 8,242.82 ตร.ม.; ที่ดิน 0-3-21.0 ไร่; 1 อาคาร สูง 8 ชั้น ชั้นใต้ดิน 2 ชั้น; 63 ห้อง; letter ทส 1009.5/14970, 6 Dec 2016",
+          "url": "https://eia.onep.go.th/services/web//doc/download-eia-approval?id=7239",
+          "lang": "TH",
+          "kind": "primary",
+          "confidence": "H",
+          "note": "EIA approval letter (scan), page 3; read by the research pass, not re-read by me. Detail page https://eia.onep.go.th/eia/detail?id=7239"
+        },
+        {
+          "figure": "completion",
+          "value": "Dec 2019 (FazWaz) / Feb 2020 (PropertyHub); PropertyHub's overview says 166 units, its table and the EIA say 63",
+          "url": "https://www.fazwaz.com/projects/thailand/bangkok/watthana/khlong-toei-nuea/fynn-sukhumvit-31",
+          "lang": "EN",
+          "kind": "secondary",
+          "confidence": "M"
+        }
+      ],
+      "variants": [],
+      "expected": {}
+    }
+  ]
+}
