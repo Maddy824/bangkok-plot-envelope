@@ -15,7 +15,7 @@ import { detectFrontage, frontageConflict, frontageHints, straightRoadLine, type
 import { buildPlanes, governing, planeRoad } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
-import { designA, designB, designC, designBFloors, designBHint, parkingBalance, frontageRuns, retainDesign, discloseDisabledChecks } from './designs';
+import { designA, designB, designC, recoverDesign, designBTrial, designBHint, frontageRuns, retainDesign, discloseDisabledChecks } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
 import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
@@ -247,9 +247,10 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
   });
 
   const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork, roadForbidden, roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
-  const designs = [designA(dctx), designB(dctx)];
+  const a = designA(dctx);
+  const designs = [a, designB(dctx, !a.feasible)];
   if (!designs[1].feasible) {
-    const alternative = designC(dctx, designs[0]);
+    const alternative = designC(dctx, designs[0]) ?? recoverDesign(dctx, designs);
     if (alternative) designs.push(alternative);
   }
   // Removing a restriction broadens the candidate set, but the bounded
@@ -334,8 +335,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
       const hint = designBHint(designs[1]);
       if (!hint) return null;
       const c2 = { ...dctx, opts: { ...dctx.opts, disabledRules: [...dctx.opts.disabledRules, ...off] } };
-      const floors = designBFloors(c2, hint);
-      return { floors, ...parkingBalance(floors, c2) };
+      return designBTrial(c2, hint);
     },
   });
 

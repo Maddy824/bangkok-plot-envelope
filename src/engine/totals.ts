@@ -35,7 +35,7 @@ export function computeTotals(A: number, def: BuildingTypeDef, opts: { disabledR
   const open = Math.max(osrLand, osLand);
   const osId = def.openSpaceRuleId;
   const zoningOn = ruleEnabled(opts, 'R3');
-  const farSrc = zoningOn ? 'FAR 8 (R3)' : 'a nominal FAR 10 for this scenario (zoning FAR switched off)';
+  const farSrc = zoningOn ? 'FAR 8 (R3)' : 'a nominal base FAR 10 for this scenario (zoning FAR switched off)';
   const bonusTxt = bonus > 0 ? ` with a ${bonus}% bonus (R10)` : '';
   const which = osrLand >= osLand ? `the OSR ${osr}% of floor area (R4–R5) needs ${fmt(osrLand)} m² of open land and binds coverage` : `the ${osPct}% open-space rule (${osId}) needs ${fmt(osLand)} m² and binds coverage`;
   return {
@@ -47,7 +47,7 @@ export function computeTotals(A: number, def: BuildingTypeDef, opts: { disabledR
     openSpacePctOfPlot: osPct,
     coverageMaxAtCapM2: A - open,
     bindingNote: (!zoningOn ? (ruleEnabled(opts,'R26')
-      ? 'R3 is off (not checked). The nominal FAR 10 is a bounded massing search limit, based on the building-law FAR (R26); R26 separately checks gross area for high-rise / extra-large concepts. '
-      : 'R3 and R26 are off (not checked). Nominal FAR 10 is a modelling search limit, not a legal cap: retained to bound the finite massing search and coverage estimate. ') : '') + `The modelled FAR-counted area cap is ${fmt(gfaCap)} m² using ${farSrc}${bonusTxt}. At gross GFA equal to that cap ${which}, so the ground footprint may be at most ${fmt(A - open)} m².`,
+      ? 'R3 is off (not checked). The nominal base FAR 10 is a bounded massing search limit, based on the building-law FAR (R26); R26 separately checks gross area for high-rise / extra-large concepts. '
+      : 'R3 and R26 are off (not checked). Nominal base FAR 10, before any enabled bonus, is a modelling search limit, not a legal cap: retained to bound the finite massing search and coverage estimate. ') : '') + `The modelled FAR-counted area cap is ${fmt(gfaCap)} m² using ${farSrc}${bonusTxt}. At gross GFA equal to that cap ${which}, so the ground footprint may be at most ${fmt(A - open)} m².`,
   };
 }

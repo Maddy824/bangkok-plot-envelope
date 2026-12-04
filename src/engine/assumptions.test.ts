@@ -34,7 +34,7 @@ describe('assumptions list', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('parking in GFA (R13): "if wrong" gives the flats scheme B would gain by re-running its tower with parking excluded', () => {
+  it('parking in GFA (R13): an expanded same-podium trial needing more parking is not a fitting gain', () => {
     // B stops at the FAR cap and the 31 m road's height plane leaves room above, so with parking out of FAR the
     // tower on the same podium gains about its parking floor area in flats (upper plates may be a little smaller)
     const b = B(wide.designs);
@@ -42,12 +42,12 @@ describe('assumptions list', () => {
     const parking = b.floors.filter((f) => f.use === 'parking').reduce((s, f) => s + f.areaM2, 0);
     expect(parking).toBeGreaterThan(500);
     const a = item(wide.assumptions, 'parking-in-gfa')!;
-    const gain = Number(/about ([\d,]+) m² of flats/.exec(a.ifWrong)![1].replace(/,/g, ''));
-    expect(gain).toBeGreaterThan(0.95 * parking);
-    expect(gain).toBeLessThanOrEqual(parking + 10);
+    expect(a.ifWrong).toMatch(/rejected same-mask\/podium trial.*fails R29/);
+    expect(a.ifWrong).toContain('No additional fitting area established');
+    expect(a.ifWrong).not.toMatch(/could add about/);
     expect(a.ifWrong).toMatch(/more parking spaces/);
     expect(a.ruleIds).toContain('R13');
-    expect(a.severity).toBe('high');
+    expect(a.severity).toBe('low');
   });
 
   it('parking in GFA (R13): no gain claimed when scheme B is not capped by FAR', () => {

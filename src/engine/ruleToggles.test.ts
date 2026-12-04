@@ -213,13 +213,18 @@ describe('rule toggles',()=>{
     expect(rulesToPrint(result,false).map(r=>r.id)).toEqual(['R19','R20']);
     expect(result.rules.every(r=>!r.enabled && /not checked/i.test(r.value))).toBe(true);
   });
-  it('preserves complete all-on baseline results',()=>{
-    expect(createHash('sha256').update(JSON.stringify(computeSite(example))).digest('hex')).toBe('768831926d48283cda20bd11e6d474f07c98cb39ea5fa542e7c5aa2b1a355a58');
-    expect(fixtures.map(p=>createHash('sha256').update(JSON.stringify(run(p))).digest('hex'))).toEqual([
-      'e74c3f711175e64d5346178756449b838caf28742c5554335808147ca53ab2f3',
-      '25905eff042d4d1db90fb993b0626117cb683e64275b0129e36cfe3da7889125',
-      '3e3d057ce4c79d30acc5230d547647f033a8247768fb904d6083e2857beba79e',
-      '6acd7a5af09370543efb4fe4c23650ba4a5fb2b3883d54e4f3a68a174ab50f13',
+  it('preserves complete all-on baseline results apart from the corrected parking advice',()=>{
+    // Hashes from the original all-on runs, removing only the separately
+    // tested parking sensitivity assumption whose wording now reflects its checks.
+    const hash=(r:SiteResult)=>createHash('sha256').update(JSON.stringify({
+      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa'),
+    })).digest('hex');
+    expect(hash(computeSite(example))).toBe('e61fec7b0cbd849cca12a6bde4c4b8239d216ada57f08a8de324be35c6b66c1e');
+    expect(fixtures.map(p=>hash(run(p)))).toEqual([
+      '42810646ce8676d8e61e32fc43d04a547f8cd457dfe43500a625dddc4c782585',
+      'a13739fa04a7cc1c33ed452ca9c6eb2c8a010603e43d982f221e5243544d201d',
+      'f94207fd97614131fb2830cb1812a617d657fcfd740def9125c290c7d4fad904',
+      '06faffae1b2180c7622efa95c0edbdb3167cc577c8fe5c077799d54ee9374566',
     ]);
   });
 });

@@ -94,6 +94,8 @@ test('desktop: answer first, keyboard opens a fitting scheme, live values match 
   }
   await page.getByTestId('building-type').getByRole('button', { name: 'Hotel' }).click();
   const hotel = await matchesResult(page);
+  expect(hotel.designs.filter(d=>d.feasible).map(d=>d.id)).toEqual(['C']);
+  await expect(page.getByTestId('summary-scheme-C')).toContainText('64 rooms');
   for (const d of hotel.designs.filter(d => d.feasible)) await expect(page.getByTestId('summary-scheme-' + d.id)).toContainText('rooms');
   await page.getByTestId('rule-toggle-R3').click();
   await page.getByTestId('rule-toggle-R26').click();

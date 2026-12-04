@@ -291,6 +291,7 @@ export interface WidthSample {
   bestGfaM2: number;
   bestFar: number;
   towerAllowed: boolean; // nonempty high-rise design with no fails and verified road/setback checks
+  towerCounterfactual?: boolean; // passes enabled checks, but a road/setback check is switched off
   lowriseGfaM2: number; // design A
   highriseGfaM2: number; // confirmed tower, else fitting high-rise study (or fitting B below threshold)
 }

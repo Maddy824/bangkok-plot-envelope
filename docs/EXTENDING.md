@@ -12,7 +12,7 @@ The engine (`src/engine`) is driven by one data file, `src/engine/rules.ts`. Law
    - a pass/fail check on a scheme: `checksFor` in `designs.ts`. Guard it with `ruleEnabled(opts, 'R37')` so the user can switch it off.
 4. **Rule list**: give it a value string in `ruleEvals` (`index.ts`); unlisted rules show an empty value.
 5. **What limits this plot**: if switching it off can release floor area, add the id to `candidates` in `limits.ts` and a plain-English name to `PLAIN`.
-6. **If it rests on a guess**, add an item in `buildAssumptions` (`assumptions.ts`) with a concrete `ifWrong` for the plot. Keep it to arithmetic on the result; a re-run must reuse cached work (see `designBFloors`). The 40 ms local / 200 ms CI perf test in `index.test.ts` guards this.
+6. **If it rests on a guess**, add an item in `buildAssumptions` (`assumptions.ts`) with a concrete `ifWrong` for the plot. Keep it to arithmetic on the result; a re-run must reuse cached work and check the resulting candidate before claiming fitting area (see `designBTrial`). The 40 ms local / 200 ms CI perf test in `index.test.ts` guards this.
 7. **Tests**: one test per behaviour, with hand-derived numbers (see `index.test.ts`, `buildingTypes.test.ts`).
 
 ## Add a building type
