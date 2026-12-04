@@ -44,7 +44,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit 3469487, 499 unit tests in 44 files and the production build pass; all 61 browser tests in 9 files passed on this machine at 02:27 IST, 5 Dec 2026.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit 5344d9b, 526 unit tests in 47 files and the production build pass; all 66 browser tests in 10 files passed on this machine at 04:25 IST, 5 Dec 2026.
 
 ## Sources and implementation
 
@@ -68,15 +68,15 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 ## Performance
 
-Latest live production measurements, 5 Dec 2026, 02:37–02:39 IST, commit 3469487. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
+Latest live production measurements, 5 Dec 2026, 04:29–04:31 IST, commit 5344d9b. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
 
 | Run | GPU | First map (ms) | First envelope (ms) | Orbit p95 (ms) | Huge plot: longest observed long task (ms) | Huge plot frames (~1.8 s) |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | Apple M4 Max | 1,117 | 398 | 16.7 | 66 | 66 |
-| 2 | Apple M4 Max | 1,740 | 480 | 16.7 | 61 | 64 |
-| 3 | Apple M4 Max | 1,508 | 446 | 16.7 | 74 | 61 |
-| 1 | SwiftShader | 2,603 | 660 | 33.4 | 73 | 52 |
-| 2 | SwiftShader | 1,970 | 671 | 50 | none recorded | 53 |
-| 3 | SwiftShader | 2,771 | 497 | 33.5 | 53 | 43 |
+| 1 | Apple M4 Max | 1,078 | 425 | 16.7 | none recorded | 74 |
+| 2 | Apple M4 Max | 1,731 | 448 | 16.7 | none recorded | 71 |
+| 3 | Apple M4 Max | 1,111 | 438 | 16.7 | none recorded | 72 |
+| 1 | SwiftShader | 2,624 | 553 | 33.4 | none recorded | 53 |
+| 2 | SwiftShader | 1,996 | 568 | 33.4 | 53 | 55 |
+| 3 | SwiftShader | 2,284 | 636 | 33.4 | none recorded | 55 |
 
-SwiftShader orbit averaged 36.1, 30.9 and 30 fps respectively; real GPU hit the 60 Hz display cap. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record tasks above 50 ms in five of six runs (maximum 74 ms), below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
+SwiftShader orbit averaged 34.8, 36 and 33.9 fps respectively; real GPU hit the 60 Hz display cap. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a task above 50 ms in one of six runs (53 ms), below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
