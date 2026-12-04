@@ -119,6 +119,18 @@ function tierLevels(regime: Regime, cap: number, opts: SetbackOpts): number[] {
   return [...lv].filter((z) => z < cap).sort((a, b) => a - b).concat([cap]);
 }
 
+/** Reverse a planar face if needed so its right-hand-rule (Newell) normal agrees with `hint` (outward). */
+export function orientFace(points: XYZ[], hint: XYZ): XYZ[] {
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  return nx * hint[0] + ny * hint[1] + nz * hint[2] < 0 ? [...points].reverse() : points;
+}
+
 export function displayCapHighrise(ctx: EnvContext, F0: Ring[][]): number {
   const floorM = ctx.floorM ?? ASSUMPTIONS.residentialFloorM;
   const nF = Math.max(1, Math.ceil(ctx.gfaCap / ASSUMPTIONS.minTowerPlateM2));
@@ -239,7 +251,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   for (const cell of cells) {
     volume += integrateLin(cell.polys, cell.f);
     for (const poly of cell.polys) {
-      for (const tri of triangulate(poly, (p) => linAt(cell.f, p))) faces.push({ points: tri, kind: cell.kind, ruleId: cell.ruleId });
+      for (const tri of triangulate(poly, (p) => linAt(cell.f, p))) faces.push({ points: orientFace(tri, [0, 0, 1]), kind: cell.kind, ruleId: cell.ruleId });
       for (const r of poly) {
         for (let i = 0; i < r.length; i++) {
           const a = r[i];
@@ -298,7 +310,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
               const q = pts[(j + 1) % pts.length];
               return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 1e-9;
             });
-            if (dedup.length >= 3) faces.push({ points: dedup, kind: 'wall', ruleId: nbP < 1e-9 && nbQ < 1e-9 ? wallRule(P2, Q2, Math.max(ownP, ownQ)) : stepRule(Math.min(nbP, nbQ)) });
+            if (dedup.length >= 3) faces.push({ points: orientFace(dedup, [out[0], out[1], 0]), kind: 'wall', ruleId: nbP < 1e-9 && nbQ < 1e-9 ? wallRule(P2, Q2, Math.max(ownP, ownQ)) : stepRule(Math.min(nbP, nbQ)) });
           }
         }
       }
@@ -306,7 +318,7 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   }
   // base
   for (const poly of footprints[0] ?? []) {
-    for (const tri of triangulate(poly, () => 0)) faces.push({ points: tri, kind: 'roof', ruleId: null, isBase: true } as Face);
+    for (const tri of triangulate(poly, () => 0)) faces.push({ points: orientFace(tri, [0, 0, -1]), kind: 'roof', ruleId: null, isBase: true } as Face);
   }
 
   const empty = !footprints[0]?.length || volume < 1;
