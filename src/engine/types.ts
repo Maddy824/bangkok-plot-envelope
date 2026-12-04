@@ -30,6 +30,16 @@ export interface SiteOptions {
   blankWallEdges: number[];
   /** Distance (m) from the plot to the nearest mass-transit platform, if known. */
   stationDistanceM: number | null;
+  /** v3: residential unit mix; parking follows it (R29: 1 space per unit >= 60 m2, else 1 per 120 m2 GFA).
+   *  Omitted = ASSUMPTIONS default. Shares should sum to 100. */
+  unitMix?: UnitMixEntry[];
+}
+
+/** v3 */
+export interface UnitMixEntry {
+  label: string; // e.g. '1-bed'
+  sizeM2: number; // net saleable area per unit
+  sharePct: number; // share of units, 0..100
 }
 
 export interface SiteInput {
@@ -170,6 +180,19 @@ export interface SiteResult {
   totals: Totals | null;
   envelopes: { lowrise: Envelope; highrise: Envelope } | null;
   designs: Design[];
+  /** v3: every assumption this result depends on, with what changes if it is wrong. */
+  assumptions?: AssumptionItem[];
+}
+
+/** v3 */
+export interface AssumptionItem {
+  id: string; // stable, e.g. 'road-width-source'
+  label: string; // short name
+  value: string; // what we assumed here, for this plot
+  basis: string; // why / source (rule id or data source)
+  ifWrong: string; // what changes if it is wrong, concretely
+  ruleIds: string[]; // rules affected
+  severity: 'high' | 'medium' | 'low'; // how much the answer can move
 }
 
 // ---------------------------------------------------------------------------
