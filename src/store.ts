@@ -10,7 +10,7 @@ import type { SiteData } from './data/load';
 import type { Derived, RoadRow, StudyInputs } from './data/derive';
 export type { RoadRow } from './data/derive';
 export type Regime = 'lowrise' | 'highrise';
-export type DesignId = 'A' | 'B';
+export type DesignId = 'A' | 'B' | 'C';
 
 export interface AppState {
   data: SiteData | null;
@@ -109,7 +109,9 @@ export const useApp = create<AppState>((set, get) => {
       ({ value, ms }) => {
         if (v <= get().resultVersion) return;
         const result = import.meta.env.DEV && devMock && value.result.issues.some(i => i.code === 'engine-pending') ? devMock(value.input) : value.result;
-        set({ ...value, result, computeMs: ms, resultVersion: v });
+        const selected = get().design;
+        const design = result.designs.length && !result.designs.some(d=>d.id===selected) ? 'A' : selected;
+        set({ ...value, result, design, ...(design !== selected ? {regime:'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
       },
       (err) => {
         if (err instanceof Superseded || v <= get().resultVersion) return;

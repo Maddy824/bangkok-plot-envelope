@@ -60,7 +60,7 @@ export function checkCounts(d: Design): Record<CheckStatus, number> {
 /** Rules that bear on this plot, plus any the user switched off (so the sheet says so). */
 export function rulesToPrint(result: SiteResult, noWaterData: boolean): RuleEval[] {
   return result.rules
-    .map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not handled: no waterway data here', applies: false } : r))
+    .map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not checked: no waterway data here', applies: true } : r))
     .filter((r) => r.applies || !r.enabled);
 }
 
@@ -79,7 +79,7 @@ export const USE_LABEL: Record<FloorUse, string> = {
 };
 
 /** Largest-remainder rounding keeps integer group areas reconciled with headline GFA. */
-export function roundedGroupAreas(groups: FloorGroup[]): number[] {
+export function roundedGroupAreas(groups: { total: number }[]): number[] {
   const values = groups.map(g => Math.floor(g.total));
   const target = Math.round(groups.reduce((s,g) => s + g.total, 0));
   const ranked = groups.map((g,i) => ({ i, fraction: g.total - values[i] })).sort((a,b) => b.fraction - a.fraction || a.i - b.i);

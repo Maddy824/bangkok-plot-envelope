@@ -31,6 +31,7 @@ export interface Derived {
   hiddenBuildings: number[];
   nearCount: NearCount | null;
   water: NearWaterways;
+  waterKnown?: boolean;
 }
 
 export interface StudyInputs {
@@ -61,6 +62,7 @@ export function deriveSite(plot: LngLat[] | null, data: SiteData | null): Derive
     hiddenBuildings: buildingsOnPlot(plot, data.buildings),
     nearCount: nearCount(plot, data.buildings),
     water: nearWaterways(plot, data.waterways),
+    waterKnown: !!data.waterways,
   };
 }
 
@@ -96,7 +98,7 @@ export function buildInput(s: StudyInputs, rows: RoadRow[], site: Derived): Site
       stationDistanceM: site.station ? site.station.distM : null,
       ...(s.unitMix ? { unitMix: s.unitMix } : {}),
     },
-    waterways: site.water.inputs,
+    waterways: site.waterKnown ? site.water.inputs : undefined,
     zoneOverlaps: site.zoneShares.map((z) => ({ code: z.code, sharePct: z.sharePct })),
   };
 }

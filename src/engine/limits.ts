@@ -38,13 +38,13 @@ function candidates(input: SiteInput, base: SiteResult): string[] {
   if (!def) return [];
   const ids = ['R3', 'R5', def.openSpaceRuleId, 'R14', 'R17', 'R21', 'R23', 'R24', def.parking.ruleId];
   if (base.rules.find((r) => r.id === 'R18')?.applies) ids.push('R18');
-  if (base.rules.find((r) => r.id === 'R27')?.applies) ids.push('R27');
+  if (base.rules.find((r) => r.id === 'R27')?.applies && input.waterways?.length) ids.push('R27');
   return ids.filter((id) => !input.options.disabledRules.includes(id));
 }
 
 export function computeLimits(input: SiteInput): LimitsResult {
   const t0 = performance.now();
-  const base = computeSite(input);
+  const base = computeSite(input, false);
   if (!base.ok || !base.envelopes) return { baselineBestGfaM2: 0, rows: [], computeMs: performance.now() - t0 };
   const b = bestDesign(base.designs, 'farAreaM2');
   const baseArea = b.design?.farAreaM2 ?? 0;
@@ -55,7 +55,7 @@ export function computeLimits(input: SiteInput): LimitsResult {
 
   const rows: LimitRow[] = candidates(input, base).map((id) => {
     const rule = RULES[id as keyof typeof RULES];
-    const off = computeSite({ ...input, options: { ...input.options, disabledRules: [...input.options.disabledRules, id] } });
+    const off = computeSite({ ...input, options: { ...input.options, disabledRules: [...input.options.disabledRules, id] } }, false);
     const ob = off.ok ? bestDesign(off.designs, 'farAreaM2') : { design: null, feasible: false };
     const offArea = ob.design?.farAreaM2 ?? 0;
     const gain = Math.max(0, offArea - baseArea);

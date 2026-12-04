@@ -67,6 +67,13 @@ test('desktop: first screen, plot to volume, limits, schemes and type switch', a
 
   await expect(page.getByTestId('design-tab-A')).toBeVisible();
   await expect(page.getByTestId('design-tab-B')).toBeVisible();
+  await expect(page.getByTestId('design-tab-C')).toBeVisible();
+  expect(result!.designs.filter(d=>d.feasible).map(d=>d.id)).toEqual(['A','C']);
+  const conditional = page.getByTestId('conditional-tower');
+  await expect(conditional).toContainText('What a 10 m road would allow');
+  await expect(conditional).toContainText('Recomputed with Soi Phrom Chit at 10 m ROW');
+  await expect(conditional.getByTestId('scheme-B')).toContainText('Does not fit as drawn');
+  await expect(conditional.getByTestId('scheme-C')).toHaveCount(0);
   expect(await page.getByTestId('check-row').count()).toBeGreaterThan(3);
   // Roof deck and top are reported separately, each with what it is tested against.
   await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('Roof deck');
@@ -77,6 +84,16 @@ test('desktop: first screen, plot to volume, limits, schemes and type switch', a
   // The floor table total equals the scheme's GFA.
   const gfa = result!.designs[0].gfaM2;
   await expect(page.getByTestId('gfa-total')).toContainText(Math.round(gfa).toLocaleString('en-US'));
+  const floorSum = async () => (await page.getByTestId('floor-table').locator('tbody tr td:last-child').allTextContents()).reduce((n,v)=>n+Number(v.replace(/[^0-9]/g,'')),0);
+  expect(await floorSum()).toBe(Math.round(gfa));
+  await page.getByTestId('design-tab-C').click();
+  await expect(page.getByTestId('gfa-total')).toContainText(Math.round(result!.designs.find(d=>d.id==='C')!.gfaM2).toLocaleString('en-US'));
+  expect(await floorSum()).toBe(Math.round(result!.designs.find(d=>d.id==='C')!.gfaM2));
+  await expect(page.getByTestId('check-row').filter({hasText:'(R27)'})).toBeVisible();
+  await expect(page.getByTestId('check-row').filter({hasText:'(R30)'})).toContainText('Not checked');
+  await expect(page.locator('#rule-R3')).toContainText('Gold volume unchanged');
+  await expect(page.locator('#rule-R3 a')).toHaveAttribute('href','https://download.asa.or.th/03media/04law/cpa/mr56-bma.pdf');
+  await page.getByTestId('design-tab-A').click();
 
   await page.screenshot({ path: 'docs/screens/desktop-overview.png' });
 
@@ -140,6 +157,9 @@ test('exact road width and conditional setbacks are visible, and FAR labels foll
   await width.blur();
   await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.designs[1]?.checks.some(c => c.ruleId === 'R23' && c.status === 'warn'));
   await expect(r24).toHaveAttribute('data-status', 'pass');
+  await expect(page.getByTestId('conditional-tower')).toHaveCount(0);
+  await expect(page.getByTestId('scheme-C')).toHaveCount(0);
+  await expect(page.getByTestId('check-row').filter({hasText:'Fire stairs (not checked)'})).toContainText('Not checked');
   for (const rule of ['R23', 'R25']) {
     const row = page.getByTestId('check-row').filter({ hasText: '(' + rule + ')' });
     await expect(row).toHaveAttribute('data-status', 'warn');

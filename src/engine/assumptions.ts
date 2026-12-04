@@ -5,7 +5,7 @@ import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
 import { MASSING } from './massing';
 import { multiArea } from './clip';
-import { averageUnitM2, mixText } from './buildingType';
+import { averageUnitM2, mixText, requiredParking } from './buildingType';
 import type { LocalWaterway } from './waterway';
 
 export interface AssumptionInput {
@@ -13,7 +13,7 @@ export interface AssumptionInput {
   def: BuildingTypeDef;
   A: number;
   totals: Totals;
-  edges: { roadId: string | null; widthM: number | null; lengthM: number }[];
+  edges: { roadId: string | null; widthM: number | null; lengthM: number; frontageSpans?: import('./types').FrontageSpan[] }[];
   designs: Design[];
   lowrise: Envelope;
   nearWater: LocalWaterway[];
@@ -38,11 +38,15 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
 
   // --- road widths, one per frontage road
   const front = new Map<string, number>();
-  for (const e of c.edges) if (e.roadId) front.set(e.roadId, Math.max(front.get(e.roadId) ?? 0, e.lengthM));
+  for (const e of c.edges) {
+    if (e.frontageSpans?.length) for (const s of e.frontageSpans) front.set(s.roadId,Math.max(front.get(s.roadId)??0,s.toM-s.fromM));
+    else if (e.roadId) front.set(e.roadId, Math.max(front.get(e.roadId) ?? 0, e.lengthM));
+  }
+  const frontageWidth = (id:string) => c.edges.flatMap(e=>e.frontageSpans??[]).find(s=>s.roadId===id)?.widthM ?? c.edges.find(e=>e.roadId===id)?.widthM ?? 0;
   for (const [roadId, frontM] of front) {
     const r = c.input.roads.find((x) => x.id === roadId);
     if (!r) continue;
-    const w = c.edges.find((e) => e.roadId === roadId)!.widthM ?? r.widthM;
+    const w = frontageWidth(roadId) || r.widthM;
     const [lo, hi] = plausibleRange(w, r.widthSource, r.osmClass);
     const src = r.widthSource === 'bma' ? 'from the BMA road register' : r.widthSource === 'user' ? 'entered by the user' : `a default for an OSM '${r.osmClass ?? 'road'}' road, not measured`;
     const flips: string[] = [];
@@ -55,7 +59,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       if ((w < r14.narrowW && hi >= r14.narrowW) || (w >= r14.narrowW && lo < r14.narrowW)) flips.push(`at ${fmt(r14.narrowW, 1)} m the road setback for buildings over 2 storeys or 8 m switches between ${r14.narrowFromCentreM} m from the centreline and W/10 from the road boundary (R14)`);
       if ((w <= r14.wideW && hi > r14.wideW) || (w > r14.wideW && lo <= r14.wideW)) flips.push(`above ${fmt(r14.wideW, 1)} m the road setback for buildings over 2 storeys or 8 m changes to ${r14.wideFromBoundaryM} m (R14)`);
     }
-    const plane = on('R17') ? ` Each metre of width moves the height plane by ${RULES.R17.params.slope} m (R17).` : '';
+    const plane = on('R17') ? ` With the centreline fixed, each metre of width moves its height plane by about ${RULES.R17.params.slope / 2} m (R17).` : '';
     out.push({
       id: `road-width:${roadId}`,
       label: `Width of ${r.name || roadId}`,
@@ -71,7 +75,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
 
   // --- right-of-way vs carriageway (R34)
   {
-    const widths = [...front.keys()].map((id) => c.edges.find((e) => e.roadId === id)!.widthM ?? 0);
+    const widths = [...front.keys()].map(frontageWidth);
     const W = Math.max(0, ...widths);
     const Wc = Math.max(0, W - 3);
     const lost = on('R24') && W >= towerNeed && Wc < towerNeed;
@@ -91,7 +95,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     const pB = area(B, 'parking'), pA = area(A, 'parking');
     let ifWrong: string;
     let severity: AssumptionItem['severity'] = 'low';
-    if (!on('R13')) ifWrong = 'R13 is switched off here, so parking floors are already left out of the FAR test; if they count (our conservative reading), scheme B loses that floor area again.';
+    if (!on('R13')) ifWrong = 'R13 is switched off here, so parking floors are already left out of the FAR test; if they count (our conservative reading), the same parking area consumes zoning FAR allowance again. Gross GFA always includes it.';
     else if (pB <= 0) ifWrong = `Scheme B has no parking floors, so excluding parking from FAR would not change it${pA > 0 ? `; scheme A has ${about(pA)} m² of parking but is limited by ${A.binding?.label ?? 'other rules'}, not by FAR` : ''}.`;
     else if (B.binding?.ruleId !== 'R3') ifWrong = `Scheme B is limited by ${B.binding?.label ?? 'other rules'} (${B.binding?.ruleId ?? '–'}), not by the FAR cap, so leaving its ${about(pB)} m² of parking out of FAR would not add floor area.`;
     else {
@@ -106,7 +110,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     }
     out.push({
       id: 'parking-in-gfa',
-      label: 'Parking counts in floor area',
+      label: 'Parking counted toward FAR',
       value: `Parking floors ${on('R13') ? 'count in GFA and FAR' : 'are included in GFA but excluded from FAR (R13 off)'}: scheme A ${about(pA)} m², scheme B ${about(pB)} m² of parking floors`,
       basis: 'R13: CP56 ข้อ 54 วรรคสอง exempts only extra public parking, implying normal parking counts (M); DECISIONS Q9',
       ifWrong,
@@ -135,13 +139,13 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     const big = B.unitBreakdown?.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((s, e) => s + e.count, 0) ?? 0;
     const byArea = Math.ceil(B.gfaM2 / RULES.R29.params.m2PerSpace);
     const all60 = Math.floor((area(B, c.def.floorUse) * c.def.netToGross) / RULES.R29.params.unitMinM2);
-    const need60 = Math.max(all60, byArea);
+    const need60 = requiredParking(c.def, { gfaM2: B.gfaM2, units: all60, bigUnits: all60 }, c.input.options);
     out.push({
       id: 'unit-mix',
       label: 'Unit mix',
       value: `${c.mix.isDefault ? 'Default mix (assumption)' : 'Mix as entered'}: ${mixText(c.mix.mix)}; average ${fmt(avg, 1)} m², ${fmt(c.def.netToGross * 100)}% net of gross; scheme B ${B.units} units, ${big} of them ≥ ${RULES.R29.params.unitMinM2} m²`,
-      basis: 'Design assumption (ASSUMPTIONS.unitMix); R29 needs 1 space per unit ≥ 60 m², or ⌈GFA ÷ 120⌉, whichever is more (MR7 ข้อ 3(1)(ค), (ซ); BMA44 ข้อ 84)',
-      ifWrong: `Scheme B needs ⌈GFA ÷ 120⌉ = ${byArea} spaces until more than ${byArea} units are ≥ 60 m² (now ${big}, ${fmt(bigShare * 100)}% of the mix). If every unit were 60 m², it would have ${all60} units and need ${need60} spaces (${need60 > B.parkingRequired ? `+${need60 - B.parkingRequired}, about ${about((need60 - B.parkingRequired) * ASSUMPTIONS.parkingM2PerSpace)} m² more parking counted in GFA` : 'no more than now'}).`,
+      basis: 'Design assumption (ASSUMPTIONS.unitMix); above 2,000 m² GFA R29 needs 1 space per unit ≥ 60 m², or ⌈GFA ÷ 120⌉, whichever is more (MR7 ข้อ 3(1)(ค), (ซ); BMA44 ข้อ 84)',
+      ifWrong: !on('R29') ? 'R29 is switched off; the model requires 0 spaces regardless of mix.' : B.gfaM2 <= RULES.R29.params.appliesAboveM2 ? 'Scheme B is exempt from R29 (≤ 2,000 m² GFA): 0 spaces required regardless of unit mix at this floor area.' : `Scheme B needs ⌈GFA ÷ 120⌉ = ${byArea} spaces until more than ${byArea} units are ≥ 60 m² (now ${big}, ${fmt(bigShare * 100)}% of the mix). If every unit were 60 m², it would have ${all60} units and need ${need60} spaces (${need60 > B.parkingRequired ? `+${need60 - B.parkingRequired}, about ${about((need60 - B.parkingRequired) * ASSUMPTIONS.parkingM2PerSpace)} m² more parking counted in GFA` : 'no more than now'}).`,
       ruleIds: ['R29', 'R31', 'R13'],
       severity: need60 > B.parkingRequired ? 'medium' : 'low',
     });
@@ -229,7 +233,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       basis: 'R33 (L): ONEP list of notifications in force; commonly quoted ≥ 80 units / rooms or ≥ 4,000 m²',
       ifWrong: over.length
         ? `If the commonly quoted threshold (≥ ${p.units} ${c.def.unitNoun} or ≥ ${fmt(p.gfaM2)} m²) is right, ${over.map((d) => `scheme ${d.id} (${d.units} ${c.def.unitNoun}, ${fmt(d.gfaM2)} m²)`).join(' and ')} ${over.length > 1 ? 'need' : 'needs'} an approved EIA before a building permit, which typically adds months.`
-        : `Both schemes are under the commonly quoted threshold (≥ ${p.units} ${c.def.unitNoun} or ≥ ${fmt(p.gfaM2)} m²); a lower real threshold would add an EIA.`,
+        : `All modelled schemes are under the commonly quoted threshold (≥ ${p.units} ${c.def.unitNoun} or ≥ ${fmt(p.gfaM2)} m²); a lower real threshold would add an EIA.`,
       ruleIds: ['R33'],
       severity: over.length ? 'medium' : 'low',
     });

@@ -67,6 +67,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5999,
+          "far": 1.46,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
@@ -152,6 +160,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5999,
+          "far": 1.46,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
@@ -232,6 +248,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5999,
+          "far": 1.46,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
@@ -291,7 +315,7 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9875,
+          "gfaM2": 9874,
           "far": 3.06,
           "fails": [],
           "roadChecks": {}
@@ -309,11 +333,19 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5998,
+          "far": 1.86,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9875,
+        "gfaM2": 9874,
         "far": 3.06
       },
       "fits": false,
@@ -443,7 +475,7 @@
         {
           "id": "A",
           "feasible": true,
-          "gfaM2": 9875,
+          "gfaM2": 9874,
           "far": 3.06,
           "fails": [],
           "roadChecks": {}
@@ -461,11 +493,19 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5998,
+          "far": 1.86,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
         "id": "A",
-        "gfaM2": 9875,
+        "gfaM2": 9874,
         "far": 3.06
       },
       "fits": false,
@@ -693,6 +733,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5983,
+          "far": 1.34,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
@@ -771,6 +819,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5922,
+          "far": 1.33,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {
@@ -849,6 +905,14 @@
             "R23": "warn",
             "R25": "warn"
           }
+        },
+        {
+          "id": "C",
+          "feasible": true,
+          "gfaM2": 5922,
+          "far": 1.33,
+          "fails": [],
+          "roadChecks": {}
         }
       ],
       "bestScheme": {

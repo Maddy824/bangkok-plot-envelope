@@ -5,15 +5,16 @@ import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, FrontageSpan, R
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
-import { edgeDistances, type Regime } from './setbacks';
+import { edgeDistances, roadSetbackStretches, stretchStrip, type Regime } from './setbacks';
 import { candidateAngles, largestRect } from './rect';
 import { distToSegment } from './polygon';
-import { multiToPaths, multiArea } from './clip';
+import { multiToPaths, multiArea, toPath } from './clip';
 import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
 import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
 import { pieceAt, planeHeight, type Governance } from './heightPlane';
 import { connectingRoad } from './roadNetwork';
+import { type WaterAnalysis, waterRuleText } from './waterway';
 import { formatRoadWidth } from './roadWidth';
 
 export function regimeOf(roofDeckM: number, gfaM2: number): Regime {
@@ -25,6 +26,8 @@ export interface DesignContext {
   roads: RoadInput[];
   roadNetwork: RoadNetwork;
   roadOverlap: boolean;
+  waterKnown?: boolean;
+  water?: WaterAnalysis;
   ring: Ring;
   edges: (EdgeInfo & { widthM: number | null })[];
   totals: Totals;
@@ -71,7 +74,7 @@ export function farArea(floors: Floor[], opts: { disabledRules: string[] }): num
 
 const spacesOn = (f: Floor) => (f.use === 'parking' ? Math.floor(f.areaM2 / ASSUMPTIONS.parkingM2PerSpace) : f.use === 'lobby' ? Math.floor(Math.max(0, f.areaM2 - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace) : 0);
 
-function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext, summary: string): Design {
+function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignContext, summary: string): Design {
   const gfa = floors.reduce((s, f) => s + f.areaM2, 0);
   const footprint = floors.length ? floors[0].areaM2 : 0;
   const top = floors[floors.length - 1];
@@ -108,7 +111,7 @@ function finish(id: 'A' | 'B', name: string, floors: Floor[], ctx: DesignContext
   if (u.byEntry.length) d.unitBreakdown = u.byEntry;
   d.farShareOfCap = d.far / ctx.totals.farCap;
   const frontage = id === 'B' ? r24Check(ctx.edges, ctx.roads, ctx.roadNetwork, gfa, ctx.opts) : null;
-  d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, id === 'A' ? 'lowrise' : 'highrise', ctx, plane)];
+  d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, id === 'B' ? 'highrise' : 'lowrise', ctx, plane)];
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
 }
@@ -345,6 +348,38 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   const { d, why } = pick(done.filter((c) => c.floors!.length).map(build), ms.length);
   if (why) d.summary += ` Best variant shown; ${why}.`;
   return d;
+}
+
+/** A second, garden-oriented low-rise: give up part of the ground plate and
+ * one storey to create a larger contiguous open area. Reuse A's checked nested
+ * plates instead of repeating the full mask search; recalculate units, parking
+ * and every check for this new geometry. */
+export function designC(ctx: DesignContext, a: Design): Design | null {
+  if (!a.feasible || !a.floors.length || a.isHighRise) return null;
+  const dir = inwardNormal(ctx);
+  const ground = multiToPaths(a.floors[0].polygons);
+  const n = a.floors.length > 3 ? a.floors.length - 1 : a.floors.length;
+  let best: Design | null = null;
+  for (const fromLow of [true,false]) {
+    const keep = trimToArea(ctx.ring,ground,dir,a.footprintM2 * 0.7,fromLow);
+    const floors: Floor[] = [];
+    for (const f of a.floors.slice(0,n)) {
+      const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
+      const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
+      if (next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
+      floors.push(next);
+    }
+    if (!floors.length || (a.units > 0 && floors.length < 2)) continue;
+    assignParking(floors,ctx,1);
+    const d = finish('C','Garden low-rise',floors,ctx,'');
+    if (!d.feasible || (a.units > 0 && d.units === 0)) continue;
+    d.variant = `Smaller block at the ${fromLow ? 'back' : 'front'}, with a larger open garden`;
+    d.variantsTried = 2;
+    d.binding = {ruleId:'ASSUMPTION',label:'Garden and lower massing',detail:'Voluntarily reserves about 30% of A’s footprint for additional open land, with one fewer storey where possible.'};
+    d.summary = `${d.floors.length} storeys; ${d.variant.toLowerCase()}; ${fmt(d.openLandM2-a.openLandM2)} m² more open land than A, ${planeSummary(d)}. Parking and floor area checked for this alternative.`;
+    if (!best || useArea(d.floors,ctx) > useArea(best.floors,ctx)) best = d;
+  }
+  return best;
 }
 
 /** Which mask and podium height won design B; lets a re-run (assumptions, R13) search only around it. */
@@ -700,6 +735,37 @@ function planeMargin(floors: Floor[], ctx: DesignContext): { margin: number; at:
   return { margin, at, lim, ruleId: (worst && pieceAt(ctx.gov, worst)?.ruleId) || 'R17' };
 }
 
+// A 6 m carriageway needs a centre path at least 3 m from plot sides.
+// Inset components disconnected from a frontage cannot prove fire access to a
+// building in them. This is a conservative plan-width check, not a swept-path design.
+const FIRE_ACCESS = new WeakMap<DesignContext, { hasAccess: boolean; unreachable: Paths[] }>();
+function fireAccess(d: Design, ctx: DesignContext): boolean {
+  let access = FIRE_ACCESS.get(ctx);
+  if (!access) {
+    const radius = RULES.R25.params.laneM / 2;
+    const components = pathsToMulti(offsetPaths([toPath(ctx.ring)],-radius));
+    const roadSegments = ctx.edges.flatMap((e,i) => {
+      if (!e.roadId) return [];
+      const a = ctx.ring[i], b = ctx.ring[(i+1)%ctx.ring.length];
+      const u: XY = [(b[0]-a[0])/e.lengthM,(b[1]-a[1])/e.lengthM];
+      return (e.frontageSpans?.length ? e.frontageSpans : [{fromM:0,toM:e.lengthM}]).map(s => [[a[0]+s.fromM*u[0],a[1]+s.fromM*u[1]],[a[0]+s.toM*u[0],a[1]+s.toM*u[1]]] as [XY,XY]);
+    });
+    const unreachable = components.filter(poly => !(
+      poly[0].some(p => roadSegments.some(([a,b]) => distToSegment(p,a,b) <= radius + 0.01))
+      || roadSegments.some(([a,b]) => poly[0].some((p,i)=> {
+        const q = poly[0][(i+1)%poly[0].length];
+        return Math.min(distToSegment(a,p,q),distToSegment(b,p,q)) <= radius + 0.01;
+      }))
+    )).map(poly=>multiToPaths([poly]));
+    access = {hasAccess: components.length > unreachable.length, unreachable};
+    FIRE_ACCESS.set(ctx,access);
+  }
+  if (!access.hasAccess) return false;
+  if (!access.unreachable.length) return true;
+  const ground = multiToPaths(d.floors[0].polygons);
+  return access.unreachable.every(p=>pathsArea(inter(ground,p)) < 1e-6);
+}
+
 function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnType<typeof planeMargin>): Check[] {
   const { opts, totals, A } = ctx;
   const on = (id: string) => ruleEnabled(opts, id);
@@ -731,19 +797,28 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   const r23On = regime === 'highrise' && on('R23');
   const withoutR23 = { ...opts, disabledRules: [...opts.disabledRules, 'R23'] };
   const r23Only = { ...opts, disabledRules: [...opts.disabledRules, 'R14', 'R21', 'R22'] };
+  const roadStretches = ctx.edges.map(e=>roadSetbackStretches(e,tallBuilding));
+  const variable = roadStretches.map(ss => ss.length > 1 && ss.some(s=>s.requiredM !== ss[0].requiredM));
+  let maxStretch = 0, stretchIntrusion = false;
+  const stretchZones = roadStretches.flatMap((ss,i) => variable[i] ? ss.flatMap(s => {
+    maxStretch = Math.max(maxStretch,s.requiredM);
+    return s.requiredM > 0.001 ? [toPath(stretchStrip(ctx.ring,i,s.fromM,s.toM,s.requiredM - 0.001))] : [];
+  }) : []);
   const r23Distances = r23On ? edgeDistances(ctx.edges, regime, 0, r23Only, tallBuilding) : [];
   for (const f of d.floors) {
     const zEff = regime === 'lowrise' && f.index >= RULES.R21.params.lowFloors ? Math.max(f.zTop, RULES.R21.params.lowM + 1e-6) : f.zTop;
     const dist = edgeDistances(ctx.edges, regime, zEff, withoutR23, tallBuilding);
+    if (on('R14') && stretchZones.length && pathsArea(inter(multiToPaths(f.polygons),stretchZones)) > 1e-6) stretchIntrusion = true;
     for (const poly of f.polygons) for (const p of poly[0]) for (let i = 0; i < n; i++) {
       const distance = distToSegment(p, ctx.ring[i], ctx.ring[(i + 1) % n]);
       const s = distance - dist[i];
-      if (ctx.edges[i].roadId) { if (s < worstRoad) { worstRoad = s; reqRoad = dist[i]; } }
+      if (ctx.edges[i].roadId) { if (!variable[i] && s < worstRoad) { worstRoad = s; reqRoad = dist[i]; } }
       else if (s < worstSide) { worstSide = s; reqSide = dist[i]; }
       if (r23On) worstR23 = Math.min(worstR23, distance - r23Distances[i]);
     }
   }
-  if (on('R14') && isFinite(worstRoad)) out.push({ ruleId: 'R14', label: 'Road setback', required: `≥ ${fmt(reqRoad, 2)} m from the drawn plot edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`, actual: `${fmt(reqRoad + worstRoad, 2)} m`, status: st(worstRoad >= -1e-3) });
+  if (on('R14') && variable.some(Boolean)) out.push({ruleId:'R14',label:'Road setback',required:`Each frontage stretch: up to ${fmt(Math.max(maxStretch,reqRoad),2)} m from the drawn edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`,actual:stretchIntrusion || worstRoad < -1e-3 ? 'A plate intrudes into a required setback' : 'Every plate clears the setback for its frontage stretch',status:st(!stretchIntrusion && worstRoad >= -1e-3)});
+  else if (on('R14') && isFinite(worstRoad)) out.push({ ruleId: 'R14', label: 'Road setback', required: `≥ ${fmt(reqRoad, 2)} m from the drawn plot edge (${tallBuilding ? 'over 2 storeys or 8 m' : 'small building'})`, actual: `${fmt(reqRoad + worstRoad, 2)} m`, status: st(worstRoad >= -1e-3) });
   if (r23On) {
     // All high-rise plates have also been clipped against every mapped public road buffer.
     out.push({ ruleId: 'R23', label: '6 m from public roads and other plot boundaries', required: '≥ 6 m from actual road boundaries and other owners’ land', actual: worstR23 < -1e-3 ? 'A plate intrudes into the required setback' : ctx.roadOverlap ? '6 m clearance modelled from the road boundary, but the drawn plot overlaps the right-of-way; verify the boundary' : '6 m clearance from mapped road boundaries and plot boundaries (by construction)', status: worstR23 < -1e-3 ? 'fail' : ctx.roadOverlap ? 'warn' : 'pass' });
@@ -755,10 +830,14 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
   }
   if (on('R19')) out.push(regime === 'lowrise'
     ? { ruleId: 'R19', label: 'Roof deck below 23 m (stays low-rise)', required: '< 23.00 m', actual: `${fmt(d.roofDeckM, 2)} m`, status: st(d.roofDeckM < RULES.R19.params.highRiseM) }
-    : { ruleId: 'R19', label: 'High-rise building', required: 'High-rise rules applied (MR33)', actual: `Roof deck ${fmt(d.roofDeckM, 2)} m`, status: 'pass' });
+    : { ruleId: 'R19', label: 'High-rise / extra-large regime modelled', required: 'MR33 rules applied at ≥23 m roof deck or ≥10,000 m² gross GFA', actual: `Roof deck ${fmt(d.roofDeckM, 2)} m; gross GFA ${fmt(d.gfaM2)} m²`, status: 'pass' });
   if (on('R20') && regime === 'lowrise') out.push({ ruleId: 'R20', label: 'Below extra-large (10,000 m²)', required: '< 10,000 m²', actual: `${fmt(d.gfaM2)} m²`, status: st(d.gfaM2 < RULES.R20.params.extraLargeM2) });
   if (hr || regime === 'highrise') {
-    if (on('R25')) out.push({ ruleId: 'R25', label: 'Fire lane all round', required: '≥ 6 m clear all round', actual: out.find(c => c.ruleId === 'R23')?.status === 'pass' ? 'Provided by the 6 m ring of R23 (by construction)' : 'R23 clearance is not confirmed: fire lane not guaranteed', status: out.find(c => c.ruleId === 'R23')?.status === 'pass' ? 'pass' : 'warn' });
+    if (on('R25')) {
+      const clearance = out.find(c => c.ruleId === 'R23')?.status === 'pass';
+      const access = clearance && fireAccess(d, ctx);
+      out.push({ ruleId: 'R25', label: 'Fire lane all round', required: '≥ 6 m clear all round and accessible from the road', actual: !clearance ? 'R23 clearance is not confirmed: fire lane not guaranteed' : !access ? 'The plot narrows below the required 6 m lane or access to a building plate cannot be established; verify fire-lane access through the neck' : '6 m ring and width of access modelled; actual carriageway layout needs verification', status: access ? 'pass' : 'warn' });
+    }
     if (on('R26')) out.push({ ruleId: 'R26', label: 'Building-law FAR cap (high-rise)', required: `≤ ${RULES.R26.params.far}`, actual: fmt(d.gfaM2 / A, 2), status: st(d.gfaM2 / A <= RULES.R26.params.far + 1e-9) });
     if (on('R32')) {
       const top = d.floors[d.floors.length - 1];
@@ -767,6 +846,12 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
       const fits = !!sq && sq.length >= side - 1e-9;
       out.push({ ruleId: 'R32', label: 'Roof clear area for air rescue', required: `${side} × ${side} m`, actual: fits ? `A ${side} × ${side} m square fits on the top plate` : 'Top plate too small for the square', status: st(fits) });
     }
+    out.push({ruleId:'R32',label:'Fire stairs (not checked)',required:'At least 2 fire stairs',actual:'Not checked: stairs and egress layout are not modelled',status:'warn'});
+  }
+  if (on('R27')) {
+    const forbidden = ctx.water?.forbidden ?? [];
+    const intrusion = forbidden.length > 0 && d.floors.some(f=>pathsArea(inter(multiToPaths(f.polygons),forbidden)) > 0.01);
+    out.push({ruleId:'R27',label:'Waterway setback',required:waterRuleText(ctx.water?.near ?? []),actual:!ctx.waterKnown ? 'Not checked: waterway data unavailable' : intrusion ? 'A floor overlaps the mapped waterway setback' : 'Mapped waterway clearance satisfied',status:!ctx.waterKnown ? 'warn' : st(!intrusion)});
   }
   const pk = ctx.def.parking;
   if (on(pk.ruleId)) {
@@ -785,6 +870,7 @@ function checksFor(d: Design, regime: Regime, ctx: DesignContext, plane: ReturnT
       out.push({ ruleId: pk.ruleId, label: 'Parking', required: `${d.parkingRequired} spaces (${how})`, actual: `${d.parkingProvided} spaces (30 m² each, assumption)`, status: st(d.parkingProvided >= d.parkingRequired) });
     }
   }
+  out.push({ruleId:'R30',label:'Parking geometry (not checked)',required:'Bay dimensions, aisles, driveway width and junction clearance',actual:'Not checked: parking capacity is estimated from gross area',status:'warn'});
   const own = (id: string) => ctx.def.ruleIds.includes(id) && on(id);
   if (own('R31')) {
     const min = Math.min(...ctx.mix.map((e) => e.sizeM2));

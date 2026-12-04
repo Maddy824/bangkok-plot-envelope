@@ -15,7 +15,7 @@ import { detectFrontage, frontageHints, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
-import { designA, designB, designBFloors, designBHint, parkingBalance } from './designs';
+import { designA, designB, designC, designBFloors, designBHint, parkingBalance } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
 import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
@@ -41,9 +41,9 @@ function originOf(raw: LngLat[]): LngLat {
 }
 
 /** Never throws: unexpected errors inside the engine become an 'internal' error issue. */
-export function computeSite(input: SiteInput): SiteResult {
+export function computeSite(input: SiteInput, includeRoadScenario = true): SiteResult {
   try {
-    return computeSiteInner(input);
+    return computeSiteInner(input, includeRoadScenario);
   } catch (err) {
     let origin = DEFAULT_ORIGIN;
     try {
@@ -80,7 +80,7 @@ function zoneIssue(input: SiteInput): Issue | null {
   return null;
 }
 
-function computeSiteInner(input: SiteInput): SiteResult {
+function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteResult {
   const opts = input.options;
   const raw = input.plot;
   const origin = originOf(raw);
@@ -183,7 +183,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     edges,
     gov,
     opts: sOpts,
-    gfaCap: totals.gfaCapM2,
+    gfaCap: A * RULES.R3.params.far, // fixed nominal display/massing cutoff, independent of numeric rule toggles
     floorM: def.floorM,
     water: water.forbidden,
     roadForbidden,
@@ -201,8 +201,12 @@ function computeSiteInner(input: SiteInput): SiteResult {
     setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
   }));
 
-  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork: input.roadNetwork ?? buildRoadNetwork(input.roads), roadOverlap: issues.some(i => i.code === 'plot-in-road'), mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork: input.roadNetwork ?? buildRoadNetwork(input.roads), roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
+  if (!designs[1].feasible) {
+    const alternative = designC(dctx, designs[0]);
+    if (alternative) designs.push(alternative);
+  }
   const assumptions = buildAssumptions({
     input,
     def,
@@ -222,6 +226,21 @@ function computeSiteInner(input: SiteInput): SiteResult {
     },
   });
 
+  // Only the normal study needs a threshold preview. Sensitivity and limits
+  // already evaluate their own counterfactuals. Never recurse into previews.
+  let towerScenario: SiteResult['towerScenario'];
+  if (includeRoadScenario && designs[1].floors.length && designs[1].checks.some(c=>c.ruleId==='R24' && c.status==='fail')) {
+    const p = RULES.R24.params;
+    const need = designs[1].gfaM2 > p.largeGfaM2 ? p.roadMinLargeM : p.roadMinM;
+    const span = edges.flatMap(e=>e.frontageSpans ?? []).filter(s=>s.widthM<need && s.toM-s.fromM >= p.frontageM-0.001)
+      .sort((a,b)=>b.widthM-a.widthM || (b.toM-b.fromM)-(a.toM-a.fromM) || a.roadId.localeCompare(b.roadId))[0];
+    const road = span && input.roads.find(r=>r.id===span.roadId);
+    if (road) {
+      const trial = computeSite({...input,roads:input.roads.map(r=>r.id===road.id?{...r,widthM:need}:r)},false);
+      const tower = trial.designs.find(d=>d.id==='B');
+      if (tower) towerScenario = {roadId:road.id,roadName:road.name||road.id,widthM:need,gfaM2:tower.gfaM2,heightM:tower.heightM,units:tower.units,feasible:tower.feasible,checks:tower.checks};
+    }
+  }
   return {
     ok: true,
     issues,
@@ -233,13 +252,14 @@ function computeSiteInner(input: SiteInput): SiteResult {
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
     assumptions,
+    ...(towerScenario ? {towerScenario} : {}),
   };
 }
 
 function ruleEvals(
   input: SiteInput,
   def: BuildingTypeDef,
-  edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null }[],
+  edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null; frontageSpans?: import('./types').FrontageSpan[] }[],
   widerRoad: string | null,
   /** the plot fronts two or more roads (MR55 ข้อ 45–46 can apply) */
   multiRoad: boolean,
@@ -262,8 +282,8 @@ function ruleEvals(
     R8a: [`Office > ${RULES.R8a.params.officeAreaM2.toLocaleString('en-US')} m² needs road ≥ ${RULES.R8a.params.roadMinM} m or station ≤ ${RULES.R8a.params.stationM} m`, true],
     R8b: [`Hotel > ${RULES.R8b.params.rooms} rooms needs road ≥ ${RULES.R8b.params.roadMinM} m or station ≤ ${RULES.R8b.params.stationM} m`, true],
     R10: [`Bonus ${Math.min(o.farBonusPct || 0, RULES.R10.params.capPct)}% (cap ${RULES.R10.params.capPct}%); a ${def.label.en.toLowerCase()} may use CP56 ข้อ ${def.farBonusClauses.join(', ')}`, (o.farBonusPct || 0) > 0],
-    R13: ['Parking counted in GFA', true],
-    R14: [roadEdges.map((e) => `${e.widthM} m road: ${roadSetbackText(e.widthM!)}`).join('; '), roadEdges.length > 0],
+    R13: [ruleEnabled(o,'R13') ? 'Parking is included in FAR-counted area; always in gross GFA' : 'Parking excluded from FAR-counted area only; still in gross GFA', true],
+    R14: [[...new Set(roadEdges.flatMap(e => (e.frontageSpans?.length ? e.frontageSpans.map(s=>s.widthM) : [e.widthM!]).map(w=>`${w} m road: ${roadSetbackText(w)}`)))].join('; '), roadEdges.length > 0],
     R15: [`Open space ≥ ${RULES.R15.params.pct}% of plot`, true],
     R15a: [`Open space ≥ ${RULES.R15a.params.pct}% of plot`, true],
     R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, true],
@@ -275,13 +295,14 @@ function ruleEvals(
     R22: [`Blank walls ${RULES.R22.params.lowSetback} m up to ${RULES.R22.params.lowM} m, ${RULES.R22.params.highSetback} m above`, (o.blankWallEdges ?? []).length > 0],
     R23: [`${RULES.R23.params.setbackM} m from public road boundaries and all plot boundaries (high-rise)`, true],
     R24: [`One plot side ≥ ${RULES.R24.params.frontageM} m on a public road ≥ ${schemeGfa > RULES.R24.params.largeGfaM2 ? RULES.R24.params.roadMinLargeM : RULES.R24.params.roadMinM} m for scheme B’s total floor area, continuing to another public road of that width`, true],
-    R25: [`${RULES.R25.params.laneM} m fire lane all round`, !high.empty],
+    R25: [`${RULES.R25.params.laneM} m fire lane all round, with access from the public road`, !high.empty],
     R26: [`FAR ≤ ${RULES.R26.params.far} with a high-rise`, true],
-    R27: [waterRuleText(nearWater), nearWater.length > 0],
+    R27: [input.waterways === undefined ? 'Not checked: no waterway data' : waterRuleText(nearWater), input.waterways === undefined || nearWater.length > 0],
     R28: ['Not checked', true],
-    R29: [def.parking.ruleId === 'R29' ? parkingRuleText(def) : `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`, true],
+    R29: [parkingText('units-or-area'), true],
+    R30: ['Not checked: bay, aisle, driveway and access-mouth geometry', true],
     R31: [`Units ≥ ${RULES.R31.params.unitMinM2} m²`, true],
-    R32: [`Roof ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m clear`, true],
+    R32: [`Roof ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m clear (roof square ${ruleEnabled(o,'R32') ? 'checked on the high-rise concept' : 'switched off'}); at least 2 fire stairs (not checked)`, true],
     R33: ['Unverified flag only', true],
     R34: ['Right-of-way width', true],
     R35: [parkingText('rooms-or-area'), true],

@@ -78,6 +78,8 @@ export interface FrontageSpan {
   widthM: number;
   fromM: number;
   toM: number;
+  /** Minimum centreline distance on this measured stretch. */
+  distanceM?: number;
 }
 
 export interface EdgeInfo {
@@ -88,7 +90,7 @@ export interface EdgeInfo {
   centerlineDistM: number | null;
   /** Mapped public-road stretches along this side (R8a/R8b/R24); not the full side. */
   frontageSpans?: FrontageSpan[];
-  /** Required distance from this edge per envelope tier (m), low-rise tiers then high-rise. */
+  /** Maximum required distance along this edge per envelope tier (m); local R14 stretches can differ. */
   setbacksM?: { lowrise: number[]; highrise: number[] };
   /** Index of the drawn edge (SiteInput.plot) this cleaned edge starts on. */
   sourceIndex?: number;
@@ -152,7 +154,7 @@ export interface Check {
 }
 
 export interface Design {
-  id: 'A' | 'B';
+  id: 'A' | 'B' | 'C';
   name: string; // e.g. 'Mid-rise below 23 m'
   summary: string; // one sentence on what limits it
   floors: Floor[];
@@ -202,6 +204,17 @@ export interface SiteResult {
   designs: Design[];
   /** v3: every assumption this result depends on, with what changes if it is wrong. */
   assumptions?: AssumptionItem[];
+  /** Separate, explicitly hypothetical recomputation at the required road width. */
+  towerScenario?: {
+    roadId: string;
+    roadName: string;
+    widthM: number;
+    gfaM2: number;
+    heightM: number;
+    units: number;
+    feasible: boolean;
+    checks: Check[];
+  };
 }
 
 /** v3 */

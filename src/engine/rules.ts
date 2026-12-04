@@ -82,7 +82,7 @@ export const RULES = {
     params: { rooms: 80, roadMinM: 12, stationM: 500 },
   }),
   R10: rule({ id: 'R10', title: 'FAR bonus (combined cap)', clause: 'CP56 ข้อ 50–57', source: 'CP56', confidence: 'M', params: { capPct: 20 } }),
-  R13: rule({ id: 'R13', title: 'Parking floor area counts in GFA', clause: 'CP56 ข้อ 54 วรรคสอง (inference)', source: 'CP56', confidence: 'M', params: {} }),
+  R13: rule({ id: 'R13', title: 'Parking floor area counts toward zoning FAR', clause: 'CP56 ข้อ 54 วรรคสอง (inference)', source: 'CP56', confidence: 'M', params: {} }),
   R14: rule({
     id: 'R14',
     title: 'Road setback (building line)',
@@ -109,8 +109,9 @@ export const RULES = {
   R27: rule({ id: 'R27', title: 'Waterway setback', clause: 'MR55 ข้อ 42', source: 'MR55', confidence: 'H', params: { narrowM: 3, wideM: 6, lakeM: 12, wideWaterwayM: 10 } }),
   R28: rule({ id: 'R28', title: 'Special-area ordinances (not checked)', clause: 'BCA ม. 10(2)', source: 'BCA', confidence: 'M', params: {} }),
   R29: rule({ id: 'R29', title: 'Parking for a condominium', clause: 'MR7 ข้อ 2(3), 3(1); BMA44 ข้อ 83–85', source: 'MR7', confidence: 'H', params: { unitMinM2: 60, m2PerSpace: 120, appliesAboveM2: 2000 } }),
+  R30: rule({ id: 'R30', title: 'Parking geometry (not checked)', clause: 'BMA44 ข้อ 86–90', source: 'BMA44', confidence: 'H', params: {} }),
   R31: rule({ id: 'R31', title: 'Minimum unit size', clause: 'MR55 ข้อ 19–20', source: 'MR55', confidence: 'H', params: { unitMinM2: 20 } }),
-  R32: rule({ id: 'R32', title: 'High-rise roof clear area for air rescue', clause: 'MR33 ข้อ 29', source: 'MR33', confidence: 'H', params: { roofSideM: 10 } }),
+  R32: rule({ id: 'R32', title: 'High-rise roof clear area and fire stairs', clause: 'MR33 ข้อ 29, ข้อ 22', source: 'MR33', confidence: 'H', params: { roofSideM: 10 } }),
   R33: rule({ id: 'R33', title: 'EIA for condominiums and hotels (unverified threshold)', clause: 'ONEP notification 2566', source: 'ONEP', confidence: 'L', params: { units: 80, gfaM2: 4000 } }),
   R34: rule({ id: 'R34', title: 'Road width = right-of-way', clause: 'BMA44 ข้อ 4(4)', source: 'BMA44', confidence: 'M', params: { minM: 2, maxM: 80 } }),
   R35: rule({
@@ -339,3 +340,29 @@ export type KnownBuildingType = keyof typeof BUILDING_TYPES;
 export function ruleEnabled(opts: { disabledRules: string[] }, id: string): boolean {
   return !opts.disabledRules.includes(id);
 }
+
+/** These are tests on a proposed design rather than cuts to the gold solid. */
+export const NUMERIC_RULE_LIMITS: Record<string,string> = {
+  R2: 'Defines counted floor area per unit of land.',
+  R3: 'Caps FAR-counted floor area.',
+  R4: 'Defines required open land relative to gross floor area.',
+  R5: 'Caps footprint / gross floor area through required open land.',
+  R6: 'Limits how much open land can be non-permeable.',
+  R8: 'Determines permitted building use.',
+  R8a: 'Limits eligible office operating area.',
+  R8b: 'Limits eligible hotel room count.',
+  R10: 'Changes the FAR-counted area allowance.',
+  R13: 'Changes the area counted against FAR, not gross GFA.',
+  R15: 'Caps coverage through the minimum open land.',
+  R15a: 'Caps coverage through the minimum open land.',
+  R16: 'Caps coverage through the minimum open land.',
+  R20: 'Determines when the stricter extra-large regime must be used.',
+  R24: 'Determines eligibility for the high-rise / extra-large regime.',
+  R25: 'Tests the required fire-lane clearance and access.',
+  R26: 'Caps gross floor area, including parking.',
+  R29: 'Limits the number of units / floor area through required parking spaces.',
+  R31: 'Limits minimum unit size.',
+  R32: 'Tests the roof rescue square; stairs are not checked.',
+  R35: 'Limits the number of rooms / floor area through required parking spaces.',
+  R36: 'Limits office floor area through required parking spaces.',
+};

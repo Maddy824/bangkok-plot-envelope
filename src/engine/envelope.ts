@@ -13,13 +13,14 @@
 // keep the roof deck < 23 m and check only the highest point (deck + parapet) against the plane.
 //
 // High-rise display cap = min(250 m, highest plane value over F_0, height of the slimmest viable
-// tower — 300 m² plates, typical floor heights — that would exhaust the FAR cap). Above that height
-// no legal design gains floor area, so the solid is cut there for display.
+// tower — 300 m² plates, typical floor heights — using the nominal base FAR allowance).
+// The cutoff is a massing/display assumption, not a legal height limit, and does not change
+// with FAR or OSR toggles or bonuses.
 import earcut from 'earcut';
 import type { Binding, EdgeInfo, Envelope, Face, Ring, Tier, XY, XYZ } from './types';
 import { ringArea } from './polygon';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
-import { edgeDistances, roadSetback, setbackFootprint, type Regime, type SetbackOpts } from './setbacks';
+import { edgeDistances, roadSetbackStretches, setbackFootprintByStretch, type Regime, type SetbackOpts } from './setbacks';
 import { type Governance, type Lin, planeLin, ceilingAt, clipHalf, bigBox } from './heightPlane';
 import { toPath, multiToPaths, pathsToMulti, intersect, difference, union, multiArea } from './clip';
 import type { Paths64 } from 'clipper2-ts';
@@ -30,6 +31,7 @@ export interface EnvContext {
   edges: (EdgeInfo & { widthM: number | null })[];
   gov: Governance;
   opts: SetbackOpts;
+  /** Nominal base FAR area for the fixed display / massing cutoff. */
   gfaCap: number;
   /** typical upper floor height (residential or office) for the display cap */
   floorM?: number;
@@ -178,19 +180,18 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
   // footprints first (cap for high-rise depends on F_0)
   const provisionalCap = regime === 'lowrise' ? lowCap : ASSUMPTIONS.displayCapM;
   const roadStep = regime === 'lowrise' && ruleEnabled(opts, 'R14') && ctx.edges.some(e =>
-    e.widthM !== null && e.centerlineDistM !== null &&
-    roadSetback(e.widthM, e.centerlineDistM, false) < roadSetback(e.widthM, e.centerlineDistM, true));
+    roadSetbackStretches(e, true).some((s,i) => s.requiredM > roadSetbackStretches(e,false)[i].requiredM));
   let levels = tierLevels(regime, provisionalCap, opts, roadStep);
   // A tall building must obey R14 at its ground plate too, not just above 8 m.
-  const tallRoadMask = roadStep ? multiToPaths(setbackFootprint(ring, ctx.edges.map(e =>
-    e.widthM !== null && e.centerlineDistM !== null ? roadSetback(e.widthM, e.centerlineDistM, true) : 0))) : null;
+  const roadOnly = {...opts, disabledRules: [...opts.disabledRules,'R21','R22','R23']};
+  const tallRoadMask = roadStep ? multiToPaths(setbackFootprintByStretch(ring,ctx.edges,edgeDistances(ctx.edges,'lowrise',9,roadOnly,true),'lowrise',roadOnly,true)) : null;
   const footprints: Ring[][][] = [];
   const tierDistances: number[][] = [];
   let waterLossM2 = 0;
   for (let k = 0; k < levels.length; k++) {
     const d = edgeDistances(ctx.edges, regime, levels[k], opts);
     tierDistances.push(d);
-    let F = setbackFootprint(ring, d);
+    let F = setbackFootprintByStretch(ring,ctx.edges,d,regime,opts,regime === 'highrise' || levels[k] > RULES.R14.params.smallHeightM);
     if (ctx.water?.length) {
       const before = multiArea(F);
       F = pathsToMulti(difference(multiToPaths(F), ctx.water));
@@ -282,6 +283,17 @@ export function buildEnvelope(ctx: EnvContext, regime: Regime): EnvModel {
       if (Math.abs(off - d[i]) < bd) {
         bd = Math.abs(off - d[i]);
         best = edgeRule[i];
+      }
+    }
+    if (!best && ruleEnabled(opts,'R14')) {
+      for (let i=0;i<ctx.edges.length;i++) {
+        const e=ctx.edges[i];
+        if ((e.frontageSpans?.length ?? 0)<2) continue;
+        const ss=roadSetbackStretches(e,regime==='highrise'||top>RULES.R14.params.smallHeightM);
+        const p=ring[i], q=ring[(i+1)%n], ux=(q[0]-p[0])/e.lengthM, uy=(q[1]-p[1])/e.lengthM;
+        const along=(m[0]-p[0])*ux+(m[1]-p[1])*uy, off=(m[1]-p[1])*ux-(m[0]-p[0])*uy;
+        if (ss.some(s=>along>=s.fromM-0.05&&along<=s.toM+0.05&&Math.abs(off-s.requiredM)<0.05)) return 'R14';
+        if (ss.some((s,j)=>j>0 && Math.abs(along-s.fromM)<0.05 && off>=Math.min(s.requiredM,ss[j-1].requiredM)-0.05 && off<=Math.max(s.requiredM,ss[j-1].requiredM)+0.05)) return 'R14';
       }
     }
     if (!best && regime === 'highrise' && ctx.roadForbidden?.length && ruleEnabled(opts, 'R23') && distToPaths(m, ctx.roadForbidden) < 0.05) return 'R23';
