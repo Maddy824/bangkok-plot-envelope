@@ -40,6 +40,10 @@ export interface SiteInput {
   buildingType: BuildingType;
   zoneCode: string | null; // e.g. 'ย.10-4'; null if outside known zones
   options: SiteOptions;
+  /** v2: waterways within ~30 m of the plot (R27). */
+  waterways?: WaterwayInput[];
+  /** v2: zone polygons the plot overlaps, with area shares; >1 entry means it straddles zones. */
+  zoneOverlaps?: ZoneOverlap[];
 }
 
 export type Severity = 'error' | 'warning' | 'info';
@@ -95,6 +99,8 @@ export interface Envelope {
   volumeM3: number;
   empty: boolean;
   emptyReason: string | null;
+  /** v2: the rule that shapes most of this envelope's top or sides. */
+  binding?: Binding;
 }
 
 export type FloorUse = 'lobby' | 'parking' | 'residential' | 'office' | 'amenity';
@@ -135,6 +141,12 @@ export interface Design {
   parkingProvided: number;
   checks: Check[];
   feasible: boolean; // true if no check fails
+  /** v2 */
+  heights?: HeightReport;
+  binding?: Binding; // what stops this design adding floor area
+  farShareOfCap?: number; // far / farCap, 0..1
+  variant?: string; // which generated variant won, e.g. 'tower 22 m deep, along the soi'
+  variantsTried?: number;
 }
 
 export interface Totals {
@@ -158,4 +170,84 @@ export interface SiteResult {
   totals: Totals | null;
   envelopes: { lowrise: Envelope; highrise: Envelope } | null;
   designs: Design[];
+}
+
+// ---------------------------------------------------------------------------
+// v2 contract additions (Fri 4 Dec, Part 3). Optional so each strand can land independently.
+
+export type WaterwayKind = 'river' | 'canal' | 'drain' | 'ditch' | 'stream' | 'water';
+
+/** A public waterway near the plot (MR55 ข้อ 42, RULES R27). Either a centreline with a width, or a water-area polygon. */
+export interface WaterwayInput {
+  id: string;
+  name: string;
+  kind: WaterwayKind;
+  line?: LngLat[]; // centreline (OSM waterway=*)
+  polygon?: LngLat[]; // water area outline (OSM natural=water / waterway=riverbank)
+  widthM: number; // for lines: assumed full width; for polygons: 0 (use the outline)
+  widthSource: 'osm' | 'default';
+}
+
+/** Share of the plot area falling in each zone polygon, from the UI's overlay of zones.geojson. */
+export interface ZoneOverlap {
+  code: string; // e.g. 'ย.10-4'
+  sharePct: number; // 0..100
+}
+
+/** Which rule limits something, in words a developer reads. */
+export interface Binding {
+  ruleId: string; // e.g. 'R17', or 'ASSUMPTION' for a design assumption
+  label: string; // e.g. 'Height plane from Soi Phrom Chit (2:1)'
+  detail: string; // one sentence with the number
+}
+
+/** Each height rule measures to a different point; reported separately so labels can't mix them. */
+export interface HeightReport {
+  roofDeckM: number; // ground to roof-deck floor: tested against the 23.00 m high-rise line (R19)
+  topM: number; // ground to the highest point (parapet / roof structures): tested against the height plane (R17)
+  highRiseLineM: number; // 23.00
+  isHighRise: boolean; // roofDeckM >= highRiseLineM || GFA >= 10,000 m²
+  heightPlaneMarginM: number; // min over plate vertices of (plane height − topM); >= 0 passes
+}
+
+export interface LimitRow {
+  ruleId: string;
+  title: string;
+  clause: string;
+  /** Extra floor area (best design) if this one rule were switched off; 0 if it doesn't bind. */
+  gfaGainM2: number;
+  /** Extra envelope volume (the regime the best design uses) if switched off. */
+  volumeGainM3: number;
+  note: string;
+}
+
+export interface LimitsResult {
+  baselineBestGfaM2: number;
+  rows: LimitRow[]; // sorted by gfaGainM2 desc, then volumeGainM3 desc
+  computeMs: number;
+}
+
+export interface WidthSample {
+  widthM: number;
+  bestGfaM2: number;
+  bestFar: number;
+  towerAllowed: boolean; // high-rise frontage rule R24 satisfied by this width
+  lowriseGfaM2: number; // design A
+  highriseGfaM2: number; // design B (0 if it fails)
+}
+
+export interface WidthSensitivity {
+  roadId: string;
+  currentWidthM: number;
+  widthSource: WidthSource;
+  rangeM: [number, number]; // plausible range for this road (narrow for BMA-register widths)
+  samples: WidthSample[];
+  /** Thresholds where the answer changes, e.g. { what: 'Tower allowed (R24: road ≥ 10 m)', atWidthM: 10 }. */
+  flips: { what: string; atWidthM: number }[];
+  computeMs: number;
+}
+
+export interface SiteInputV2Extras {
+  waterways?: WaterwayInput[];
+  zoneOverlaps?: ZoneOverlap[];
 }

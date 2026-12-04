@@ -16,6 +16,8 @@ import { designA, designB } from './designs';
 
 export * from './types';
 export { RULES, ASSUMPTIONS, SOURCES } from './rules';
+export { computeLimits } from './limits';
+export { computeWidthSensitivity } from './sensitivity';
 
 function fail(origin: LngLat, plotLocal: XY[], issues: Issue[]): SiteResult {
   return { ok: false, issues, origin, plotLocal, edges: [], rules: [], totals: null, envelopes: null, designs: [] };
