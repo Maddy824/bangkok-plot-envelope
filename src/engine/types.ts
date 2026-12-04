@@ -52,7 +52,7 @@ export interface SiteInput {
   roads: RoadInput[]; // candidate roads near the plot
   /** Mapped junction evidence, including connections beyond the local road search radius. */
   roadNetwork?: RoadNetwork;
-  /** Optional manual choice: cleaned CCW side index -> measured public road id (or null = not a frontage). */
+  /** Optional manual choice: cleaned CCW side index -> measured public road id (or null = user says No road). Mapped limits are retained. */
   frontageOverride?: Record<number, string | null>;
   buildingType: BuildingType;
   zoneCode: string | null; // e.g. 'ย.10-4'; null if outside known zones
@@ -85,7 +85,7 @@ export interface FrontageSpan {
 export interface EdgeInfo {
   index: number; // edge i runs from vertex i to vertex i+1
   lengthM: number;
-  roadId: string | null; // selected setback road, or null for a side/rear boundary
+  roadId: string | null; // representative mapped road label, or null for an unfronted side
   /** Distance from this edge to the road centreline (m), if a frontage. */
   centerlineDistM: number | null;
   /** Mapped public-road stretches along this side (R8a/R8b/R24); not the full side. */

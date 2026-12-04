@@ -11,7 +11,7 @@ describe('R17 height plane', () => {
   // 30 x 40 plot, Sukhumvit-like 31 m road to the south, centreline 15.5 m from the edge
   const ring = rect(30, 40);
   const roads: LocalRoad[] = [{ id: 's', widthM: 31, line: [[-100, -15.5], [200, -15.5]] }];
-  const edges = detectFrontage(ring, roads, undefined);
+  const edges = detectFrontage(ring, roads);
   const planes = buildPlanes(ring, edges, roads);
 
   it('one plane per frontage road', () => {
@@ -39,7 +39,7 @@ describe('R18 several roads', () => {
     { id: 'main', widthM: 31, line: [[-100, -15.5], [200, -15.5]] },
     { id: 'soi', widthM: 8, line: [[-4, -100], [-4, 200]] },
   ];
-  const edges = detectFrontage(ring, roads, undefined);
+  const edges = detectFrontage(ring, roads);
   const planes = buildPlanes(ring, edges, roads);
 
   it('detects both frontages', () => {
@@ -64,7 +64,7 @@ describe('R18 several roads', () => {
 
   it('a long side on the narrower road (> 60 m) falls back to nearest road', () => {
     const long = rect(40, 80);
-    const e2 = detectFrontage(long, roads, undefined);
+    const e2 = detectFrontage(long, roads);
     const g = governing(long, buildPlanes(long, e2, roads), opts);
     expect(g.widerRoadId).toBeNull();
   });
@@ -75,11 +75,11 @@ describe('R17 nearest public road, frontage or not (MR55 ข้อ 44)', () => {
   // an 8 m public soi along the south side, its right-of-way 6 m beyond the plot (other land in between).
   const wide: LocalRoad = { id: 'wide', widthM: 30, line: [[-100, 85], [140, 85]] };
   const soi: LocalRoad = { id: 'soi', widthM: 8, line: [[-100, -10], [140, -10]] };
-  const govOf = (ring: Ring, roads: LocalRoad[], o = opts) => governing(ring, buildPlanes(ring, detectFrontage(ring, roads, undefined), roads), o);
+  const govOf = (ring: Ring, roads: LocalRoad[], o = opts) => governing(ring, buildPlanes(ring, detectFrontage(ring, roads), roads), o);
 
   it('a public soi just beyond the plot boundary governs the points nearest to it', () => {
     const ring = rect(40, 70);
-    expect(detectFrontage(ring, [wide, soi], undefined).map((e) => e.roadId)).toEqual([null, null, 'wide', null]);
+    expect(detectFrontage(ring, [wide, soi]).map((e) => e.roadId)).toEqual([null, null, 'wide', null]);
     const g = govOf(ring, [wide, soi]);
     // (20, 1): 1 + 6 + 8 = 15 m to the soi's far boundary -> 30 m (was 198 m from the 30 m road)
     expect(ceilingAt(g, [20, 1], Infinity)).toBeCloseTo(30, 6);

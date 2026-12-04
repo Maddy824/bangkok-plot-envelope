@@ -9,7 +9,7 @@ const rect = (w: number, h: number): Ring => [[0, 0], [w, 0], [w, h], [0, h]];
 
 function ctx(ring: Ring, roads: LocalRoad[], disabled: string[] = [], gfaCap = 8 * 1200): EnvContext {
   const opts = { disabledRules: disabled, blankWallEdges: [] as number[] };
-  const edges = detectFrontage(ring, roads, undefined);
+  const edges = detectFrontage(ring, roads);
   const gov = governing(ring, disabled.includes('R17') ? [] : buildPlanes(ring, edges, roads), opts);
   const widths = new Map(roads.map((r) => [r.id, r.widthM]));
   return { ring, edges: edges.map((e) => ({ ...e, widthM: e.roadId ? widths.get(e.roadId)! : null })), gov, opts, gfaCap };

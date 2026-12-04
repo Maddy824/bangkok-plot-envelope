@@ -10,27 +10,27 @@ const road = (id: string, W: number, c: number): LocalRoad => ({ id, widthM: W, 
 
 describe('frontage detection', () => {
   it('tags the edge facing the road', () => {
-    const f = detectFrontage(rect(30, 40), [road('s', 31, 15.5)], undefined);
+    const f = detectFrontage(rect(30, 40), [road('s', 31, 15.5)]);
     expect(f.map((x) => x.roadId)).toEqual(['s', null, null, null]);
     expect(f[0].centerlineDistM).toBeCloseTo(15.5, 6);
   });
 
   it('ignores a road too far away', () => {
-    const f = detectFrontage(rect(30, 40), [road('s', 8, 20)], undefined);
+    const f = detectFrontage(rect(30, 40), [road('s', 8, 20)]);
     expect(f.every((x) => x.roadId === null)).toBe(true);
   });
 
   it('ignores an edge more than 20° off the road direction', () => {
     const ring: Ring = [[0, 0], [30, 12], [30, 40], [0, 40]]; // edge 0 at ~21.8°
-    const f = detectFrontage(ring, [road('s', 10, 5)], undefined);
+    const f = detectFrontage(ring, [road('s', 10, 5)]);
     expect(f[0].roadId).toBeNull();
   });
 
-  it('override can remove frontage but cannot invent an adjoining stretch', () => {
-    const f = detectFrontage(rect(30, 40), [road('s', 31, 15.5)], { 0: null, 1: 's' });
-    expect(f[0].roadId).toBeNull();
-    expect(f[1].roadId).toBeNull();
-    expect(detectFrontage(rect(30,40),[road('s',31,15.5)],{0:'s'})[0].roadId).toBe('s');
+  it('retains every measured road stretch for setbacks', () => {
+    const f = detectFrontage(rect(30, 40), [road('s', 31, 15.5),road('narrow',2,1)]);
+    expect(f[0].roadId).toBe('narrow');
+    expect(f[0].frontageSpans?.map(s=>s.roadId)).toEqual(['narrow','s']);
+    expect(edgeDistances(f.map(e=>({...e,widthM:e.roadId==='narrow'?2:null})), 'lowrise', 12, {disabledRules:[],blankWallEdges:[]} )[0]).toBeCloseTo(5);
   });
 });
 

@@ -179,7 +179,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <dd>{date}</dd>
                   </div>
                 </dl>
-                {ok && result?.issues.filter(i=>i.code==='frontage-manual').map(i=><p className="rp-head-sub" key={i.code} data-testid="report-frontage">{i.message}</p>)}
+                {ok && result?.issues.filter(i=>i.code==='frontage-manual' || i.code==='frontage-conflict').map(i=><p className="rp-head-sub" key={i.code+i.message} data-testid={i.code==='frontage-manual'?'report-frontage':'report-frontage-conflict'}>{i.message}</p>)}
                 <p className="rp-link">
                   <span>Live link:</span>{' '}
                   <a href={href} data-testid="report-link">

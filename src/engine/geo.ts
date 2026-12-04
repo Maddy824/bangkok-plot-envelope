@@ -28,3 +28,7 @@ export function makeFrame(origin: LngLat): Frame {
     toLngLat: (p) => [origin[0] + p[0] / kx, origin[1] + p[1] / ky],
   };
 }
+
+/** The draw adapter stores coordinates to seven decimal places. */
+export const roundPlotCoordinate = (p: number[]): LngLat =>
+  [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];

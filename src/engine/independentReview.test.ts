@@ -785,9 +785,9 @@ describe('fourth review', () => {
     const {detectFrontage} = await import('./frontage');
     const plot: XY[] = [[0,0],[40,0],[40,28],[25,40],[0,40]];
     const roads = [{id:'bend',widthM:12,line:[[-6,100],[-6,-6],[100,-6]] as XY[]}];
-    const first = buildPlanes(plot,detectFrontage(plot,roads,undefined),roads);
+    const first = buildPlanes(plot,detectFrontage(plot,roads),roads);
     const rotated = [...plot.slice(1),plot[0]];
-    expect(buildPlanes(rotated,detectFrontage(rotated,roads,undefined),roads)).toEqual(first);
+    expect(buildPlanes(rotated,detectFrontage(rotated,roads),roads)).toEqual(first);
   });
 
   it('1 a bent frontage with equally long sides selects the same plane in every winding', () => {
@@ -926,7 +926,7 @@ describe('fifth review', () => {
     const {detectFrontage} = await import('./frontage');
     const plot:XY[] = [[0,0],[40.01,0],[75,10],[75,22],[10,40.01],[0,40.01]];
     const roads = [{id:'bend',widthM:12,line:bend.centerline.map(frame.toLocal)}];
-    const planes = buildPlanes(plot,detectFrontage(plot,roads,undefined),roads);
+    const planes = buildPlanes(plot,detectFrontage(plot,roads),roads);
     expect(planes).toHaveLength(2);
     const gov = governing(plot,planes,{disabledRules:[]});
     expect(gov.widerRoadId).toBeNull();
@@ -1041,5 +1041,92 @@ describe('sixth review', () => {
     expect(b.summary).not.toContain('R23');
     expect(r.assumptions!.find(a=>a.id==='daylight-depth')!.ifWrong).not.toContain('R23');
     expect(r.assumptions!.find(a=>a.id==='daylight-depth')!.ifWrong).toMatch(/300 m² minimum/i);
+  });
+});
+
+describe('seventh review', () => {
+  it('R17 keeps both legs of a mapped 12 m bend when the west side is marked No road', () => {
+    const i = input(rect(40,80),[road(12,-6,'bend',[[-6,100],[-6,-6],[100,-6]])]);
+    const auto = computeSite(i,false);
+    const r = computeSite({...i,frontageOverride:{3:null}},false);
+    expect(r.ok).toBe(true);
+    const b = scheme(r,'B');
+    const x0 = Math.min(...r.plotLocal.map(p=>p[0]));
+    const y0 = Math.min(...r.plotLocal.map(p=>p[1]));
+    const excess = Math.max(...b.floors.flatMap(f=>f.polygons.flatMap(poly=>poly[0].map(([x,y])=>
+      f.zTop + ASSUMPTIONS.parapetM - 2*(12+Math.min(x-x0,y-y0))))));
+    expect(excess).toBeLessThanOrEqual(0.001);
+    expect(r.envelopes).toEqual(auto.envelopes);
+    expect(check(r,'R17').status).toBe('warn');
+    expect(r.issues.some(i=>i.message.includes('the mapped road still limits this side'))).toBe(true);
+  });
+
+  it('R14 retains a genuine 2 m frontage setback even when marked No road', () => {
+    const i = input(rect(30,40),[road(12),road(2,0,'west',[[-1,100],[-1,-100]])]);
+    const auto = computeSite(i,false);
+    const r = computeSite({...i,frontageOverride:{3:null}},false);
+    const a = scheme(r,'A');
+    expect(a.feasible).toBe(true);
+    expect(a.floors.length).toBeGreaterThan(2);
+    const west = Math.min(...r.plotLocal.map(p=>p[0]));
+    const clearance = Math.min(...a.floors.flatMap(f=>f.polygons.flatMap(poly=>poly[0].map(p=>p[0]-west))));
+    expect(clearance).toBeGreaterThanOrEqual(4.999);
+    expect(r.envelopes).toEqual(auto.envelopes);
+    expect(check(r,'R14','A').status).toBe('warn');
+  });
+
+  it.each(['office','hotel'] as const)('R8 and R24 consider every adjoining stretch for %s even when the narrower road is selected', buildingType => {
+    const i = {...input(rect(50,60),[
+      road(10,-6,'narrow',[[-200,-6],[10,-6]]),
+      road(12,-6,'wide',[[10,-6],[300,-6]]),
+      road(12,-6,'junction',[[300,-6],[300,-100]]),
+    ]),buildingType};
+    const rule = buildingType === 'office' ? 'R8a' : 'R8b';
+    const auto = computeSite(i,false);
+    expect(check(auto,rule).status).toBe('pass');
+    expect(check(auto,'R24').status).toBe('pass');
+    expect(buildingType === 'office' ? scheme(auto,'B').gfaM2*0.75 > 10000 : scheme(auto,'B').units > 80).toBe(true);
+    const r = computeSite({...i,frontageOverride:{0:'narrow'}},false);
+    expect(check(r,rule).status).toBe('warn');
+    expect(check(r,rule).actual).toContain('road 12.0 m');
+    expect(check(r,'R24').status).toBe('warn');
+    expect(r.envelopes).toEqual(auto.envelopes);
+    expect(r.edges[0].frontageSpans?.map(s=>s.roadId)).toEqual(['narrow','wide']);
+  });
+
+  it('an agreeing choice keeps the checks; disagreement warns on road checks without hiding a real failure', async () => {
+    const i = input(rect(40,40),[road(8)]);
+    const auto = computeSite(i,false);
+    const agreed = computeSite({...i,frontageOverride:{0:'south',1:null}},false);
+    expect(agreed.issues.some(x=>x.code==='frontage-conflict')).toBe(false);
+    expect(agreed.designs).toEqual(auto.designs);
+    const r = computeSite({...i,frontageOverride:{0:null}},false);
+    expect(check(r,'R24').status).toBe('fail');
+    const a = scheme(r,'A');
+    expect(check(r,'R14','A').status).toBe('warn');
+    expect(check(r,'R17','A').status).toBe('warn');
+    expect(check(r,'R3','A').status).toBe('pass');
+    expect(a.floors).toEqual(scheme(auto,'A').floors);
+    const {vi} = await import('vitest');
+    vi.stubGlobal('window',{location:{search:''}});
+    try {
+      const {createElement}=await import('react');
+      const {renderToStaticMarkup}=await import('react-dom/server');
+      const {Scheme}=await import('../ui/report/Report');
+      const html=renderToStaticMarkup(createElement(Scheme,{d:a,area:r.totals!.plotAreaM2,farCap:8,shown:true}));
+      const warn=html.match(/<li data-status="warn">(.*?)<\/li>/s)?.[1];
+      expect(warn).toContain('Needs a check');
+      expect(warn).toContain('Road setback');
+      expect(warn).toContain('Height plane');
+      expect(html).toContain('tested against the height plane');
+    } finally {vi.unstubAllGlobals();}
+  });
+
+  it('retains both untouched side choices after MapView rounding and a single-corner edit', async () => {
+    const {retainFrontage} = await import('./plotSides');
+    const before = ll(rect(40,80));
+    const after = before.map(([x,y]): [number,number]=>[Math.round(x*1e7)/1e7,Math.round(y*1e7)/1e7]);
+    after[1] = [after[1][0]+0.00001,after[1][1]];
+    expect(retainFrontage(before,after,{0:'south',1:'east',2:null,3:'west'})).toEqual({2:null,3:'west'});
   });
 });

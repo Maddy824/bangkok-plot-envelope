@@ -11,7 +11,7 @@ import { makeFrame } from './geo';
 import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
 import { cleanRing, ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
-import { detectFrontage, frontageHints, straightRoadLine, type LocalRoad } from './frontage';
+import { detectFrontage, frontageConflict, frontageHints, straightRoadLine, type LocalRoad } from './frontage';
 import { buildPlanes, governing, planeRoad } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
@@ -142,25 +142,31 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
   }
   const width = new Map(roads.map((r) => [r.id, r.widthM]));
 
-  // frontage overrides are keyed by cleaned edge index
-  const edgesRaw = detectFrontage(ring, roads, input.frontageOverride);
+  // All construction and checks use automatic measured geometry. A manual
+  // choice is a label/assumption, never permission to discard a mapped stretch.
+  const edgesRaw = detectFrontage(ring, roads);
+  const frontageConflicts: number[] = [];
   // A specific choice is a selection of mapped evidence, not permission to invent frontage.
   // Refuse the study instead of granting a width/access/height exemption from an unsupported side.
   if (input.frontageOverride) {
     for (const [key, id] of Object.entries(input.frontageOverride)) {
       const index = Number(key);
       const edge = edgesRaw[index];
-      if (!Number.isInteger(index) || String(index) !== key || !edge || (id !== null && edge.roadId !== id)) {
+      if (!Number.isInteger(index) || String(index) !== key || !edge || (id !== null && !edge.frontageSpans?.some(s => s.roadId === id))) {
         const name = input.roads.find(r => r.id === id)?.name || 'the selected road';
         issues.push({ code: 'frontage-override-refused', severity: 'error',
           message: edge ? `Side ${index + 1}: ${name} has no measured adjoining public-road stretch within the width/2 + 3 m band and 20° tolerance. Choose Automatic or No road, or check the road width and plot boundary.` : 'A manual frontage choice refers to a side that does not exist. Reset the frontage choices.',
           ...(edge ? { edgeIndices: [index] } : {}) });
+      } else if (frontageConflict(edge,id)) {
+        frontageConflicts.push(index);
+        issues.push({ code:'frontage-conflict', severity:'warning', edgeIndices:[index],
+          message:`Side ${index + 1}: the choice leaves out mapped frontage; the mapped road still limits this side. All adjoining stretches count for setbacks, height and road eligibility. Verify the road boundary and access on site.` });
       }
     }
     if (issues.some(i => i.code === 'frontage-override-refused')) return fail(origin, ring, issues);
     if (Object.keys(input.frontageOverride).length) {
       const summary = Object.entries(input.frontageOverride).map(([k,id]) => `Side ${Number(k)+1}: ${id === null ? 'no road' : input.roads.find(r=>r.id===id)?.name || id}`).join('; ');
-      issues.push({ code: 'frontage-manual', severity: 'info', message: `Manual frontage assumption: ${summary}. Other sides are automatic. Nearby public roads still constrain R17 and R23; confirm the actual road boundaries and access on site.` });
+      issues.push({ code: 'frontage-manual', severity: 'info', message: `Manual frontage assumption: ${summary}. Other sides are automatic. All mapped adjoining stretches still constrain R14, R17/R18 and R23 and count for road eligibility; confirm the actual road boundaries and access on site.` });
     }
   }
   for (const h of frontageHints(ring, roads, edgesRaw, input.frontageOverride)) {
@@ -211,21 +217,38 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
   };
   const low = buildEnvelope(ctx, 'lowrise');
   const high = buildEnvelope(ctx, 'highrise');
-  const outEdges = edges.map((e) => ({
-    index: e.index,
-    lengthM: e.lengthM,
-    roadId: e.roadId,
-    centerlineDistM: e.centerlineDistM,
-    sourceIndex: e.sourceIndex,
-    frontageSpans: e.frontageSpans,
-    setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
-  }));
+  const outEdges = edges.map((e) => {
+    // A supported specific choice may change the representative label, not
+    // the geometry used by R14/R17/R18/R23, eligibility or massing.
+    const chosen = input.frontageOverride?.[e.index];
+    const selected = chosen && chosen !== e.roadId ? e.frontageSpans?.filter(s=>s.roadId===chosen) : undefined;
+    return {
+      index: e.index,
+      lengthM: e.lengthM,
+      roadId: selected?.length ? selected[0].roadId : e.roadId,
+      centerlineDistM: selected?.length ? Math.min(...selected.map(s=>s.distanceM!)) : e.centerlineDistM,
+      sourceIndex: e.sourceIndex,
+      frontageSpans: e.frontageSpans,
+      setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
+    };
+  });
 
   const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork, roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
   if (!designs[1].feasible) {
     const alternative = designC(dctx, designs[0]);
     if (alternative) designs.push(alternative);
+  }
+  // Disagreement with the map calls for verification, even when the computed
+  // geometry clears the limits. Never upgrade a genuinely failed check.
+  if (frontageConflicts.length) {
+    const affected = new Set(['R14','R17','R18','R21','R22','R23','R24','R25','R8a','R8b']);
+    const sides = `${frontageConflicts.length === 1 ? 'side' : 'sides'} ${frontageConflicts.map(i=>i+1).join(', ')}`;
+    for (const d of designs) for (const c of d.checks) {
+      if (!affected.has(c.ruleId)) continue;
+      if (c.status === 'pass') c.status = 'warn';
+      c.actual += `; manual frontage disagrees with the map on ${sides}; all mapped stretches retained`;
+    }
   }
   const assumptions = buildAssumptions({
     input,

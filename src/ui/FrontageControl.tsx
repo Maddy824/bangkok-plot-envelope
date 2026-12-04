@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../store';
 import { plotSides } from '../engine/plotSides';
 import { makeFrame } from '../engine/geo';
-import { detectFrontage, straightRoadLine } from '../engine/frontage';
+import { detectFrontage, frontageConflict, straightRoadLine } from '../engine/frontage';
 import { isPrivateLane } from '../engine/roadNetwork';
 import type { LngLat } from '../engine/types';
+import { RULES } from '../engine/rules';
 
 export default function FrontageControl() {
   const plot = useApp(s => s.plot);
@@ -23,8 +24,9 @@ export default function FrontageControl() {
     if (!input || !current || !sides.length) return [];
     const origin: LngLat = [input.plot.reduce((s,p)=>s+p[0],0)/input.plot.length, input.plot.reduce((s,p)=>s+p[1],0)/input.plot.length];
     const frame = makeFrame(origin);
-    const roads = input.roads.map(r => ({ id:r.id, widthM:r.widthM, privateLane:isPrivateLane(r), line:straightRoadLine(r.centerline.map(frame.toLocal)) }));
-    return detectFrontage(sides.map(s=>frame.toLocal(s.line[0])),roads,undefined);
+    const {minM,maxM} = RULES.R34.params;
+    const roads = input.roads.map(r => ({ id:r.id, widthM:Math.min(maxM,Math.max(minM,Number.isFinite(r.widthM)?r.widthM:minM)), privateLane:isPrivateLane(r), line:straightRoadLine(r.centerline.map(frame.toLocal)) }));
+    return detectFrontage(sides.map(s=>frame.toLocal(s.line[0])),roads);
   }, [input, current, sides]);
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export default function FrontageControl() {
     const ids = choice === undefined
       ? [...new Set(auto[side.index]?.frontageSpans?.map(span => span.roadId) ?? [])]
       : choice === null ? [] : [choice];
-    const label = ids.length ? [...new Set(ids.map(name))].join(' / ') : 'No road';
+    const label = (ids.length ? [...new Set(ids.map(name))].join(' / ') : 'No road') + (frontageConflict(auto[side.index],choice) ? ' (mapped road remains)' : '');
     const group = roadSides.get(label) ?? [];
     group.push(side.index + 1);
     roadSides.set(label, group);
@@ -66,7 +68,7 @@ export default function FrontageControl() {
     <fieldset className="min-w-0 border-t border-[var(--c-line)] px-2.5 pb-1">
       <legend className="sr-only">Which sides face a road</legend>
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5">
-        <p className="text-[11px] leading-snug text-[var(--c-muted)]">Directions face outwards. Choices must match mapped roads.</p>
+        <p className="text-[11px] leading-snug text-[var(--c-muted)]">Directions face outwards. Choices label frontage; mapped roads always limit the study.</p>
         <button type="button" className="link shrink-0 text-[12px]" disabled={!manualCount} onClick={reset}>Reset to automatic</button>
       </div>
       <div className="divide-y divide-[var(--c-line)]">
@@ -74,11 +76,12 @@ export default function FrontageControl() {
         const id = choices[side.index];
         const automatic = auto[side.index]?.roadId;
         const unsupported = current && id != null && !auto[side.index]?.frontageSpans?.some(span => span.roadId === id);
+        const conflict = current && frontageConflict(auto[side.index],id);
         const label = `Side ${side.index+1} · ${side.lengthM.toFixed(1)} m · ${side.direction}`;
         return <div key={side.index} data-testid={`frontage-side-${side.index}`} className="grid min-w-0 items-center gap-x-2 gap-y-1 py-1.5 focus-within:bg-[var(--c-ground)] hover:bg-[var(--c-ground)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]"
           onMouseEnter={()=>{setHovered(side.index);setPointerLast(true);}} onMouseLeave={()=>setHovered(null)} onFocus={()=>{setFocused(side.index);setPointerLast(false);}} onBlur={()=>setFocused(null)}>
           <label htmlFor={`frontage-${side.index}`} className="text-[12px] font-medium">{label}</label>
-          <select id={`frontage-${side.index}`} aria-label={label} aria-invalid={unsupported || undefined} aria-describedby={unsupported ? `frontage-problem-${side.index}` : undefined} disabled={!current} className="min-w-0 w-full rounded-md border border-[var(--c-line-strong)] bg-[var(--c-surface)] px-1.5 py-1 text-[12px]"
+          <select id={`frontage-${side.index}`} aria-label={label} aria-invalid={unsupported || undefined} aria-describedby={unsupported || conflict ? `frontage-problem-${side.index}` : undefined} disabled={!current} className="min-w-0 w-full rounded-md border border-[var(--c-line-strong)] bg-[var(--c-surface)] px-1.5 py-1 text-[12px]"
             value={id === undefined ? 'auto' : id === null ? 'none' : 'road:'+id}
             onChange={e=>setChoice(side.index,e.target.value==='auto' ? undefined : e.target.value==='none' ? null : e.target.value.slice(5))}>
             <option value="auto">Automatic: {!current ? 'Finding roads…' : automatic ? name(automatic) : 'No road'}</option>
@@ -86,7 +89,10 @@ export default function FrontageControl() {
             {publicRoads.map(r=><option key={r.id} value={'road:'+r.id}>{name(r.id)} · {r.widthM} m ({r.id})</option>)}
             {id != null && !publicRoads.some(r=>r.id===id) && <option value={'road:'+id}>Unavailable road ({id})</option>}
           </select>
-          {unsupported && <p id={`frontage-problem-${side.index}`} className="text-[12px] text-[var(--c-fail)] sm:col-span-2">This road has no measured adjoining stretch on this side. Choose another road, Automatic or No road.</p>}
+          {(unsupported || conflict) && <div id={`frontage-problem-${side.index}`} className="text-[12px] sm:col-span-2">
+            {unsupported && <p className="text-[var(--c-fail)]">This road has no measured adjoining stretch on this side. Choose another road, Automatic or No road.</p>}
+            {conflict && <p className="text-[var(--c-check)]">This choice leaves out mapped frontage; the mapped road still limits this side. All adjoining stretches count.</p>}
+          </div>}
         </div>;
       })}
       </div>
