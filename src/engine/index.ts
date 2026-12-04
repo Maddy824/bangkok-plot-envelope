@@ -4,7 +4,7 @@
 // to the drawn ring. Otherwise plotLocal is the cleaned, counter-clockwise ring and every edge index
 // (EdgeInfo.index, Issue.edgeIndices, frontageOverride, blankWallEdges) refers to its edges;
 // EdgeInfo.sourceIndex maps back to the drawn edge.
-import type { Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, SiteResult, XY } from './types';
+import type { Design, Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, SiteResult, XY } from './types';
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue, zoneUseGate } from './buildingType';
 import { makeFrame } from './geo';
@@ -15,7 +15,7 @@ import { detectFrontage, frontageConflict, frontageHints, straightRoadLine, type
 import { buildPlanes, governing, planeRoad } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
 import { computeTotals } from './totals';
-import { designA, designB, designC, designBFloors, designBHint, parkingBalance, frontageRuns } from './designs';
+import { designA, designB, designC, designBFloors, designBHint, parkingBalance, frontageRuns, retainDesign, discloseDisabledChecks } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
 import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
@@ -43,7 +43,10 @@ function originOf(raw: LngLat[]): LngLat {
 /** Never throws: unexpected errors inside the engine become an 'internal' error issue. */
 export function computeSite(input: SiteInput, includeRoadScenario = true): SiteResult {
   try {
-    return computeSiteInner(input, includeRoadScenario);
+    const result = computeSiteInner(input, includeRoadScenario);
+    // Even a refused plot must not silently forget the user's switches.
+    if (!result.ok) result.rules = uncheckedRules(input);
+    return result;
   } catch (err) {
     let origin = DEFAULT_ORIGIN;
     try {
@@ -52,10 +55,20 @@ export function computeSite(input: SiteInput, includeRoadScenario = true): SiteR
       /* keep default */
     }
     const why = err instanceof Error ? err.message : String(err);
-    return fail(origin, [], [
+    const result = fail(origin, [], [
       { code: 'internal', severity: 'error', message: `The tool could not compute this plot because of an unexpected problem with its shape or road data (${why}). Try redrawing the plot or checking the road widths.` },
     ]);
+    result.rules = uncheckedRules(input);
+    return result;
   }
+}
+
+function uncheckedRules(input: SiteInput): RuleEval[] {
+  const disabled = new Set(Array.isArray(input?.options?.disabledRules) ? input.options.disabledRules : []);
+  return Object.values(RULES).filter(r=>disabled.has(r.id)).map(r=>({
+    id:r.id,title:r.title,clause:r.clause,confidence:r.confidence,
+    enabled:false,applies:false,value:'Not checked (switched off); no valid study',
+  }));
 }
 
 /** Zone check: zoneOverlaps when given, else zoneCode. Returns an error issue, or info/no issue. */
@@ -80,7 +93,7 @@ function zoneIssue(input: SiteInput): Issue | null {
   return null;
 }
 
-function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteResult {
+function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parents = new Map<string, SiteResult>(), retain = true): SiteResult {
   const opts = input.options;
   const raw = input.plot;
   const origin = originOf(raw);
@@ -233,11 +246,67 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
     };
   });
 
-  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork, roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork, roadForbidden, roadOverlap: issues.some(i => i.code === 'plot-in-road'), waterKnown: input.waterways !== undefined, water, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
   if (!designs[1].feasible) {
     const alternative = designC(dctx, designs[0]);
     if (alternative) designs.push(alternative);
+  }
+  // Removing a restriction broadens the candidate set, but the bounded
+  // mask/podium search is not exhaustive. Include the winning stricter
+  // candidates as a fallback and recheck them in the CURRENT context.
+  // R10 and R18 are allowances, not restrictions: removing them can tighten
+  // the legal envelope. Keep their current setting in every parent search.
+  const searchRules = new Set(['R3','R5','R13','R14','R17','R19','R20','R21','R22','R23','R24','R26','R27','R32',
+    def.openSpaceRuleId, def.parking.ruleId, def.zoneUse.ruleId, ...def.ruleIds.filter(id=>id==='R31')]);
+  if (!opts.blankWallEdges?.length) searchRules.delete('R22');
+  if (!water.near.length) searchRules.delete('R27');
+  const relaxed = [...new Set(opts.disabledRules.filter(id=>searchRules.has(id)))];
+  const best = () => Math.max(0,...designs.filter(d=>d.feasible).map(d=>d.gfaM2));
+  const improvesFit = (d: Design) => d.feasible && (d.gfaM2 > best()+1e-6 ||
+    // R19 changes the number of floors used to size A's footprint. Keep a
+    // fitting A even if an independently fitting tower has more total area.
+    (d.id==='A' && !ruleEnabled(opts,'R19') && (!designs[0].feasible || d.gfaM2>designs[0].gfaM2+1e-6)));
+  if (retain && relaxed.length) {
+    // Single and paired switches include every immediate stricter state.
+    // For larger sets, bound work by retaining the baseline and each
+    // one-switch state rather than enumerating an exponential power set.
+    const fixed = opts.disabledRules.filter(id=>!searchRules.has(id));
+    const states = relaxed.length <= 2
+      ? relaxed.map(id=>opts.disabledRules.filter(x=>x!==id))
+      : [fixed,...relaxed.map(id=>[...fixed,id])];
+    for (const disabledRules of states) {
+      const key = [...disabledRules].sort().join(',');
+      let parent = parents.get(key);
+      if (!parent) {
+        parent = computeSiteInner({...input,options:{...opts,disabledRules}},false,parents,relaxed.length<=2);
+        parents.set(key,parent);
+      }
+      for (const candidate of parent.designs.filter(improvesFit)) {
+        const checked = retainDesign(candidate,dctx);
+        if (!improvesFit(checked)) continue;
+        // Preserve B's larger rejected/conditional tower and width preview.
+        // A previously fitting B can instead occupy the alternative slot.
+        if (checked.id==='B' && !designs[1].feasible) {
+          checked.id='C';
+          checked.name='Retained tower on podium';
+        } else if (checked.id==='A' && ruleEnabled(opts,'R19') && !ruleEnabled(opts,'R20') &&
+          designs[0].isHighRise && !designs[0].feasible) {
+          // Keep the extra-large A attempt visible with its failed checks,
+          // alongside the formerly fitting, smaller search candidate.
+          checked.id='C';
+          checked.name='Retained mid-rise';
+        }
+        const index = designs.findIndex(d=>d.id===checked.id);
+        if (index<0) designs.push(checked);
+        else designs[index]=checked;
+      }
+    }
+    // A recovered low-rise can still seed its own garden alternative.
+    if (!designs[1].feasible && !designs.some(d=>d.id==='C')) {
+      const alternative = designC(dctx, designs[0]);
+      if (alternative) designs.push(alternative);
+    }
   }
   // Disagreement with the map calls for verification, even when the computed
   // geometry clears the limits. Never upgrade a genuinely failed check.
@@ -297,6 +366,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
       if (tower) towerScenario = {roadId:road.id,roadName:road.name||road.id,widthM:need,gfaM2:tower.gfaM2,heightM:tower.heightM,units:tower.units,feasible:tower.feasible,checks:tower.checks};
     }
   }
+  for (const d of designs) discloseDisabledChecks(d,opts);
   return {
     ok: true,
     issues,
@@ -371,7 +441,9 @@ function ruleEvals(
   return Object.values(RULES).map((r) => {
     const [value, base] = v[r.id] ?? ['', true];
     const applies = base && (!typeRules.has(r.id) || mine.has(r.id));
-    return { id: r.id, title: r.title, value, clause: r.clause, confidence: r.confidence, enabled: ruleEnabled(o, r.id), applies };
+    const enabled = ruleEnabled(o,r.id);
+    const note = r.id==='R10' || r.id==='R18' ? ' Removing this allowance may reduce floor area.' : r.id==='R34' ? ' Road-width data validation remains active.' : '';
+    return { id: r.id, title: r.title, value: enabled ? value : `Not checked (switched off): ${value}.${note}`, clause: r.clause, confidence: r.confidence, enabled, applies };
   });
 }
 

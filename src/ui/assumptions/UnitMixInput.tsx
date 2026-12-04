@@ -226,7 +226,7 @@ function OutcomeRow({ d, rooms }: { d: Design; rooms?: boolean }) {
     <tr data-testid={`mix-outcome-${d.id}`} data-parking={d.parkingRequired} data-units={d.units}>
       <td>
         <span className="font-medium">{d.id}</span>
-        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.id === 'C' ? 'Garden low-rise' : d.id === 'B' ? (d.feasible ? 'Tower' : 'Conditional tower') : d.feasible ? 'Mid-rise' : 'Mid-rise (does not fit)'}</span>
+        <span className="block text-[11.5px] text-[var(--c-muted)]">{d.id === 'C' ? d.name : d.id === 'B' ? (d.feasible ? 'Tower' : 'Conditional tower') : d.feasible ? 'Mid-rise' : 'Mid-rise (does not fit)'}</span>
       </td>
       <td className="r">{n0(d.units)}</td>
       {!rooms && <td className="r">{n0(big)}</td>}

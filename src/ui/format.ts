@@ -40,7 +40,7 @@ export function planeMarginNote(margin: number): string {
 /** The presence of an actual R17/R18 scheme check, not just a height value,
  * determines whether the plane was tested. Shared by map, card and report. */
 export function heightPlaneCaption(d: Design, style: 'card' | 'report' | 'map' = 'card'): string {
-  const check = d.checks.find(c => c.ruleId === 'R17' || c.ruleId === 'R18');
+  const check = d.checks.find(c => !c.notChecked && (c.ruleId === 'R17' || c.ruleId === 'R18'));
   if (!check) return 'height plane not checked';
   const note = style === 'map' ? '' : planeMarginNote(d.heights?.heightPlaneMarginM ?? NaN);
   return style === 'report' ? `tested against the height plane (${check.ruleId})${note}` : `height plane, ${check.ruleId}${note}`;

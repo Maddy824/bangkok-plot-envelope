@@ -214,3 +214,18 @@ test('fourth review: zero or one fitting option stays clear in the study, report
     await expect(page.getByTestId('design-options')).toContainText(expected);
   }
 });
+
+test('rule toggles: both FAR caps off disclose the remaining modelling limit', async ({ page }) => {
+  await openWithPlot(page);
+  for (const id of ['R3','R26']) {
+    await page.getByTestId('rule-toggle-'+id).click();
+    await page.waitForFunction(id => window.__app.isSettled() && window.__app.getResult()?.rules.find(r=>r.id===id)?.enabled===false,id);
+    await expect(page.locator('#rule-'+id)).toContainText(/not checked/i);
+  }
+  await expect(page.locator('#rules')).toContainText(/R3 and R26 are off.*modelling search limit, not a legal cap/i);
+  await page.getByTestId('share-study').click();
+  await expect(page.getByTestId('report-volume')).toContainText(/R3 and R26 are off.*modelling search limit, not a legal cap/i);
+  for (const id of ['R3','R26']) {
+    await expect(page.getByTestId('report-rule').filter({hasText:new RegExp('^'+id+' ·')})).toContainText(/not checked/i);
+  }
+});

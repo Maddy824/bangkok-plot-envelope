@@ -62,7 +62,7 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 - Seven-decimal drawing-coordinate rounding can split a nearly collinear cleaned side after an unrelated corner edit; its saved manual choice can be lost. Check and reselect the frontage after such an edit. Choices are not transferred onto newly split sides.
 - Sun/shadow is approximate: footprint prisms, estimated neighbour heights and a 250 m neighbour search, not a certified daylight analysis.
 
-- Rule-switch edge cases observed during verification (calculations unchanged): R19 off can lose the valid A in the bounded search; R20 off can produce an extra-large A without R23/R24 checks; disabling both FAR caps retains a nominal FAR 10. R27 off removes the water mask. Treat these as counterfactuals, never permitted schemes.
+- Rule switches: every disabled rule is labelled **Not checked** in the study and report. Single-rule and paired restriction relaxations retain and recheck a better-fitting option from the stricter search; for larger sets the fallback search is bounded to the baseline and single-rule alternatives. R19/R20 off relax the A search, not the actual high-rise/extra-large classification; remaining R23/R24 and other applicable checks still apply. With R3 and R26 off, nominal FAR 10 remains an explicitly disclosed modelling search/coverage limit (not a legal cap). R10 and R18 grant allowances, so switching them off can tighten the result. R27 off removes the water setback mask; the independent water-overlap diagnostic remains. Treat these studies as counterfactuals, never permitted schemes.
 
 ## Performance
 

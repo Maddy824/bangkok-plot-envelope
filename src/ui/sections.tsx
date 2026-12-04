@@ -1073,7 +1073,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
       )}
       {d.variant && (
         <p className="mt-2 text-[12px] text-[var(--c-muted)]" data-testid="variant">
-          {d.id === 'C' ? 'Garden alternative: ' : `Best of ${d.variantsTried ? n0(d.variantsTried) : 'several'} layouts tried: `}{d.variant}
+          {d.id === 'C' && d.name === 'Garden low-rise' ? 'Garden alternative: ' : `Best of ${d.variantsTried ? n0(d.variantsTried) : 'several'} layouts tried: `}{d.variant}
         </p>
       )}
 
@@ -1097,13 +1097,13 @@ export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
         <SubHead right={<Counts d={d} />}>Scheme {d.id} checklist</SubHead>
         <ul className="divide-y divide-[var(--c-line)] border-y border-[var(--c-line)]">
           {d.checks.map((c, i) => (
-            <li key={c.ruleId + i} data-testid="check-row" data-status={c.status} className="flex gap-2.5 py-2.5">
+            <li key={c.ruleId + i} data-testid="check-row" data-rule-id={c.ruleId} data-status={c.status} className="flex gap-2.5 py-2.5">
               <StatusIcon status={c.status} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-[13.5px] font-medium">{c.label}</span>
                   <span className="flex-none text-[12px] font-medium" style={{ color: STATUS_COLOUR[c.status] }}>
-                    {STATUS_LABEL[c.status]}
+                    {c.notChecked ? 'Not checked' : STATUS_LABEL[c.status]}
                   </span>
                 </div>
                 <div className="num mt-0.5 grid grid-cols-[auto_1fr] gap-x-2 text-[12.5px] text-[var(--c-ink-2)]">
