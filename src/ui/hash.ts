@@ -154,3 +154,16 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   if (more.length) problem = [problem, ...more].filter(Boolean).join(' ');
   return { saved: out, problem };
 }
+
+/** A shared link is a complete study, not a patch over the current one. */
+export function restoreHash(hash: string): { saved: Required<HashState>; problem: string | null } {
+  const { saved, problem } = readHash(hash);
+  return {
+    saved: {
+      plot: null, buildingType: 'condo', widthOverrides: {}, frontageOverride: {},
+      disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null,
+      ...saved,
+    },
+    problem,
+  };
+}

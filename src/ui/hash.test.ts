@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { encodeHash, readHash } from './hash';
+import { encodeHash, readHash, restoreHash } from './hash';
 import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState } from '../store';
 
@@ -157,4 +157,15 @@ describe('frontage choices in shared links', () => {
     expect(r.saved.frontageOverride).toBeUndefined();
     expect(r.problem).toMatch(/frontage/i);
   });
+});
+
+it('history navigation replaces the whole study, including omitted options', () => {
+  const previous = restoreHash('#' + GOOD + '&w=osm-1:12&f=0:&off=R14&b=10&d=B&r=highrise&u=studio:30:100').saved;
+  const next = restoreHash('#' + GOOD.replace('t=condo', 't=office'));
+  expect(next.problem).toBeNull();
+  expect({ ...previous, ...next.saved }).toEqual({
+    plot: readHash('#' + GOOD).saved.plot, buildingType: 'office', widthOverrides: {},
+    frontageOverride: {}, disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null,
+  });
+  expect(restoreHash('').saved.plot).toBeNull();
 });
