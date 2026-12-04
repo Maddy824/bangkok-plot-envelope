@@ -116,10 +116,10 @@ function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], hint =
 }
 
 /** Width-dependent warning uses the same projected stretches, in the wider hint band. */
-export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[], override: Record<number, string | null> | undefined): FrontageHint[] {
+export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[]): FrontageHint[] {
   const out: FrontageHint[] = [];
   for (const e of edges) {
-    if (e.roadId || (override && Object.prototype.hasOwnProperty.call(override, e.index))) continue;
+    if (e.roadId) continue;
     const spans = adjoiningSpans(ring[e.index], ring[(e.index + 1) % ring.length], e.lengthM, roads, true);
     let best: FrontageHint | null = null;
     for (const s of spans) {

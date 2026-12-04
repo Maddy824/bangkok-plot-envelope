@@ -1130,3 +1130,80 @@ describe('seventh review', () => {
     expect(retainFrontage(before,after,{0:'south',1:'east',2:null,3:'west'})).toEqual({2:null,3:'west'});
   });
 });
+
+describe('eighth review', () => {
+  it('width sensitivity retains valid frontage when the selected rear road stops adjoining', () => {
+    const i = input(rect(40,50), [
+      road(12,-6,'south'),
+      road(8,56.5,'north'),
+    ]);
+    const manual = {...i,frontageOverride:{2:'north'}};
+    expect(computeSite(manual,false).ok).toBe(true);
+    const expected = computeWidthSensitivity(i,'north');
+    expect(expected.samples.find(s=>s.widthM===6)!.bestGfaM2).toBeGreaterThan(0);
+    expect(computeWidthSensitivity(manual,'north').samples).toEqual(expected.samples);
+  });
+
+  it('a narrowed trial drops only the unsupported sampled-road choice and preserves other disputes', () => {
+    const i = input(rect(40,50), [
+      road(12,-6,'south'),
+      road(8,56.5,'north'),
+      road(12,-6,'junction',[[300,-6],[300,-100]]),
+    ]);
+    const at6 = (i:SiteInput) => computeWidthSensitivity(i,'north').samples.find(s=>s.widthM===6)!;
+    expect(at6(i).towerAllowed).toBe(true);
+    const disputed = {...i,frontageOverride:{0:null}};
+    expect(at6(disputed).towerAllowed).toBe(false);
+    const manual = {...i,frontageOverride:{0:null,2:'north'}};
+    expect(at6(manual)).toEqual(at6(disputed));
+    expect(manual.frontageOverride).toEqual({0:null,2:'north'});
+    const narrowed = {...manual,roads:i.roads.map(r=>r.id==='north'?{...r,widthM:6}:r)};
+    // The actual study still refuses an unsupported assignment.
+    expect(computeSite(narrowed,false).issues.some(x=>x.code==='frontage-override-refused')).toBe(true);
+    // An already invalid selection is not silently disregarded by sensitivity.
+    expect(at6(narrowed).bestGfaM2).toBe(0);
+  });
+
+  it('sensitivity still reports zero where a narrowed road leaves genuinely no frontage', () => {
+    const i = input(rect(40,50),[road(8,56.5,'north')]);
+    const manual = {...i,frontageOverride:{2:'north'}};
+    expect(computeSite(manual,false).ok).toBe(true);
+    expect(computeWidthSensitivity(manual,'north').samples).toEqual(computeWidthSensitivity(i,'north').samples);
+    expect(computeWidthSensitivity(manual,'north').samples.find(s=>s.widthM===6)!.bestGfaM2).toBe(0);
+  });
+
+  it('No road on an automatically unfronted side retains its width-dependent warning', () => {
+    const i = input(rect(40,50), [road(12),road(6,57,'north')]);
+    const auto = computeSite(i,false);
+    const hint = auto.issues.find(x=>x.code==='frontage-width-dependent' && x.edgeIndices?.includes(2));
+    expect(hint).toBeDefined();
+    const manual = computeSite({...i,frontageOverride:{2:null}},false);
+    expect(manual.ok).toBe(true);
+    expect(manual.issues).toContainEqual(hint);
+  });
+
+  it.each(['office','hotel'] as const)('a small %s does not need a road-eligibility warning', buildingType => {
+    const i = {...input(rect(25,30),[road(8)]),buildingType};
+    const auto = computeSite(i,false);
+    const rule = buildingType==='office' ? 'R8a' : 'R8b';
+    const a = scheme(auto,'A');
+    expect(buildingType==='office' ? a.gfaM2*0.75<=10000 : a.units<=80).toBe(true);
+    expect(check(auto,rule,'A').status).toBe('pass');
+    const manual = computeSite({...i,frontageOverride:{0:null}},false);
+    expect(check(manual,rule,'A')).toEqual(check(auto,rule,'A'));
+    expect(check(manual,'R14','A').status).toBe('warn');
+  });
+
+  it.each(['office','hotel'] as const)('a large %s at a qualifying station does not depend on road eligibility', buildingType => {
+    const i = {...input(rect(50,60),[road(12)]), buildingType};
+    i.options.stationDistanceM = 250;
+    const rule = buildingType==='office' ? 'R8a' : 'R8b';
+    const auto = computeSite(i,false);
+    const b = scheme(auto,'B');
+    expect(buildingType==='office' ? b.gfaM2*0.75>10000 : b.units>80).toBe(true);
+    expect(check(auto,rule).status).toBe('pass');
+    const manual = computeSite({...i,frontageOverride:{0:null}},false);
+    expect(check(manual,rule)).toEqual(check(auto,rule));
+    expect(check(manual,'R14').status).toBe('warn');
+  });
+});

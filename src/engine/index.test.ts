@@ -298,19 +298,19 @@ describe('frontage that depends on the road width', () => {
     expect(h.message).toMatch(/12\.0 m/);
   });
 
-  it('warns on a plot that fronts another road', () => {
+  it('warns on a plot that fronts another road, even when marked No road', () => {
     const res = computeSite(input(plot, [main, soi(12)]));
     expect(res.ok).toBe(true);
     expect(hint(res)!.edgeIndices).toEqual([1]);
+    expect(hint(computeSite(input(plot, [main, soi(12)], { frontageOverride: { 1: null } })))).toEqual(hint(res));
   });
 
-  it(`no warning once it is a frontage, beyond ${ASSUMPTIONS.frontageHintM} m, across the edge, or when the user marked the edge`, () => {
+  it(`no warning once it is a frontage, beyond ${ASSUMPTIONS.frontageHintM} m, or across the edge`, () => {
     expect(hint(computeSite(input(plot, [soi(14)])))).toBeUndefined();
     expect(hint(computeSite(input(plot, [main, roadNS('far', 12, 56)])))).toBeUndefined(); // 16 m off
     // a road heading away from edge 2 at right angles, ending 10 m from its midpoint
     const across: RoadInput = { id: 'across', name: 'across', centerline: ll([[50, 20], [300, 20]]), widthM: 12, widthSource: 'user' };
     expect(hint(computeSite(input(plot, [main, across])))).toBeUndefined();
-    expect(hint(computeSite(input(plot, [main, soi(12)], { frontageOverride: { 1: null } })))).toBeUndefined();
   });
 });
 

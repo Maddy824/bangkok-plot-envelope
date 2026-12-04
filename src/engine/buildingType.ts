@@ -1,6 +1,6 @@
 // Reads the building-type registry (rules.ts BUILDING_TYPES). Formulas here are per *kind*
 // (zone-use gate, unit counting, parking formula), never per type id.
-import type { Issue, UnitMixEntry } from './types';
+import type { Design, Issue, UnitMixEntry } from './types';
 import { ASSUMPTIONS, BUILDING_TYPES, RULES, ruleEnabled, type BuildingTypeDef, type ParkingKind } from './rules';
 
 const TYPES: Record<string, BuildingTypeDef> = BUILDING_TYPES;
@@ -30,6 +30,15 @@ export function typeSpecificRuleIds(): Set<string> {
 
 export function ownRuleIds(def: BuildingTypeDef): string[] {
   return [def.zoneUse.ruleId, def.openSpaceRuleId, def.parking.ruleId, ...def.ruleIds];
+}
+
+/** Road eligibility matters only when neither the size nor the station alternative suffices. */
+export function zoneUseGate(def: BuildingTypeDef, d: Pick<Design, 'gfaM2' | 'units'>, station: number | null) {
+  const g = def.zoneUse;
+  const amount = g.measure === 'operatingArea' ? d.gfaM2 * def.netToGross : d.units;
+  const needsRoad = g.measure !== 'none' &&
+    !(amount <= (g.limit ?? Infinity) || (station !== null && station <= (g.stationM ?? -Infinity)));
+  return { amount, needsRoad };
 }
 
 // ---------------------------------------------------------------------------

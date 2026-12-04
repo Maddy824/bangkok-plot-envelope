@@ -3,7 +3,7 @@
 // Plates are cut from the envelope region at each floor (massing.ts); several variants are tried per design.
 import type { Binding, Check, Design, EdgeInfo, Floor, FloorUse, FrontageSpan, Ring, RoadInput, RoadNetwork, SiteOptions, Totals, UnitMixEntry, XY } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
-import { countUnits, parkingRuleText, requiredParking, type UnitCount } from './buildingType';
+import { countUnits, parkingRuleText, requiredParking, zoneUseGate, type UnitCount } from './buildingType';
 import type { EnvModel } from './envelope';
 import { edgeDistances, roadSetbackStretches, setbackStretches, stretchStrip, type Regime } from './setbacks';
 import { candidateAngles, roofSquareFits } from './rect';
@@ -1008,10 +1008,11 @@ function zoneUseCheck(d: Design, ctx: DesignContext): Check | null {
   const station = ctx.opts.stationDistanceM;
   const limit = g.limit ?? Infinity, roadMin = g.roadMinM ?? Infinity, stationMax = g.stationM ?? -Infinity;
   const pct = fmt(ctx.def.netToGross * 100);
-  const [amount, required, what] = g.measure === 'operatingArea'
-    ? [d.gfaM2 * ctx.def.netToGross, `Operating area ≤ ${fmt(limit)} m²`, `≈ ${fmt(d.gfaM2 * ctx.def.netToGross)} m² operating area (${pct}% of GFA, assumption)`]
-    : [d.units, `≤ ${fmt(limit)} ${ctx.def.unitNoun}`, `${d.units} ${ctx.def.unitNoun} (assumption: ${pct}% of floor area ÷ unit size)`];
-  const ok = amount <= limit || road >= roadMin || (station !== null && station <= stationMax);
+  const { amount, needsRoad } = zoneUseGate(ctx.def, d, station);
+  const [required, what] = g.measure === 'operatingArea'
+    ? [`Operating area ≤ ${fmt(limit)} m²`, `≈ ${fmt(amount)} m² operating area (${pct}% of GFA, assumption)`]
+    : [`≤ ${fmt(limit)} ${ctx.def.unitNoun}`, `${amount} ${ctx.def.unitNoun} (assumption: ${pct}% of floor area ÷ unit size)`];
+  const ok = !needsRoad || road >= roadMin;
   return {
     ruleId: g.ruleId,
     label: g.label,

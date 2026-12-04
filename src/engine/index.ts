@@ -6,7 +6,7 @@
 // EdgeInfo.sourceIndex maps back to the drawn edge.
 import type { Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, SiteResult, XY } from './types';
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
-import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue } from './buildingType';
+import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue, zoneUseGate } from './buildingType';
 import { makeFrame } from './geo';
 import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
@@ -169,7 +169,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
       issues.push({ code: 'frontage-manual', severity: 'info', message: `Manual frontage assumption: ${summary}. Other sides are automatic. All mapped adjoining stretches still constrain R14, R17/R18 and R23 and count for road eligibility; confirm the actual road boundaries and access on site.` });
     }
   }
-  for (const h of frontageHints(ring, roads, edgesRaw, input.frontageOverride)) {
+  for (const h of frontageHints(ring, roads, edgesRaw)) {
     const name = input.roads.find((r) => r.id === h.roadId)?.name || h.roadId;
     issues.push({
       code: 'frontage-width-dependent',
@@ -246,6 +246,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
     const sides = `${frontageConflicts.length === 1 ? 'side' : 'sides'} ${frontageConflicts.map(i=>i+1).join(', ')}`;
     for (const d of designs) for (const c of d.checks) {
       if (!affected.has(c.ruleId)) continue;
+      if (c.ruleId === def.zoneUse.ruleId && !zoneUseGate(def, d, opts.stationDistanceM).needsRoad) continue;
       if (c.status === 'pass') c.status = 'warn';
       c.actual += `; manual frontage disagrees with the map on ${sides}; all mapped stretches retained`;
     }
