@@ -97,18 +97,18 @@ This is a concept-stage feasibility tool, not legal advice. What it does not che
 
 Measured with [scripts/measure-perf.mjs](scripts/measure-perf.mjs). Each run used Chrome 1440×900, a fresh browser context with the HTTP cache disabled (cold cache), and **4× CPU slowdown** via the DevTools protocol. The plot was drawn with real mouse clicks and closed by clicking its first vertex. The orbit was a 180° camera turn over 6 s at 60° pitch. Raw output: [docs/perf.json](docs/perf.json) (local production build via `vite preview`) and [docs/perf-live.json](docs/perf-live.json) (the live GitHub Pages site).
 
-Latest, live site, Fri 4 Dec 20:35 IST (commit 792ad3d: engine in workers, lazy loading, the resize fix). Two GPU modes, because this machine's GPU flatters the frame times: **real** is the Apple M4 Max; **software** is Chrome's SwiftShader renderer (`--gpu swiftshader`), a pessimistic stand-in for a weak laptop GPU. Raw output: [docs/perf-live-real.json](docs/perf-live-real.json), [docs/perf-live-swiftshader.json](docs/perf-live-swiftshader.json).
+Latest, live site, Fri 4 Dec 21:40 IST (commit 64efeb0). Two GPU modes, because this machine's GPU flatters the frame times: **real** is the Apple M4 Max; **software** is Chrome's SwiftShader renderer (`--gpu swiftshader`), a pessimistic stand-in for a weak laptop GPU. Raw output: [docs/perf-live-real.json](docs/perf-live-real.json), [docs/perf-live-swiftshader.json](docs/perf-live-swiftshader.json).
 
 | Run | GPU | Time to first map | First envelope | Orbit frame time p95 | Huge plot (≈50,000 m²): longest main-thread task, frames in 1.8 s |
 |---|---|---|---|---|---|
-| 1 | real | 1,804 ms | 427 ms | 16.7 ms (60 fps) | 57 ms, 63 |
-| 2 | real | 1,744 ms | 379 ms | 16.8 ms | none over 50 ms, 69 |
-| 3 | real | 1,219 ms | 386 ms | 16.7 ms | none over 50 ms, 68 |
-| 1 | software | 2,706 ms | 663 ms | 33.4 ms (≈35 fps) | 50 ms, 17 |
-| 2 | software | 1,987 ms | 669 ms | 33.4 ms | 51 ms, 20 |
-| 3 | software | 3,217 ms | 495 ms | 33.4 ms | 50 ms, 20 |
+| 1 | real | 1,853 ms | 474 ms | 16.8 ms (60 fps) | 50 ms, 66 |
+| 2 | real | 1,683 ms | 380 ms | 16.7 ms | 50 ms, 66 |
+| 3 | real | 1,560 ms | 430 ms | 16.7 ms | 50 ms, 66 |
+| 1 | software | 2,777 ms | 658 ms | 33.4 ms (≈34 fps) | none over 50 ms, 57 |
+| 2 | software | 3,156 ms | 624 ms | 33.4 ms (≈35 fps) | 50 ms, 59 |
+| 3 | software | 2,804 ms | 626 ms | 33.4 ms (≈31 fps) | none over 50 ms, 57 |
 
-What changed since the earlier table: the huge plot used to freeze the page for 0.6–3 s; it now computes in a worker with no main-thread task over about 60 ms. On the software GPU the orbit went from about 24 fps to about 35 fps once a canvas resize during automatic plot fitting was removed. The first envelope is about 2× slower than before the worker move (about 190 ms then, 380–430 ms now on the real GPU) because the result now crosses a worker boundary and the worker loads its own copy of the site data; warming the worker at load brought it down from about 400 ms locally to 330 ms, and it is still the slowest step a user feels.
+What changed since the earlier table: the huge plot used to freeze the page for 0.6–3 s; it now computes in a worker with no main-thread task over about 60 ms. On the software GPU the orbit went from about 24 fps to about 31–35 fps once a canvas resize during automatic plot fitting was removed. The first envelope is about 2× slower than before the worker move (about 190 ms then, 380–470 ms now on the real GPU) because the result now crosses a worker boundary and the worker loads its own copy of the site data; warming the worker at load brought it down from about 400 ms locally to 330 ms, and it is still the slowest step a user feels.
 
 Earlier (Fri 4 Dec afternoon, engine on the main thread, real GPU only):
 
