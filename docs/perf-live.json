@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-04T10:46:52.277Z",
+  "base": "https://maddy824.github.io/bangkok-plot-envelope/",
+  "cpuThrottle": 4,
+  "results": [
+    {
+      "run": 1,
+      "mapMs": 1864,
+      "envelopeMs": 191,
+      "orbitP95Ms": 16.8,
+      "orbitMeanMs": 16.7,
+      "frames": 360,
+      "plotAreaM2": 2449,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 2,
+      "mapMs": 1199,
+      "envelopeMs": 193,
+      "orbitP95Ms": 16.8,
+      "orbitMeanMs": 16.7,
+      "frames": 361,
+      "plotAreaM2": 2449,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    },
+    {
+      "run": 3,
+      "mapMs": 2047,
+      "envelopeMs": 193,
+      "orbitP95Ms": 16.7,
+      "orbitMeanMs": 16.7,
+      "frames": 360,
+      "plotAreaM2": 2449,
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)"
+    }
+  ]
+}

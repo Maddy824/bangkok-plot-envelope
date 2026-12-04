@@ -84,16 +84,23 @@ This is a concept-stage feasibility tool, not legal advice. What it does not che
 
 ## Performance
 
-Measured with [scripts/measure-perf.mjs](scripts/measure-perf.mjs) on the production build (`vite preview`). Each run used Chrome 1440×900, a fresh browser context with the HTTP cache disabled (cold cache), and **4× CPU slowdown** via the DevTools protocol. The plot was drawn with real mouse clicks and closed by clicking its first vertex. The orbit was a 180° camera turn over 6 s at 60° pitch. Raw output is in [docs/perf.json](docs/perf.json).
+Measured with [scripts/measure-perf.mjs](scripts/measure-perf.mjs). Each run used Chrome 1440×900, a fresh browser context with the HTTP cache disabled (cold cache), and **4× CPU slowdown** via the DevTools protocol. The plot was drawn with real mouse clicks and closed by clicking its first vertex. The orbit was a 180° camera turn over 6 s at 60° pitch. Raw output: [docs/perf.json](docs/perf.json) (local production build via `vite preview`) and [docs/perf-live.json](docs/perf-live.json) (the live GitHub Pages site).
 
-| Run | Time to first map | First envelope after closing the plot | Orbit frame time p95 (mean) |
-|---|---|---|---|
-| 1 | 1,815 ms | 1,122 ms | 16.7 ms (16.7) |
-| 2 | 1,177 ms | 369 ms | 16.8 ms (16.7) |
-| 3 | 1,297 ms | 338 ms | 16.7 ms (16.7) |
+Latest (Fri 4 Dec, after the scheme search, limits ranking and width sensitivity were added):
+
+| Run | Where | Time to first map | First envelope after closing the plot | Orbit frame time p95 (mean) |
+|---|---|---|---|---|
+| 1 | local build | 1,182 ms | 188 ms | 16.8 ms (16.7) |
+| 2 | local build | 1,115 ms | 225 ms | 16.8 ms (16.7) |
+| 3 | local build | 1,092 ms | 203 ms | 16.8 ms (16.7) |
+| 1 | live site | 1,864 ms | 191 ms | 16.8 ms (16.7) |
+| 2 | live site | 1,199 ms | 193 ms | 16.8 ms (16.7) |
+| 3 | live site | 2,047 ms | 193 ms | 16.7 ms (16.7) |
+
+First slice (same method, local build): first map 1,177–1,815 ms, first envelope 338–1,122 ms, orbit p95 16.7–16.8 ms.
 
 Caveats:
 - The CPU was slowed down, but the GPU was this machine's Apple M4 Max, much stronger than a typical laptop's, so the frame times are optimistic. 16.7 ms is the 60 Hz display cap, i.e. no dropped frames.
-- Run 1's slower envelope includes first-time shader compilation.
-- The engine itself takes 5–20 ms per recompute unthrottled (shown in the map footer). I haven't yet profiled how the rest of the ~340 ms after closing splits between drawing-tool events, panel re-render and layer upload.
-- The JS bundle is 2.4 MB (658 KB gzipped); site data is about 0.8 MB gzipped.
+- The engine takes about 4 ms per recompute on the example plot, but about 38 ms on a wavy 40-vertex test plot, unthrottled. Live editing of complex outlines on a slow laptop is estimated at about 150 ms per update (38 ms × 4), roughly 6–7 updates a second; not measured on a real low-end laptop. The limits ranking (about 50 ms) and width sensitivity (30–80 ms) run after a short pause, not on every edit.
+- Near the 50,000 m² limit, a whole-block plot computes but stalls the main thread for 0.6–3 s (break test 4); not yet profiled.
+- The JS bundle is 2.4 MB (671 KB gzipped); site data is about 0.85 MB gzipped.
