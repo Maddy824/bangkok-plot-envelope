@@ -31,7 +31,7 @@ function ceilingAtPoint(input: SiteInput, p: XY): number {
   const f = makeFrame(r.origin);
   const toRes = (q: XY) => f.toLocal(ll(q));
   const roads = input.roads.map((x) => ({ id: x.id, widthM: x.widthM, line: straightRoadLine(x.centerline.map((q) => f.toLocal(q))), privateLane: isPrivateLane(x) }));
-  const gov = governing(r.plotLocal, buildPlanes(r.plotLocal, detectFrontage(r.plotLocal, roads, input.frontageOverride), roads, input.roadNetwork ?? buildRoadNetwork(input.roads)), input.options);
+  const gov = governing(r.plotLocal, buildPlanes(r.plotLocal, detectFrontage(r.plotLocal, roads), roads, input.roadNetwork ?? buildRoadNetwork(input.roads)), input.options);
   return ceilingAt(gov, toRes(p), Infinity);
 }
 

@@ -237,7 +237,7 @@ export function evaluate(c: GtCase, v?: Variant): { row: Row; result: SiteResult
 
   // exact extrema at vertices of clipped governing cells, including interior road-plane boundaries
   const localRoads = input.roads.map((r) => ({ id: r.id, widthM: r.widthM, line: straightRoadLine(r.centerline.map((p) => frame.toLocal(p))), privateLane: isPrivateLane(r) }));
-  const planes = buildPlanes(ring, detectFrontage(ring, localRoads, input.frontageOverride), localRoads, input.roadNetwork ?? buildRoadNetwork(input.roads));
+  const planes = buildPlanes(ring, detectFrontage(ring, localRoads), localRoads, input.roadNetwork ?? buildRoadNetwork(input.roads));
   const gov = governing(ring, planes, input.options);
   const { min: pMin, max: pMax } = planeExtrema(gov, fpUnion);
   const hasPlane = gov.pieces.length > 0 && isFinite(pMin);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { EXAMPLE_PLOT } from '../src/ui/format';
 import { plotSides } from '../src/engine/plotSides';
+import { roundPlotCoordinate } from '../src/engine/geo';
 import type { GeoJSONSource } from 'maplibre-gl';
 
 async function settled(page: Page) {
@@ -24,7 +25,7 @@ async function expand(page: Page) {
   await expect(control).toHaveAttribute('open', '');
 }
 
-test('frontage choices update the map, study, report and shared link; unsafe and empty choices recover', async ({ page }) => {
+test('frontage choices update the map, study, report and shared link without removing mapped constraints', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await page.waitForFunction(() => document.body.dataset.mapReady === '1', null, { timeout: 60_000 });
@@ -94,8 +95,25 @@ test('frontage choices update the map, study, report and shared link; unsafe and
   await expect(summary).toContainText('Automatic');
   for (const edge of auto.edges) await select(edge.index).selectOption('none');
   await settled(page);
-  await expect(page.getByTestId('issues')).toContainText('No plot edge faces a public road');
-  await expect.poll(mapSides).not.toContainEqual({hover:false,side:front.index});
+  await expect(side(front.index)).toContainText('the mapped road still limits this side');
+  await expect(summary).toContainText('mapped road remains');
+  await expect(page.getByTestId('issues')).toContainText('the mapped road still limits this side');
+  const disputed = (await page.evaluate(()=>window.__app.getResult()))!;
+  expect(disputed.ok).toBe(true);
+  expect(disputed.edges).toEqual(auto.edges);
+  expect(disputed.envelopes).toEqual(auto.envelopes);
+  expect(disputed.designs.map(d=>d.floors)).toEqual(auto.designs.map(d=>d.floors));
+  expect(disputed.designs.find(d=>d.id==='A')?.checks.find(c=>c.ruleId==='R14')?.status).toBe('warn');
+  expect(disputed.designs.find(d=>d.id==='A')?.checks.find(c=>c.ruleId==='R17'||c.ruleId==='R18')?.status).toBe('warn');
+  await expect.poll(mapSides).toContainEqual({hover:false,side:front.index});
+  await page.getByTestId('share-study').click();
+  await expect(page.getByTestId('report-frontage-conflict').first()).toContainText('the mapped road still limits this side');
+  const warns = page.getByTestId('report-checks-A').locator('[data-status="warn"]');
+  await expect(warns).toContainText('Needs a check');
+  await expect(warns).toContainText('Road setback');
+  await expect(warns).toContainText('Height plane');
+  await page.getByRole('button',{name:'Back to the study'}).click();
+  await expand(page);
   await page.getByRole('button',{name:'Reset to automatic'}).click();
   await settled(page);
   expect(await page.evaluate(()=>window.__app.getResult())).toEqual(auto);
@@ -107,9 +125,12 @@ test('frontage choices update the map, study, report and shared link; unsafe and
   await expect(select(front.index)).toHaveValue('auto');
 });
 
-test('390 px: native keyboard selection, reset, and stale sides removed by a plot edit', async ({ page }) => {
+test('390 px: keyboard selection, rounded plot edits retain untouched sides and discard changed sides', async ({ page }) => {
   await page.setViewportSize({width:390,height:844});
   await open(page);
+  const highPrecision = EXAMPLE_PLOT.map(([x,y])=>[x+0.00000004,y+0.00000004] as [number,number]);
+  await page.evaluate(p=>window.__app.setPlot(p), highPrecision);
+  await settled(page);
   const control = page.getByTestId('frontage-control');
   const summary = control.locator('summary');
   await summary.focus();
@@ -127,7 +148,20 @@ test('390 px: native keyboard selection, reset, and stale sides removed by a plo
   await settled(page);
   await expect(summary).toContainText('1 manual');
   expect(await control.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-  await page.evaluate(p=>window.__app.setPlot(p), EXAMPLE_PLOT.map(([x,y])=>[x+0.00001,y] as [number,number]));
+  const select = (i:number)=>control.getByTestId(`frontage-side-${i}`).getByRole('combobox');
+  await select(2).selectOption('none');
+  await select(3).selectOption('none');
+  await settled(page);
+  const edited = highPrecision.map(roundPlotCoordinate);
+  edited[1] = [edited[1][0]+0.00001,edited[1][1]];
+  await page.evaluate(p=>window.__app.setPlot(p), edited);
+  await settled(page);
+  await expect(summary).toContainText('2 manual');
+  await expand(page);
+  await expect(first).toHaveValue('auto');
+  await expect(select(2)).toHaveValue('none');
+  await expect(select(3)).toHaveValue('none');
+  await page.evaluate(p=>window.__app.setPlot(p), edited.map(([x,y])=>[x+0.00001,y] as [number,number]));
   await settled(page);
   await expect(summary).toContainText('Automatic');
   await expand(page);

@@ -1,6 +1,6 @@
 // The frontage index is the cleaned, counter-clockwise side, never a drawn vertex index.
 import type { LngLat } from './types';
-import { makeFrame } from './geo';
+import { makeFrame, roundPlotCoordinate } from './geo';
 import { cleanRing, ensureCCW } from './polygon';
 import { ASSUMPTIONS } from './rules';
 
@@ -24,10 +24,11 @@ export function plotSides(plot: LngLat[] | null) {
 
 export type FrontageOverride = Record<number, string | null>;
 
-/** Preserve only unchanged physical sides, even if their cleaned indices move. */
+/** Preserve unchanged physical sides at the draw adapter’s coordinate precision,
+ * even if their cleaned indices move or a high-precision link was rounded on edit. */
 export function retainFrontage(before: LngLat[] | null, after: LngLat[] | null, choices: FrontageOverride): FrontageOverride {
   if (!Object.keys(choices).length) return choices;
-  const key = (line: [LngLat,LngLat]) => line.map(p=>p.join(',')).join(';');
+  const key = (line: [LngLat,LngLat]) => line.map(p=>roundPlotCoordinate(p).join(',')).join(';');
   const previous = new Map(plotSides(before).filter(s=>Object.hasOwn(choices,s.index)).map(s=>[key(s.line),choices[s.index]]));
   const next: FrontageOverride = {};
   for (const side of plotSides(after)) {

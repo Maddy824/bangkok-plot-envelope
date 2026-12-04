@@ -5,7 +5,7 @@
 // This is 2 × the distance to the far road boundary: a plane.
 import type { Ring, RoadNetwork, XY } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled } from './rules';
-import { nearestSegment, type DetectedEdge, type LocalRoad } from './frontage';
+import type { DetectedEdge, LocalRoad } from './frontage';
 import { physicalRoadIds } from './roadNetwork';
 import { distToSegment } from './polygon';
 
@@ -90,17 +90,8 @@ export function buildPlanes(ring: Ring, edges: DetectedEdge[], roads: LocalRoad[
     if (!adjoining.has(id)) adjoining.set(id,new Set());
     adjoining.get(id)!.add(segment);
   };
-  for (const e of edges) {
-    for (const s of e.frontageSegments) add(s.roadId,s.segmentIndex);
-    // A manual assignment can have no measured adjoining stretch. Retain
-    // the manual plane without pretending it contributes to measured length.
-    if (e.roadId && !e.frontageSegments.some(s=>s.roadId===e.roadId)) {
-      const r = roads.find(r=>r.id===e.roadId);
-      if (!r || r.line.length<2 || r.privateLane) continue;
-      const a=ring[e.index], b=ring[(e.index+1)%n];
-      add(r.id,nearestSegment([(a[0]+b[0])/2,(a[1]+b[1])/2],r.line).i);
-    }
-  }
+  // Every measured segment is retained, regardless of the user's frontage label.
+  for (const e of edges) for (const s of e.frontageSegments) add(s.roadId,s.segmentIndex);
   for (const group of groups.values()) {
     if (group.some(r=>adjoining.has(r.id))) {
       for (const r of group) for (const i of [...(adjoining.get(r.id)??[])].sort((a,b)=>a-b)) {

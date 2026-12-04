@@ -102,3 +102,5 @@ A running list of things an AI is likely to get wrong in this domain, and things
 - Sat 5 Dec 01:17 IST: Manual frontage is now editable per cleaned side; measured adjacency is required, unsupported selections are refused, and the link and report disclose manual choices.
 
 - Sat 5 Dec 01:38 IST: Sixth review: six failing cases now pass; road identity, shared-cell roof topology and disabled-R23 rejection corrected, compact frontage disclosure added; example unchanged, both latency budgets met, 482 tests and build pass, browser execution blocked by loopback permission.
+
+- Sat 5 Dec 01:55 IST: Seventh review: reproduced both manual frontage bypasses, both eligibility failures and rounded-edit choice loss before fixes; all mapped stretches retained, conflicting choices disclosed with check warnings, untouched sides preserved; 488 tests and build pass, five exact automatic baselines unchanged, report checklist markup verified, browser execution blocked by loopback permission.

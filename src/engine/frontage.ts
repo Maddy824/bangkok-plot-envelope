@@ -31,15 +31,6 @@ export function straightRoadLine(line: XY[]): XY[] {
   return out;
 }
 
-export function nearestSegment(p: XY, line: XY[]): { i: number; d: number } {
-  let best = { i: 0, d: Infinity };
-  for (let i = 0; i + 1 < line.length; i++) {
-    const d = distToSegment(p, line[i], line[i + 1]);
-    if (d < best.d) best = { i, d };
-  }
-  return best;
-}
-
 export interface FrontageHint {
   edge: number;
   roadId: string;
@@ -62,13 +53,13 @@ export interface DetectedEdge extends EdgeInfo {
 
 // Project each road segment onto the side and clip to the offset band. The
 // measured stretch (not an arbitrary point on the side) drives frontage and hints.
-function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], override: string | null | undefined, hint = false): MeasuredSpan[] {
-  if (override === null || length <= 0) return [];
+function adjoiningSpans(a: XY, b: XY, length: number, roads: LocalRoad[], hint = false): MeasuredSpan[] {
+  if (length <= 0) return [];
   const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
   const minCos = Math.cos(ASSUMPTIONS.frontageAngleDeg * Math.PI / 180);
   const parts: {span: MeasuredSpan; offset: number; slope: number}[] = [];
   for (const r of roads) {
-    if (r.privateLane || (override !== undefined && r.id !== override)) continue;
+    if (r.privateLane) continue;
     const reach = hint ? ASSUMPTIONS.frontageHintM : r.widthM / 2 + ASSUMPTIONS.frontageExtraM;
     for (let k = 1; k < r.line.length; k++) {
       const p = r.line[k - 1], q = r.line[k];
@@ -129,7 +120,7 @@ export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[],
   const out: FrontageHint[] = [];
   for (const e of edges) {
     if (e.roadId || (override && Object.prototype.hasOwnProperty.call(override, e.index))) continue;
-    const spans = adjoiningSpans(ring[e.index], ring[(e.index + 1) % ring.length], e.lengthM, roads, undefined, true);
+    const spans = adjoiningSpans(ring[e.index], ring[(e.index + 1) % ring.length], e.lengthM, roads, true);
     let best: FrontageHint | null = null;
     for (const s of spans) {
       if (s.distanceM <= s.widthM / 2 + ASSUMPTIONS.frontageExtraM) continue;
@@ -146,16 +137,15 @@ export function frontageHints(ring: Ring, roads: LocalRoad[], edges: EdgeInfo[],
  * An edge fronts a public road wherever its projected stretch lies within the
  * W/2 + 3 m band and 20° direction tolerance. Choose a deterministic representative road for the edge label; retain measured
  * stretches for setbacks and width gates.
- * A manual choice filters measured public-road stretches; it cannot invent adjacency.
+ * Detection is independent of manual choices: no selection can discard mapped geometry.
  */
-export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<number, string | null> | undefined): DetectedEdge[] {
+export function detectFrontage(ring: Ring, roads: LocalRoad[]): DetectedEdge[] {
   const n = ring.length;
   const out: DetectedEdge[] = [];
   for (let i = 0; i < n; i++) {
     const a = ring[i], b = ring[(i + 1) % n];
     const lengthM = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const marked = override && Object.prototype.hasOwnProperty.call(override, i) ? override[i] : undefined;
-    const spans = adjoiningSpans(a, b, lengthM, roads, marked).sort((a,b) => a.fromM - b.fromM || a.toM - b.toM || a.roadId.localeCompare(b.roadId));
+    const spans = adjoiningSpans(a, b, lengthM, roads).sort((a,b) => a.fromM - b.fromM || a.toM - b.toM || a.roadId.localeCompare(b.roadId));
     const closest = spans.reduce<MeasuredSpan | null>((best, s) => !best || s.distanceM < best.distanceM - 1e-6 || (Math.abs(s.distanceM - best.distanceM) <= 1e-6 && s.roadId < best.roadId) ? s : best, null);
     const roadId = closest?.roadId ?? null;
     const centerlineDistM = closest?.distanceM ?? null;
@@ -166,4 +156,10 @@ export function detectFrontage(ring: Ring, roads: LocalRoad[], override: Record<
     });
   }
   return out;
+}
+
+/** A choice of one road never removes other measured frontage on the side.
+ * No road agrees with the map only where there are no adjoining stretches. */
+export function frontageConflict(edge: EdgeInfo | undefined, choice: string | null | undefined): boolean {
+  return choice !== undefined && (edge?.frontageSpans ?? []).some(s => s.roadId !== choice);
 }

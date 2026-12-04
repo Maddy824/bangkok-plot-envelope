@@ -13,7 +13,7 @@ import {
   type GeoJSONStoreFeatures,
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
-import { makeFrame } from '../engine/geo';
+import { makeFrame, roundPlotCoordinate } from '../engine/geo';
 import type { LngLat } from '../engine';
 import { useApp } from '../store';
 import type * as LayerModule from './layers';
@@ -76,8 +76,6 @@ function padFor(map: MLMap) {
   const h = Math.round(Math.min(120, c.clientWidth * 0.12));
   return { top: v + 30, bottom: v, left: h, right: h };
 }
-
-const round = (p: number[]): LngLat => [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];
 
 export function MapView({ showMassing }: { showMassing: boolean }) {
   const el = useRef<HTMLDivElement>(null);
@@ -390,7 +388,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       lastFromDraw = key;
       draw.clear();
       if (plot && plot.length >= 3) {
-        const ring = plot.map(round);
+        const ring = plot.map(roundPlotCoordinate);
         draw.addFeatures([
           {
             type: 'Feature',
@@ -467,7 +465,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       const readPlot = (): LngLat[] | null => {
         const f = draw!.getSnapshot().find((x) => x.geometry.type === 'Polygon');
         if (!f) return null;
-        const ring = (f.geometry.coordinates as number[][][])[0].map(round);
+        const ring = (f.geometry.coordinates as number[][][])[0].map(roundPlotCoordinate);
         if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
         return ring.length >= 3 ? ring : null;
       };

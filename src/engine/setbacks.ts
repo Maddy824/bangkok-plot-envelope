@@ -32,8 +32,8 @@ export interface EdgeRoad {
 }
 
 /** Partition a road-labelled edge into measured road stretches and uncovered
- * neighbouring land. A manual override changes detection, not the measured
- * extent. Legacy callers without span data supply a whole-edge frontage. */
+ * neighbouring land. Manual labels do not change any measured road
+ * stretches or their setbacks. Legacy callers without span data supply a whole-edge frontage. */
 export interface SetbackStretch {
   fromM: number;
   toM: number;
