@@ -1,12 +1,14 @@
 // URL hash <-> app state, so a reload or a shared link restores the same study.
 // Format: #p=lon,lat;lon,lat;...&t=condo&w=roadId:12.0,...&off=R14,R21&b=10&d=A&r=lowrise&u=studio:28:30,1-bed:35:55
+// f=side:roadId,side: (zero-based cleaned side, empty ID = no road; absent = automatic)
 // (u = unit mix, label:size m²:share %, labels percent-encoded; absent = the engine's default mix)
 import type { BuildingType, LngLat, UnitMixEntry } from '../engine/types';
+import { plotSides } from '../engine/plotSides';
 import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState, DesignId, Regime } from '../store';
 import { checkLabel, checkShare, checkSize, MAX_ROWS } from './assumptions/unitMix';
 
-type HashState = Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>;
+type HashState = Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'> & Partial<Pick<AppState, 'frontageOverride'>>;
 type Saved = Partial<HashState>;
 
 const isBuildingType = (t: string) => Object.prototype.hasOwnProperty.call(BUILDING_TYPES, t);
@@ -44,6 +46,8 @@ export function encodeHash(s: HashState): string {
   parts.push('t=' + s.buildingType);
   const w = Object.entries(s.widthOverrides);
   if (w.length) parts.push('w=' + w.map(([k, v]) => `${encodeURIComponent(k)}:${v}`).join(','));
+  const f = Object.entries(s.frontageOverride ?? {});
+  if (f.length) parts.push('f=' + f.map(([i,id]) => `${i}:${id === null ? '' : encodeURIComponent(id)}`).join(','));
   if (s.disabledRules.length) parts.push('off=' + s.disabledRules.map(encodeURIComponent).join(','));
   if (s.farBonusPct) parts.push('b=' + s.farBonusPct);
   if (s.design !== 'A') parts.push('d=' + s.design);
@@ -54,7 +58,7 @@ export function encodeHash(s: HashState): string {
 
 /** Max corners accepted from a link (the engine refuses more; this stops a huge hash before any work). */
 export const MAX_HASH_CORNERS = 200;
-const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u'];
+const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u', 'f'];
 const decode = (x: string) => {
   try {
     return decodeURIComponent(x);
@@ -105,6 +109,30 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
     const r = decodeUnitMix(u[1]);
     if ('mix' in r) out.unitMix = r.mix;
     else more.push(r.problem);
+  }
+  // f=cleaned side index:road ID, empty ID means explicitly no road; absence means automatic.
+  // Reject the whole selection on malformed syntax, duplicate sides or nonexistent side indices.
+  const f = /(?:^|&)f=([^&]*)/.exec(raw);
+  if (params.has('f') && !f) more.push('The frontage choices in this link were not used (invalid encoding); automatic detection applies.');
+  if (f) {
+    const choices: NonNullable<HashState['frontageOverride']> = {};
+    const count = plotSides(out.plot ?? null).length;
+    const entries = f[1].split(',');
+    let valid = count > 0 && entries.length <= count && params.getAll('f').length === 1;
+    for (const entry of entries) {
+      if (!valid) break;
+      const match = /^(0|[1-9]\d*):([^:]*)$/.exec(entry);
+      if (!match) { valid = false; break; }
+      const index = Number(match[1]);
+      let id: string;
+      try { id = decodeURIComponent(match[2]); } catch { valid = false; break; }
+      if (index >= count || Object.hasOwn(choices,index) || id.length > 128 ||
+          (id !== '' && !/^[A-Za-z0-9_-]+$/.test(id)) ||
+          ['__proto__','constructor','prototype'].includes(id)) { valid = false; break; }
+      choices[index] = id || null;
+    }
+    if (valid) out.frontageOverride = choices;
+    else more.push('The frontage choices in this link were not used (invalid side or road identifier); automatic detection applies.');
   }
   const w = params.get('w');
   if (w) {

@@ -144,6 +144,25 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
 
   // frontage overrides are keyed by cleaned edge index
   const edgesRaw = detectFrontage(ring, roads, input.frontageOverride);
+  // A specific choice is a selection of mapped evidence, not permission to invent frontage.
+  // Refuse the study instead of granting a width/access/height exemption from an unsupported side.
+  if (input.frontageOverride) {
+    for (const [key, id] of Object.entries(input.frontageOverride)) {
+      const index = Number(key);
+      const edge = edgesRaw[index];
+      if (!Number.isInteger(index) || String(index) !== key || !edge || (id !== null && edge.roadId !== id)) {
+        const name = input.roads.find(r => r.id === id)?.name || 'the selected road';
+        issues.push({ code: 'frontage-override-refused', severity: 'error',
+          message: edge ? `Side ${index + 1}: ${name} has no measured adjoining public-road stretch within the width/2 + 3 m band and 20° tolerance. Choose Automatic or No road, or check the road width and plot boundary.` : 'A manual frontage choice refers to a side that does not exist. Reset the frontage choices.',
+          ...(edge ? { edgeIndices: [index] } : {}) });
+      }
+    }
+    if (issues.some(i => i.code === 'frontage-override-refused')) return fail(origin, ring, issues);
+    if (Object.keys(input.frontageOverride).length) {
+      const summary = Object.entries(input.frontageOverride).map(([k,id]) => `Side ${Number(k)+1}: ${id === null ? 'no road' : input.roads.find(r=>r.id===id)?.name || id}`).join('; ');
+      issues.push({ code: 'frontage-manual', severity: 'info', message: `Manual frontage assumption: ${summary}. Other sides are automatic. Nearby public roads still constrain R17 and R23; confirm the actual road boundaries and access on site.` });
+    }
+  }
   for (const h of frontageHints(ring, roads, edgesRaw, input.frontageOverride)) {
     const name = input.roads.find((r) => r.id === h.roadId)?.name || h.roadId;
     issues.push({
@@ -156,7 +175,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean): SiteR
   if (!edgesRaw.some((e) => e.roadId)) {
     return fail(origin, ring, [
       ...issues,
-      { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Redraw the plot so an edge meets a public road, or check the road width if one is listed.' },
+      { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Redraw the plot so an edge meets a public road, or check the road width if one is listed.' + (input.frontageOverride && Object.keys(input.frontageOverride).length ? ' Reset frontage choices to return to automatic detection.' : '') },
     ]);
   }
   const edges = edgesRaw.map((e, i) => ({ ...e, sourceIndex: sourceEdge[i], widthM: e.roadId ? width.get(e.roadId)! : null }));

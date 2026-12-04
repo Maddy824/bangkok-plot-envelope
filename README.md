@@ -12,7 +12,9 @@ A browser tool for a developer weighing a plot in Bangkok's high-density residen
 - **Sun and shadow**, with a Bangkok-time slider, calendar date and seasonal presets, showing scheme (or envelope) and neighbouring-building shadows; calculations run in a separate worker, with estimated heights and a 250 m neighbour search;
 - **Share study**, a printable one-page A4 summary of the map and selected envelope, all shown schemes with grouped floor schedules and checklist, clause-referenced rules and assumptions, plus a live link.
 
-Change the plot, the road width or the building type (condominium, office or hotel) and everything recomputes at once, without reloading. Switching a rule off shows how much it costs. Plot, type, rule switches, road widths and unit mix survive reload in the URL hash.
+Change the plot, road-facing sides, road width or the building type (condominium, office or hotel) and everything recomputes at once, without reloading. Switching a rule off shows how much it costs. Plot, type, rule switches, road widths, manual frontage choices and unit mix survive reload in the URL hash.
+
+**Road-facing sides:** In Plot and road, use the side selectors to keep automatic detection, choose a nearby public road or mark a side as No road. The numbered sides show their outward direction and length, with teal map markers for road-facing sides and a blue highlight on hover or focus. A road without a measured adjoining stretch is refused; reset to automatic to recover. Changed sides lose their overrides, while unchanged sides keep them. The report and shared link retain the assumptions.
 
 **Default example (2,449 m², Soi Phrom Chit 9.5 m ROW):** A 9,547 m² (FAR 3.90, 134 units, 7 storeys); C 5,786 m² (FAR 2.36, 75 units, 6 storeys, about 429 m² more open land). Neither has a failed modelled check. B 19,594 m² (FAR 8.00, 277 units, 20 storeys) fails R24; a direct trial at 10 m yields 19,594 m² but R23/R25 still need boundary verification. The trial is conditional, not a permit finding.
 

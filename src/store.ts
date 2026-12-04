@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { restoredDesign } from './ui/schemeOptions';
 import type { BuildingType, LngLat, SiteInput, SiteResult, UnitMixEntry } from './engine';
 import { siteChannel, Superseded, warmUp } from './worker/client';
+import { plotSides, retainFrontage, type FrontageOverride } from './engine/plotSides';
 import type { SiteData } from './data/load';
 import type { Derived, RoadRow, StudyInputs } from './data/derive';
 export type { RoadRow } from './data/derive';
@@ -24,6 +25,8 @@ export interface AppState {
   plot: LngLat[] | null;
   buildingType: BuildingType;
   widthOverrides: Record<string, number>;
+  frontageOverride: FrontageOverride;
+  hoverSide: [LngLat, LngLat] | null;
   disabledRules: string[];
   farBonusPct: number;
   /** Residential unit mix (SiteOptions.unitMix); null = the engine default (ASSUMPTIONS.unitMix). */
@@ -49,6 +52,9 @@ export interface AppState {
   /** `now`: rebuild the input and send it at once instead of on the next frame (end of a drag). */
   setPlot(p: LngLat[] | null, opts?: { now?: boolean }): void;
   setBuildingType(t: BuildingType): void;
+  setFrontage(index: number, road: string | null | undefined): void;
+  resetFrontage(): void;
+  setHoverSide(line: [LngLat, LngLat] | null): void;
   setRoadWidth(id: string, w: number | null): void;
   toggleRule(id: string): void;
   setFarBonus(p: number): void;
@@ -58,12 +64,12 @@ export interface AppState {
   setDesign(d: DesignId): void;
   setHoverRule(id: string | null): void;
   setDrawMessage(m: string | null): void;
-  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>): void;
+  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'frontageOverride' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>): void;
 }
 
 // Dev-only preview result (?mock) for reviewing the UI while the engine is pending.
 let devMock: ((i: SiteInput) => SiteResult) | null = null;
-if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('mock')) {
+if (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mock')) {
   void import('./ui/devMock').then((m) => (devMock = m.mockResult));
 }
 
@@ -104,7 +110,7 @@ export const useApp = create<AppState>((set, get) => {
       set({ site: EMPTY_SITE, roadRows: [], input: null, result: null, computeMs: 0, resultVersion: v });
       return;
     }
-    const inputs: StudyInputs = { plot: s.plot, buildingType: s.buildingType, disabledRules: s.disabledRules, farBonusPct: s.farBonusPct, unitMix: s.unitMix, widthOverrides: s.widthOverrides };
+    const inputs: StudyInputs = { plot: s.plot, buildingType: s.buildingType, disabledRules: s.disabledRules, farBonusPct: s.farBonusPct, unitMix: s.unitMix, widthOverrides: s.widthOverrides, frontageOverride: s.frontageOverride };
     const payload = { kind: 'study' as const, inputs, data: s.data };
     siteChannel().request<import('./worker/handle').StudyReply>('site', payload).then(
       ({ value, ms }) => {
@@ -138,6 +144,8 @@ export const useApp = create<AppState>((set, get) => {
     plot: null,
     buildingType: 'condo',
     widthOverrides: {},
+    frontageOverride: {},
+    hoverSide: null,
     disabledRules: [],
     farBonusPct: 0,
     unitMix: null,
@@ -159,7 +167,16 @@ export const useApp = create<AppState>((set, get) => {
       update({ data });
     },
     retry: () => update({}),
-    setPlot: (plot, opts) => update({ plot, drawMessage: null }, opts?.now),
+    setPlot: (plot, opts) => update({ plot, drawMessage: null, hoverSide: null, frontageOverride: retainFrontage(get().plot, plot, get().frontageOverride) }, opts?.now),
+    setFrontage: (index, road) => {
+      if (!plotSides(get().plot).some(s => s.index === index)) return;
+      const frontageOverride = { ...get().frontageOverride };
+      if (road === undefined) delete frontageOverride[index];
+      else frontageOverride[index] = road;
+      update({ frontageOverride });
+    },
+    resetFrontage: () => update({ frontageOverride: {} }),
+    setHoverSide: (hoverSide) => set({ hoverSide }),
     setBuildingType: (buildingType) => update({ buildingType }),
     setRoadWidth: (id, w) => {
       const widthOverrides = { ...get().widthOverrides };

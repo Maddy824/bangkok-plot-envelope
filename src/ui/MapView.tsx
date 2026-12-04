@@ -1,7 +1,7 @@
 // The map: OpenFreeMap basemap, our context buildings, the ย.10 outline,
 // terra-draw for the plot, and deck.gl (interleaved) for envelope and massing.
 import { useEffect, useRef, useState } from 'react';
-import { AttributionControl, Map as MLMap, NavigationControl, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import { AttributionControl, Map as MLMap, NavigationControl, setWorkerUrl, type StyleSpecification, type GeoJSONSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { MapLibreOverlay } from '@deck.gl/maplibre';
@@ -13,6 +13,7 @@ import {
   type GeoJSONStoreFeatures,
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
+import { makeFrame } from '../engine/geo';
 import type { LngLat } from '../engine';
 import { useApp } from '../store';
 import type * as LayerModule from './layers';
@@ -247,6 +248,11 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           ...staticLayers([s.result, s.regime, s.design, s.hoverRule, showMassingRef.current]),
         ],
       });
+      // Keep the side markers above newly attached volume and scheme layers.
+      if (map.getLayer('frontage-sides') && map.getStyle().layers.at(-1)?.id !== 'frontage-side-highlight') {
+        map.moveLayer('frontage-sides');
+        map.moveLayer('frontage-side-highlight');
+      }
       map.triggerRepaint();
       perfEnd('overlay-update', start);
     };
@@ -259,6 +265,35 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       }
       if (map.getLayer('frontage-roads')) {
         map.setFilter('frontage-roads', ['in', ['get', 'id'], ['literal', s.site.roads.map((r) => r.id)]]);
+      }
+    };
+
+    const updateFrontage = () => {
+      if (!loaded) return;
+      const s = useApp.getState();
+      if (!s.plot && !map.getSource('frontage-sides-src')) return;
+      const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+      const result = s.result;
+      if (result?.ok && JSON.stringify(s.input?.plot) === JSON.stringify(s.plot)) {
+        const frame = makeFrame(result.origin);
+        for (const edge of result.edges) {
+          if (!edge.roadId) continue;
+          const a = result.plotLocal[edge.index], b = result.plotLocal[(edge.index+1)%result.plotLocal.length];
+          features.push({ type: 'Feature', properties: { hover:false, side:edge.index }, geometry: { type:'LineString', coordinates:[frame.toLngLat(a),frame.toLngLat(b)] } });
+        }
+      }
+      if (s.hoverSide) features.push({ type:'Feature', properties:{ hover:true }, geometry:{ type:'LineString', coordinates:s.hoverSide } });
+      const data: GeoJSON.FeatureCollection<GeoJSON.LineString> = { type:'FeatureCollection', features };
+      const source = map.getSource('frontage-sides-src') as GeoJSONSource | undefined;
+      if (source) source.setData(data);
+      else {
+        map.addSource('frontage-sides-src', { type:'geojson', data });
+        map.addLayer({ id:'frontage-sides', type:'line', source:'frontage-sides-src',
+          filter:['==',['get','hover'],false], layout:{'line-cap':'round'},
+          paint:{'line-color':'#087f83','line-width':5,'line-opacity':1} });
+        map.addLayer({ id:'frontage-side-highlight', type:'line', source:'frontage-sides-src',
+          filter:['==',['get','hover'],true], layout:{'line-cap':'round'},
+          paint:{'line-color':'#0054b5','line-width':8,'line-opacity':1} });
       }
     };
 
@@ -579,6 +614,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       el.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')?.classList.remove('maplibregl-compact-show');
       setupDraw();
       pushPlotToDraw(useApp.getState().plot);
+      updateFrontage();
       refresh();
       if (!document.body.dataset.mapReady) {
         document.body.dataset.mapReady = '1';
@@ -592,6 +628,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (s.data !== prev.data) addDataLayers();
       if (s.site !== prev.site) updateFilters();
       if (s.plot !== prev.plot) pushPlotToDraw(s.plot);
+      if (s.plot !== prev.plot || s.result !== prev.result || s.hoverSide !== prev.hoverSide) updateFrontage();
       if (s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule) refresh();
     });
 

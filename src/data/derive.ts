@@ -41,6 +41,7 @@ export interface StudyInputs {
   farBonusPct: number;
   unitMix: UnitMixEntry[] | null;
   widthOverrides: Record<string, number>;
+  frontageOverride?: SiteInput['frontageOverride'];
 }
 
 export const EMPTY_SITE: Derived = { zone: null, zoneShares: [], roads: [], station: null, hiddenBuildings: [], nearCount: null, water: { inputs: [], covered: [], listed: [] } };
@@ -79,6 +80,7 @@ export function buildInput(s: StudyInputs, rows: RoadRow[], site: Derived): Site
   if (!s.plot || s.plot.length < 3) return null;
   return {
     plot: s.plot,
+    ...(s.frontageOverride && Object.keys(s.frontageOverride).length ? { frontageOverride: s.frontageOverride } : {}),
     roads: rows.map((r) => ({
       id: r.id,
       name: r.name_en || r.name,
