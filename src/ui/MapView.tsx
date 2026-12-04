@@ -1,0 +1,448 @@
+// The map: OpenFreeMap basemap, our context buildings, the ย.10 outline,
+// terra-draw for the plot, and deck.gl (interleaved) for envelope and massing.
+import { useEffect, useRef, useState } from 'react';
+import { AttributionControl, Map as MLMap, NavigationControl, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { MapLibreOverlay } from '@deck.gl/maplibre';
+import {
+  TerraDraw,
+  TerraDrawPolygonMode,
+  TerraDrawSelectMode,
+  ValidateNotSelfIntersecting,
+  type GeoJSONStoreFeatures,
+} from 'terra-draw';
+import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
+import type { LngLat } from '../engine';
+import { useApp } from '../store';
+import { buildLayers } from './layers';
+import { bboxOf } from '../data/geo';
+
+setWorkerUrl(workerUrl);
+
+const START = { center: [100.5708, 13.7375] as [number, number], zoom: 17, pitch: 55, bearing: -20 };
+const BASEMAP = 'https://tiles.openfreemap.org/styles/liberty';
+const FALLBACK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ebe7' } }],
+};
+
+export type DrawMode = 'idle' | 'draw' | 'edit';
+
+/** Imperative handle used by the toolbar and the test hooks. */
+export const mapCtl = {
+  startDraw: () => {},
+  startEdit: () => {},
+  clear: () => {},
+  cancelDraw: () => {},
+  fitPlot: (_p: LngLat[], _animate?: boolean) => {},
+  mode: 'idle' as DrawMode,
+  listeners: new Set<(m: DrawMode) => void>(),
+  setMode(m: DrawMode) {
+    this.mode = m;
+    this.listeners.forEach((l) => l(m));
+  },
+};
+
+const PLOT_COLOUR = '#c8372d';
+
+function webgl2Available(): boolean {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+const round = (p: number[]): LngLat => [Math.round(p[0] * 1e7) / 1e7, Math.round(p[1] * 1e7) / 1e7];
+
+export function MapView({ showMassing }: { showMassing: boolean }) {
+  const el = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [basemapDown, setBasemapDown] = useState(false);
+  const showMassingRef = useRef(showMassing);
+  const refreshRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    showMassingRef.current = showMassing;
+    refreshRef.current();
+  }, [showMassing]);
+
+  useEffect(() => {
+    if (!el.current) return;
+    if (!webgl2Available()) {
+      setError('This browser or device has WebGL2 switched off, which the 3D map needs. Try a current Chrome, Edge, Firefox or Safari with hardware acceleration on.');
+      return;
+    }
+    let map: MLMap;
+    try {
+      map = new MLMap({
+        container: el.current,
+        style: BASEMAP,
+        ...START,
+        maxPitch: 75,
+        attributionControl: false,
+        canvasContextAttributes: { antialias: true },
+      });
+      // Exposed for Playwright camera control and performance measurement.
+      window.__app.map = map;
+    } catch (e) {
+      setError(`The 3D map could not start (${e instanceof Error ? e.message : String(e)}). WebGL2 is required.`);
+      return;
+    }
+    map.addControl(
+      new AttributionControl({
+        customAttribution: [
+          'Buildings, roads, stations © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL)',
+          'Road widths and zoning: Bangkok Metropolitan Administration (BMA)',
+        ],
+      }),
+      'bottom-right',
+    );
+    map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
+
+    let loaded = false;
+    let fallback = false;
+    const useFallback = () => {
+      if (loaded || fallback) return;
+      fallback = true;
+      setBasemapDown(true);
+      map.setStyle(FALLBACK_STYLE);
+    };
+    const fallbackTimer = window.setTimeout(useFallback, 12000);
+    map.on('error', (e) => {
+      // Only a basemap style that never arrived triggers the fallback; tile errors are ignored.
+      let hasStyle = false;
+      try {
+        hasStyle = !!map.getStyle()?.layers?.length;
+      } catch {
+        hasStyle = false;
+      }
+      if (!loaded && !hasStyle) useFallback();
+    });
+
+    let overlay: MapLibreOverlay | null = null;
+    let draw: TerraDraw | null = null;
+    let lastFromDraw = '';
+    let pendingEnvelope = false;
+    let rendered = 0;
+    let lastResult: unknown = null;
+
+    const refresh = () => {
+      if (!overlay) return;
+      const s = useApp.getState();
+      if (s.result !== lastResult) {
+        lastResult = s.result;
+        if (s.result?.envelopes) pendingEnvelope = true;
+      }
+      overlay.setProps({
+        layers: buildLayers({
+          result: s.result,
+          regime: s.regime,
+          design: s.design,
+          hoverRule: s.hoverRule,
+          showMassing: showMassingRef.current,
+          onHoverRule: s.setHoverRule,
+        }),
+      });
+      map.triggerRepaint();
+    };
+    refreshRef.current = refresh;
+
+    const updateFilters = () => {
+      const s = useApp.getState();
+      if (map.getLayer('ctx-buildings')) {
+        map.setFilter('ctx-buildings', ['!', ['in', ['id'], ['literal', s.site.hiddenBuildings]]]);
+      }
+      if (map.getLayer('frontage-roads')) {
+        map.setFilter('frontage-roads', ['in', ['get', 'id'], ['literal', s.site.roads.map((r) => r.id)]]);
+      }
+    };
+
+    const addDataLayers = () => {
+      const data = useApp.getState().data;
+      if (!data || !loaded || map.getSource('ctx-buildings-src') || map.getSource('zones-src') || map.getSource('roads-src')) {
+        return;
+      }
+      const beforeId = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      if (data.zones) {
+        map.addSource('zones-src', { type: 'geojson', data: data.zones });
+        map.addLayer(
+          { id: 'zones-fill', type: 'fill', source: 'zones-src', filter: ['==', ['get', 'zone'], 'ย.10'], paint: { 'fill-color': ['get', 'colour'], 'fill-opacity': 0.05 } },
+          beforeId,
+        );
+        map.addLayer(
+          {
+            id: 'zones-line',
+            type: 'line',
+            source: 'zones-src',
+            filter: ['==', ['get', 'zone'], 'ย.10'],
+            paint: { 'line-color': ['get', 'colour'], 'line-width': 1.6, 'line-opacity': 0.75, 'line-dasharray': [3, 2] },
+          },
+          beforeId,
+        );
+      }
+      if (data.roads) {
+        map.addSource('roads-src', { type: 'geojson', data: data.roads });
+        map.addLayer(
+          {
+            id: 'frontage-roads',
+            type: 'line',
+            source: 'roads-src',
+            filter: ['in', ['get', 'id'], ['literal', []]],
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': '#2e6fa7', 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 2, 19, 7], 'line-opacity': 0.55 },
+          },
+          beforeId,
+        );
+      }
+      if (data.buildings) {
+        map.addSource('ctx-buildings-src', { type: 'geojson', data: data.buildings });
+        map.addLayer({
+          id: 'ctx-buildings',
+          type: 'fill-extrusion',
+          source: 'ctx-buildings-src',
+          paint: {
+            'fill-extrusion-color': ['match', ['get', 'src'], 'estimate', '#e6e3dc', '#d2cec5'],
+            'fill-extrusion-height': ['get', 'h'],
+            'fill-extrusion-base': ['get', 'min_h'],
+            'fill-extrusion-opacity': 0.92,
+            'fill-extrusion-vertical-gradient': true,
+          },
+        });
+      }
+      updateFilters();
+    };
+
+    const pushPlotToDraw = (plot: LngLat[] | null) => {
+      if (!draw) return;
+      const key = JSON.stringify(plot);
+      if (key === lastFromDraw) return;
+      lastFromDraw = key;
+      draw.clear();
+      if (plot && plot.length >= 3) {
+        const ring = plot.map(round);
+        draw.addFeatures([
+          {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] },
+            properties: { mode: 'polygon' },
+          } as GeoJSONStoreFeatures,
+        ]);
+        mapCtl.fitPlot(plot);
+      }
+      draw.setMode('static');
+      mapCtl.setMode('idle');
+    };
+
+    const setupDraw = () => {
+      const rejected = (reason?: string) =>
+        useApp
+          .getState()
+          .setDrawMessage(
+            reason && /intersect/i.test(reason)
+              ? 'That shape would cross itself, so the change was not applied. Plot boundaries must not cross.'
+              : `That change was not applied${reason ? ` (${reason})` : ''}.`,
+          );
+      const validation = (f: GeoJSONStoreFeatures) => {
+        const v = ValidateNotSelfIntersecting(f);
+        if (!v.valid) rejected(v.reason);
+        return v;
+      };
+      draw = new TerraDraw({
+        adapter: new TerraDrawMapLibreGLAdapter({ map }),
+        modes: [
+          new TerraDrawPolygonMode({
+            validation: (f) => validation(f),
+            styles: {
+              fillColor: PLOT_COLOUR,
+              fillOpacity: 0.12,
+              outlineColor: PLOT_COLOUR,
+              outlineWidth: 2,
+              closingPointColor: '#ffffff',
+              closingPointOutlineColor: PLOT_COLOUR,
+              closingPointWidth: 5,
+              closingPointOutlineWidth: 2,
+            },
+          }),
+          new TerraDrawSelectMode({
+            validation: (f) => validation(f),
+            flags: {
+              polygon: {
+                feature: {
+                  draggable: false,
+                  coordinates: { draggable: true, midpoints: true, deletable: true },
+                },
+              },
+            },
+            styles: {
+              selectedPolygonColor: PLOT_COLOUR,
+              selectedPolygonFillOpacity: 0.12,
+              selectedPolygonOutlineColor: PLOT_COLOUR,
+              selectedPolygonOutlineWidth: 2,
+              selectionPointColor: '#ffffff',
+              selectionPointOutlineColor: PLOT_COLOUR,
+              selectionPointWidth: 5,
+              selectionPointOutlineWidth: 2,
+              midPointColor: PLOT_COLOUR,
+              midPointOutlineColor: '#ffffff',
+              midPointWidth: 3,
+              midPointOutlineWidth: 1,
+            },
+          }),
+        ],
+      });
+      draw.start();
+      draw.setMode('static');
+
+      const readPlot = (): LngLat[] | null => {
+        const f = draw!.getSnapshot().find((x) => x.geometry.type === 'Polygon');
+        if (!f) return null;
+        const ring = (f.geometry.coordinates as number[][][])[0].map(round);
+        if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+        return ring.length >= 3 ? ring : null;
+      };
+
+      let raf = 0;
+      const commit = () => {
+        raf = 0;
+        const plot = readPlot();
+        if (!plot) return;
+        lastFromDraw = JSON.stringify(plot);
+        useApp.getState().setPlot(plot);
+      };
+      draw.on('change', () => {
+        if (draw!.getMode() !== 'select') return;
+        if (!raf) raf = requestAnimationFrame(commit);
+      });
+      draw.on('finish', (id) => {
+        if (draw!.getMode() === 'polygon') {
+          // Keep exactly one plot.
+          const others = draw!.getSnapshot().filter((f) => f.id !== id).map((f) => f.id!);
+          if (others.length) draw!.removeFeatures(others);
+          commit();
+          draw!.setMode('select');
+          draw!.selectFeature(id);
+          mapCtl.setMode('edit');
+        }
+      });
+    };
+
+    mapCtl.startDraw = () => {
+      if (!draw) return;
+      useApp.getState().setDrawMessage(null);
+      draw.setMode('polygon');
+      mapCtl.setMode('draw');
+    };
+    mapCtl.cancelDraw = () => {
+      // Drop the half-drawn shape and put the current plot back.
+      lastFromDraw = '';
+      const plot = useApp.getState().plot;
+      if (draw) {
+        draw.clear();
+        draw.setMode('static');
+      }
+      if (plot) pushPlotToDraw(plot);
+      mapCtl.setMode('idle');
+    };
+    mapCtl.startEdit = () => {
+      if (!draw) return;
+      const f = draw.getSnapshot().find((x) => x.geometry.type === 'Polygon');
+      draw.setMode('select');
+      if (f) draw.selectFeature(f.id!);
+      mapCtl.setMode('edit');
+    };
+    mapCtl.clear = () => {
+      if (draw) {
+        draw.clear();
+        draw.setMode('static');
+      }
+      lastFromDraw = JSON.stringify(null);
+      mapCtl.setMode('idle');
+      useApp.getState().setPlot(null);
+    };
+    mapCtl.fitPlot = (p, animate = true) => {
+      const b = bboxOf(p);
+      map.fitBounds(
+        [
+          [b.minX, b.minY],
+          [b.maxX, b.maxY],
+        ],
+        { padding: { top: 140, bottom: 120, left: 120, right: 120 }, maxZoom: 17.8, pitch: 55, bearing: map.getBearing(), duration: animate ? 700 : 0 },
+      );
+    };
+
+    map.on('load', () => {
+      loaded = true;
+      window.clearTimeout(fallbackTimer);
+      // Hide the basemap's own 3D buildings; ours are drawn from buildings.geojson.
+      for (const l of map.getStyle().layers) {
+        if (l.type === 'fill-extrusion') map.setLayoutProperty(l.id, 'visibility', 'none');
+      }
+      addDataLayers();
+      // Start the compact (small-screen) attribution collapsed; the (i) button opens it.
+      el.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')?.classList.remove('maplibregl-compact-show');
+      overlay = new MapLibreOverlay({
+        interleaved: true,
+        layers: [],
+        getCursor: ({ isHovering, isDragging }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : ''),
+        onAfterRender: () => {
+          if (!pendingEnvelope) return;
+          pendingEnvelope = false;
+          rendered += 1;
+          document.body.dataset.envelopeVersion = String(rendered);
+          performance.mark('envelope-rendered-' + rendered);
+        },
+      });
+      map.addControl(overlay);
+      setupDraw();
+      pushPlotToDraw(useApp.getState().plot);
+      refresh();
+      if (!document.body.dataset.mapReady) {
+        document.body.dataset.mapReady = '1';
+        performance.mark('map-ready');
+      }
+    });
+
+    const unsub = useApp.subscribe((s, prev) => {
+      if (s.data !== prev.data) addDataLayers();
+      if (s.site !== prev.site) updateFilters();
+      if (s.plot !== prev.plot) pushPlotToDraw(s.plot);
+      if (s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule) refresh();
+    });
+
+    return () => {
+      unsub();
+      window.clearTimeout(fallbackTimer);
+      try {
+        draw?.stop();
+      } catch {
+        /* map already gone */
+      }
+      map.remove();
+    };
+  }, []);
+
+  if (error) {
+    return (
+      <div className="flex h-full items-center justify-center bg-[var(--c-ground)] p-8">
+        <div className="max-w-sm rounded-md border border-[var(--c-line)] bg-white p-5 text-sm leading-relaxed text-[var(--c-ink)]">
+          <p className="mb-1 font-semibold">3D map unavailable</p>
+          <p className="text-[var(--c-muted)]">{error}</p>
+          <p className="mt-2 text-[var(--c-muted)]">The rules and designs in the panel still work.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="relative h-full w-full">
+      <div ref={el} className="h-full w-full" data-testid="map" />
+      {basemapDown && (
+        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded bg-white/95 px-3 py-1.5 text-xs text-[var(--c-muted)] shadow-sm">
+          Basemap tiles did not load. Site buildings and the envelope are still shown.
+        </div>
+      )}
+    </div>
+  );
+}

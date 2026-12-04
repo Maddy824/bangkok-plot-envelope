@@ -1,0 +1,172 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Noto+Sans+Thai:wght@400..600&display=swap');
+@import 'tailwindcss';
+
+:root {
+  --c-bg: #fbfaf7;
+  --c-surface: #ffffff;
+  --c-ink: #1b1916;
+  --c-ink-2: #4a453e;
+  --c-muted: #6b645a;
+  --c-line: #e3dfd8;
+  --c-line-strong: #cfc9bf;
+  --c-ground: #efede8;
+  --c-plot: #c8372d;
+  --c-zone: #b05800;
+  --c-envelope: #5d74a8;
+  --c-envelope-soft: #e8edf6;
+  --c-comply: #1b6f49;
+  --c-settle: #a8701a;
+  --c-fail: #b42318;
+  --c-select: #eff3ff;
+  --font-sans: 'Inter', 'Noto Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+}
+
+@theme {
+  --font-sans: 'Inter', 'Noto Sans Thai', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--c-bg);
+  color: var(--c-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-envelope);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+/* Pill buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--c-ink);
+  box-shadow: inset 0 0 0 1px var(--c-line-strong);
+  background: var(--c-surface);
+  transition: background-color 120ms, box-shadow 120ms;
+}
+.btn:hover:not(:disabled) {
+  background: var(--c-ground);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-primary {
+  background: var(--c-ink);
+  color: #fff;
+  box-shadow: none;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #3a3631;
+}
+.btn[aria-pressed='true'] {
+  background: var(--c-ink);
+  color: #fff;
+  box-shadow: none;
+}
+
+/* Segmented control */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--c-ground);
+}
+.seg button {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-ink-2);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--c-surface);
+  color: var(--c-ink);
+  box-shadow: 0 0 0 1px var(--c-line), 0 1px 2px rgba(40, 30, 20, 0.08);
+}
+
+/* Data tables */
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.tbl th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 11.5px;
+  color: var(--c-muted);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--c-line);
+}
+.tbl td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--c-line);
+  vertical-align: top;
+}
+.tbl tr:last-child td {
+  border-bottom: none;
+}
+.tbl .r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+input[type='range'] {
+  accent-color: var(--c-ink);
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10.5px;
+  background: rgba(255, 255, 255, 0.85) !important;
+}
+.maplibregl-ctrl-group {
+  border-radius: 10px !important;
+  box-shadow: 0 0 0 1px var(--c-line) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
