@@ -265,7 +265,10 @@ describe('office building type', () => {
 });
 
 describe('performance', () => {
-  it('40-vertex plot in < 30 ms', () => {
+  // Budget: 30 ms on a developer laptop; shared CI runners are 2-3x slower and noisy, so CI gets 100 ms.
+  // Median of 5 warmed-up runs, so one GC pause or cold JIT doesn't fail the build.
+  const budgetMs = process.env.CI ? 100 : 30;
+  it(`40-vertex plot: median of 5 runs < ${budgetMs} ms`, () => {
     const pts: XY[] = [];
     for (let k = 0; k < 40; k++) {
       const a = (-k / 40) * Math.PI * 2 - Math.PI / 2; // start at the bottom, CCW order reversed is fine
@@ -274,11 +277,17 @@ describe('performance', () => {
     }
     const inp = input(pts, [roadEW('r', 20, -10)]);
     computeSite(inp); // warm-up
-    const t0 = performance.now();
-    const res = computeSite(inp);
-    const dt = performance.now() - t0;
+    computeSite(inp);
+    const times: number[] = [];
+    let res = computeSite(inp);
+    for (let k = 0; k < 5; k++) {
+      const t0 = performance.now();
+      res = computeSite(inp);
+      times.push(performance.now() - t0);
+    }
+    times.sort((a, b) => a - b);
     expect(res.ok).toBe(true);
-    expect(dt).toBeLessThan(30);
+    expect(times[2]).toBeLessThan(budgetMs);
   });
 });
 
