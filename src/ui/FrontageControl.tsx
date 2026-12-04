@@ -39,33 +39,57 @@ export default function FrontageControl() {
   };
   const publicRoads = rows.filter(r => r.cls !== 'service' || r.wsrc === 'bma');
   if (!sides.length) return null;
-  return <fieldset className="mt-4 min-w-0 rounded-md border border-[var(--c-line)] px-3 pb-3" data-testid="frontage-control">
-    <legend className="px-1 text-[14px] font-semibold">Which sides face a road</legend>
-    <div className="mb-2 flex items-start justify-between gap-2">
-      <p className="text-[12px] leading-snug text-[var(--c-muted)]">Sides are numbered around the cleaned plot. Directions face outwards. Road choices must match the mapped geometry.</p>
-      <button type="button" className="link shrink-0 text-[12px]" disabled={!Object.keys(choices).length} onClick={reset}>Reset to automatic</button>
-    </div>
-    <div className="divide-y divide-[var(--c-line)]">
+  const manualCount = Object.keys(choices).length;
+  const roadSides = new Map<string, number[]>();
+  for (const side of sides) {
+    const choice = choices[side.index];
+    const ids = choice === undefined
+      ? [...new Set(auto[side.index]?.frontageSpans?.map(span => span.roadId) ?? [])]
+      : choice === null ? [] : [choice];
+    const label = ids.length ? [...new Set(ids.map(name))].join(' / ') : 'No road';
+    const group = roadSides.get(label) ?? [];
+    group.push(side.index + 1);
+    roadSides.set(label, group);
+  }
+  const mapping = current
+    ? [...roadSides].sort(([a],[b])=>Number(a==='No road')-Number(b==='No road')).map(([road, indices]) => `S${indices.join(',')}: ${road}`).join(' · ')
+    : 'Finding roads…';
+  const status = manualCount ? `${manualCount} manual` : 'Automatic';
+  return <details className="group mt-4 min-w-0 rounded-md border border-[var(--c-line)]" data-testid="frontage-control"
+    onToggle={e=>{if (!e.currentTarget.open) {setHovered(null);setFocused(null);}}}>
+    <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-[12px] hover:bg-[var(--c-ground)]"
+      aria-label={`Which sides face a road: ${mapping}. ${status}`} title={`Which sides face a road: ${mapping} · ${status}`}>
+      <span aria-hidden="true" className="shrink-0 text-[var(--c-muted)] group-open:rotate-90">▸</span>
+      <span className="min-w-0 flex-1 truncate font-medium" data-testid="frontage-summary">Frontage: {mapping}</span>
+      <span className={`shrink-0 ${manualCount ? 'font-semibold' : 'text-[var(--c-muted)]'}`}>{status}</span>
+    </summary>
+    <fieldset className="min-w-0 border-t border-[var(--c-line)] px-2.5 pb-1">
+      <legend className="sr-only">Which sides face a road</legend>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5">
+        <p className="text-[11px] leading-snug text-[var(--c-muted)]">Directions face outwards. Choices must match mapped roads.</p>
+        <button type="button" className="link shrink-0 text-[12px]" disabled={!manualCount} onClick={reset}>Reset to automatic</button>
+      </div>
+      <div className="divide-y divide-[var(--c-line)]">
       {sides.map(side => {
         const id = choices[side.index];
         const automatic = auto[side.index]?.roadId;
         const unsupported = current && id != null && !auto[side.index]?.frontageSpans?.some(span => span.roadId === id);
         const label = `Side ${side.index+1} · ${side.lengthM.toFixed(1)} m · ${side.direction}`;
-        return <div key={side.index} data-testid={`frontage-side-${side.index}`} className="grid min-w-0 gap-1 py-2 focus-within:bg-[var(--c-ground)] hover:bg-[var(--c-ground)]"
+        return <div key={side.index} data-testid={`frontage-side-${side.index}`} className="grid min-w-0 items-center gap-x-2 gap-y-1 py-1.5 focus-within:bg-[var(--c-ground)] hover:bg-[var(--c-ground)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]"
           onMouseEnter={()=>{setHovered(side.index);setPointerLast(true);}} onMouseLeave={()=>setHovered(null)} onFocus={()=>{setFocused(side.index);setPointerLast(false);}} onBlur={()=>setFocused(null)}>
-          <label htmlFor={`frontage-${side.index}`} className="text-[13px] font-medium">{label}</label>
-          <div className="break-words text-[12px] text-[var(--c-muted)]">Automatic: {!current ? 'Finding roads…' : automatic ? name(automatic) : 'No road'}</div>
-          <select id={`frontage-${side.index}`} aria-label={label} aria-invalid={unsupported || undefined} aria-describedby={unsupported ? `frontage-problem-${side.index}` : undefined} disabled={!current} className="min-w-0 w-full rounded-md border border-[var(--c-line-strong)] bg-[var(--c-surface)] px-2 py-2 text-[13px]"
+          <label htmlFor={`frontage-${side.index}`} className="text-[12px] font-medium">{label}</label>
+          <select id={`frontage-${side.index}`} aria-label={label} aria-invalid={unsupported || undefined} aria-describedby={unsupported ? `frontage-problem-${side.index}` : undefined} disabled={!current} className="min-w-0 w-full rounded-md border border-[var(--c-line-strong)] bg-[var(--c-surface)] px-1.5 py-1 text-[12px]"
             value={id === undefined ? 'auto' : id === null ? 'none' : 'road:'+id}
             onChange={e=>setChoice(side.index,e.target.value==='auto' ? undefined : e.target.value==='none' ? null : e.target.value.slice(5))}>
-            <option value="auto">Automatic</option>
+            <option value="auto">Automatic: {!current ? 'Finding roads…' : automatic ? name(automatic) : 'No road'}</option>
             <option value="none">No road</option>
             {publicRoads.map(r=><option key={r.id} value={'road:'+r.id}>{name(r.id)} · {r.widthM} m ({r.id})</option>)}
             {id != null && !publicRoads.some(r=>r.id===id) && <option value={'road:'+id}>Unavailable road ({id})</option>}
           </select>
-          {unsupported && <p id={`frontage-problem-${side.index}`} className="text-[12px] text-[var(--c-fail)]">This road has no measured adjoining stretch on this side. Choose another road, Automatic or No road.</p>}
+          {unsupported && <p id={`frontage-problem-${side.index}`} className="text-[12px] text-[var(--c-fail)] sm:col-span-2">This road has no measured adjoining stretch on this side. Choose another road, Automatic or No road.</p>}
         </div>;
       })}
-    </div>
-  </fieldset>;
+      </div>
+    </fieldset>
+  </details>;
 }

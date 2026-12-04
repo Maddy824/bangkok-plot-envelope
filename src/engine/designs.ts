@@ -478,7 +478,10 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     d.variantsTried = tried;
     return d;
   };
-  if (ctx.high.envelope.empty) return none(ctx.high.envelope.emptyReason!, { ruleId: 'R23', label: '6 m from every boundary', detail: `${ctx.high.envelope.emptyReason}` });
+  const r23On = ruleEnabled(ctx.opts, 'R23');
+  if (ctx.high.envelope.empty) return none(ctx.high.envelope.emptyReason!, ctx.high.envelope.binding ?? {
+    ruleId: 'ASSUMPTION', label: 'No buildable envelope', detail: ctx.high.envelope.emptyReason!,
+  });
   const cap = ctx.totals.gfaCapM2;
   const coverage = Math.max(0, ctx.totals.coverageMaxAtCapM2);
   const R = regionCache(ctx.high);
@@ -486,7 +489,11 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const g0 = R(ASSUMPTIONS.groundFloorM);
   const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
   const podA = pathsArea(pod0);
-  if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
+  if (podA < MASSING.minPlateM2) {
+    if (r23On) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
+    const detail = `No podium fits: the available ${fmt(podA)} m² ground plate is below the assumed ${fmt(MASSING.minPlateM2)} m² minimum plate.`;
+    return none(detail, { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail });
+  }
   // Gross area is limited independently of the zoning FAR (parking may be exempt there).
   // Use the actual ground footprint, not coverage at the theoretical zoning cap.
   const osr = ctx.totals.osrPct / 100;
@@ -520,7 +527,9 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         : { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(cap)} m².` };
     else if (d.parkingProvided < d.parkingRequired) b = { ruleId: ctx.def.parking.ruleId, label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
     else if (c.stop === 'roof') b = { ruleId:'R32', label:'Clear roof area', detail:`Retained the highest plate with room for a ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m rescue square; the next plate is too small for it.` };
-    else if (c.stop === 'none') b = { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` };
+    else if (c.stop === 'none') b = r23On
+      ? { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` }
+      : { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail: `Above the ${pods}-storey podium no tower plate meets the assumed ${fmt(MASSING.minPlateM2)} m² minimum within the available envelope.` };
     else if (!ctx.gov.pieces.length) b = { ruleId: 'ASSUMPTION', label: 'Massing height limit', detail: `Above ${fmt(deck, 1)} m roof deck, no further plate fits within the modelled massing limits; height plane not checked.` };
     else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
     d.binding = b;
@@ -686,7 +695,9 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     }
   }
   if (winner) return winner;
-  if (!fallback) return none('no tower plate fits above the podium.', { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }, tried);
+  if (!fallback) return none('no tower plate fits above the podium.', r23On
+    ? { ruleId: 'R23', label: '6 m from every boundary', detail: `No ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks.` }
+    : { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail: `No tower plate meets the assumed ${fmt(MASSING.minPlateM2)} m² minimum within the available envelope.` }, tried);
   const d = fallback;
   d.variantsTried = tried;
   const fails = d.checks.filter(c => c.status === 'fail').map(c => c.ruleId);
