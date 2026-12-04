@@ -92,7 +92,20 @@ This is a concept-stage feasibility tool, not legal advice. What it does not che
 
 Measured with [scripts/measure-perf.mjs](scripts/measure-perf.mjs). Each run used Chrome 1440×900, a fresh browser context with the HTTP cache disabled (cold cache), and **4× CPU slowdown** via the DevTools protocol. The plot was drawn with real mouse clicks and closed by clicking its first vertex. The orbit was a 180° camera turn over 6 s at 60° pitch. Raw output: [docs/perf.json](docs/perf.json) (local production build via `vite preview`) and [docs/perf-live.json](docs/perf-live.json) (the live GitHub Pages site).
 
-Latest (Fri 4 Dec, after the scheme search, limits ranking and width sensitivity were added):
+Latest, live site, Fri 4 Dec 20:35 IST (commit 792ad3d: engine in workers, lazy loading, the resize fix). Two GPU modes, because this machine's GPU flatters the frame times: **real** is the Apple M4 Max; **software** is Chrome's SwiftShader renderer (`--gpu swiftshader`), a pessimistic stand-in for a weak laptop GPU. Raw output: [docs/perf-live-real.json](docs/perf-live-real.json), [docs/perf-live-swiftshader.json](docs/perf-live-swiftshader.json).
+
+| Run | GPU | Time to first map | First envelope | Orbit frame time p95 | Huge plot (≈50,000 m²): longest main-thread task, frames in 1.8 s |
+|---|---|---|---|---|---|
+| 1 | real | 1,804 ms | 427 ms | 16.7 ms (60 fps) | 57 ms, 63 |
+| 2 | real | 1,744 ms | 379 ms | 16.8 ms | none over 50 ms, 69 |
+| 3 | real | 1,219 ms | 386 ms | 16.7 ms | none over 50 ms, 68 |
+| 1 | software | 2,706 ms | 663 ms | 33.4 ms (≈35 fps) | 50 ms, 17 |
+| 2 | software | 1,987 ms | 669 ms | 33.4 ms | 51 ms, 20 |
+| 3 | software | 3,217 ms | 495 ms | 33.4 ms | 50 ms, 20 |
+
+What changed since the earlier table: the huge plot used to freeze the page for 0.6–3 s; it now computes in a worker with no main-thread task over about 60 ms. On the software GPU the orbit went from about 24 fps to about 35 fps once a canvas resize during automatic plot fitting was removed. The first envelope is about 2× slower than before the worker move (about 190 ms then, 380–430 ms now on the real GPU) because the result now crosses a worker boundary and the worker loads its own copy of the site data; warming the worker at load brought it down from about 400 ms locally to 330 ms, and it is still the slowest step a user feels.
+
+Earlier (Fri 4 Dec afternoon, engine on the main thread, real GPU only):
 
 | Run | Where | Time to first map | First envelope after closing the plot | Orbit frame time p95 (mean) |
 |---|---|---|---|---|
@@ -108,5 +121,6 @@ First slice (same method, local build): first map 1,177–1,815 ms, first envelo
 Caveats:
 - The CPU was slowed down, but the GPU was this machine's Apple M4 Max, much stronger than a typical laptop's, so the frame times are optimistic. 16.7 ms is the 60 Hz display cap, i.e. no dropped frames.
 - The engine takes about 4 ms per recompute on the example plot, but about 38 ms on a wavy 40-vertex test plot, unthrottled. Live editing of complex outlines on a slow laptop is estimated at about 150 ms per update (38 ms × 4), roughly 6–7 updates a second; not measured on a real low-end laptop. The limits ranking (about 50 ms) and width sensitivity (30–80 ms) run after a short pause, not on every edit.
-- Near the 50,000 m² limit, a whole-block plot computes but stalls the main thread for 0.6–3 s (break test 4); not yet profiled.
-- The JS bundle is 2.4 MB (671 KB gzipped); site data is about 0.85 MB gzipped.
+- Near the 50,000 m² limit, a whole-block plot used to stall the main thread for 0.6–3 s; since the worker move it does not (table above, and the browser test that fails on any main-thread task over 200 ms).
+- First-load JS is about 430 KB gzipped (was 721 KB); the renderer, the sun study and the share study load on demand. Site data is about 0.85 MB gzipped.
+- Not measured on a real low-end laptop or phone; SwiftShader is a stand-in, not proof.
