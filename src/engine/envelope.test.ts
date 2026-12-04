@@ -126,3 +126,33 @@ describe('empty envelope', () => {
     expect(env.envelope.volumeM3).toBe(0);
   });
 });
+
+describe('face orientation (needed for back-face culling in the 3D view)', () => {
+  const roads: LocalRoad[] = [{ id: 's', widthM: 31, line: [[-100, -15.5], [200, -15.5]] }];
+  const c = ctx(rect(30, 40), roads);
+  const newell = (p: Face['points']) => {
+    let nx = 0, ny = 0, nz = 0;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      nx += (a[1] - b[1]) * (a[2] + b[2]);
+      ny += (a[2] - b[2]) * (a[0] + b[0]);
+      nz += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    return [nx, ny, nz];
+  };
+  // Both solids are star-shaped about a point on the plot's central axis just above the ground,
+  // so an outward normal always has a positive dot product with (face centroid − that point).
+  for (const regime of ['lowrise', 'highrise'] as const) {
+    it(`every ${regime} face normal points out of the solid`, () => {
+      const env = buildEnvelope(c, regime).envelope;
+      const ref = [15, 20, 1];
+      const inward = env.faces.filter((f) => {
+        const n = newell(f.points);
+        const k = f.points.length;
+        const cen = [0, 1, 2].map((i) => f.points.reduce((s, q) => s + q[i], 0) / k);
+        return n[0] * (cen[0] - ref[0]) + n[1] * (cen[1] - ref[1]) + n[2] * (cen[2] - ref[2]) <= 0;
+      });
+      expect(inward.map((f) => f.kind)).toEqual([]);
+    });
+  }
+});
