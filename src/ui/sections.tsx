@@ -127,7 +127,7 @@ export function Welcome() {
       )}
       <h1 className="cond max-w-[22ch] text-[27px] font-semibold leading-[1.08] tracking-[-0.01em] md:text-[36px]">Find out how much you can build on a Bangkok plot</h1>
       <p className="mt-3 max-w-[48ch] text-[15px] leading-relaxed text-[var(--c-ink-2)]">
-        Outline the land on the map. You get the ย.10 rules that apply to it, the volume they leave you in 3D, and two schemes that fill it.
+        Outline the land on the map. You get the ย.10 rules that apply to it, the modelled volume in 3D, and design options with checks wherever they fit.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3">
         {drawing ? (
@@ -156,9 +156,9 @@ export function Welcome() {
       <CoordinatesInput />
       <ol className="mt-9 space-y-4 border-t border-[var(--c-line)] pt-6">
         {[
-          ['Outline the plot', 'Click its corners on the map. Drag them later to adjust; everything updates as you move.'],
+          ['Outline the plot', 'Click its corners on the map. Drag them later to adjust; the study recomputes without a reload.'],
           ['Check the road', 'Road width decides the setback, the height slope and whether a tower is allowed. We flag widths that are guesses.'],
-          ['Compare two schemes', 'One stays under the 23 m high-rise line, one goes tall on a podium. Each comes with a checklist and a floor schedule.'],
+          ['Compare schemes', 'Try a mid-rise and a tower, or a garden alternative if the tower fails. Each usable option has a checklist and floor schedule.'],
         ].map(([t, d], i) => (
           <li key={t} className="grid grid-cols-[28px_1fr] gap-x-2">
             <span className="cond num text-[18px] font-semibold leading-6 text-[var(--c-accent)]">{i + 1}</span>
@@ -187,7 +187,7 @@ export function SiteSection() {
     const b = data?.buildings;
     if (!b) return null;
     const known = b.features.filter((f) => f.properties.src !== 'estimate').length;
-    return `${n0(known)} of ${n0(b.features.length)} neighbouring buildings have a mapped height or storey count. The rest are estimated from their footprint and drawn paler.`;
+    return `${n0(known)} of ${n0(b.features.length)} buildings in the shipped area have a mapped height or storey count. The rest are estimated from their footprint and drawn paler.`;
   }, [data]);
 
   return (
@@ -259,7 +259,7 @@ function ZoneFact() {
   const data = useApp((s) => s.data);
   const split = shares.length > 1;
   return (
-    <Fact label="Zone" sub={split ? `Plot straddles ${shares.length} zones` : zone?.zone === 'ย.10' ? 'High-density residential, whole plot' : zone ? 'Outside ย.10' : undefined}>
+    <Fact label="Zone" sub={split ? `Plot straddles ${shares.length} zones` : zone?.zone === 'ย.10' ? 'High-density residential (mapped zone)' : zone ? 'Outside ย.10' : undefined}>
       <div data-testid="zone-chip" className="mt-0.5 flex items-center gap-2">
         {zone ? (
           <>
@@ -494,8 +494,8 @@ function WidthChart({ s, name }: { s: WidthSensitivity; name: string }) {
         <span>{formatRoadWidth(w1)} m</span>
       </div>
       <p className="mt-1 text-[12px] text-[var(--c-muted)]">
-        Best usable floor area across plausible widths (0 means no usable concept; other checks may still fail). <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({formatRoadWidth(cur)} m)
-        {s.flips.length ? '; dashed lines are where the answer changes.' : '.'}
+        Best gross floor area across tested widths (prefers concepts with no failed checks; otherwise a usable rejected concept, or 0 if none). <span className="font-medium text-[var(--c-accent)]">Magenta</span> is the width in use ({formatRoadWidth(cur)} m)
+        {s.flips.length ? '; dashed lines show rule thresholds or changes between tested samples.' : '.'}
       </p>
       {s.flips.length > 0 && (
         <ul className="mt-2 space-y-1" data-testid="width-flips">
@@ -609,7 +609,7 @@ export function RulesSection() {
         <div className="space-y-7">
           {t && (
             <div>
-              <div className="text-[12.5px] text-[var(--c-muted)]">Most floor area the zone allows</div>
+              <div className="text-[12.5px] text-[var(--c-muted)]">Modelled FAR-counted area cap</div>
               <div className="cond num text-[34px] font-semibold leading-tight" data-testid="gfa-cap">
                 {n0(t.gfaCapM2)} <span className="text-[18px] font-medium text-[var(--c-ink-2)]">m²</span>
               </div>
@@ -618,14 +618,14 @@ export function RulesSection() {
               </p>
               <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-[13px]">
                 <div>
-                  <dt className="text-[var(--c-muted)]">Open land to keep</dt>
+                  <dt className="text-[var(--c-muted)]">Open land at nominal cap</dt>
                   <dd className="num font-semibold">≥ {m2(t.plotAreaM2 - t.coverageMaxAtCapM2)}</dd>
                   <dd className="text-[12px] text-[var(--c-muted)]">
                     OSR {n1(t.osrPct)} % of floor area, and ≥ {n0(t.openSpacePctOfPlot)} % of the land
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--c-muted)]">Largest footprint at full FAR</dt>
+                  <dt className="text-[var(--c-muted)]">Footprint at nominal cap</dt>
                   <dd className="num font-semibold">{m2(t.coverageMaxAtCapM2)}</dd>
                 </div>
               </dl>
@@ -796,7 +796,7 @@ export function VolumeSection() {
     <Section
       id="volume"
       title="Buildable volume"
-      lead="Setbacks at ground level and the slope up from the road, drawn in marigold on the map. Below 23 m roof deck and below 10,000 m² gross GFA, the side setbacks are 2–3 m. At either threshold, every part of the building, podium included, keeps 6 m from every boundary."
+      lead="Setbacks at ground level and the slope up from the road, drawn in marigold on the map. With default rules: below 23 m roof deck and 10,000 m² gross GFA, side setbacks are 2–3 m. At either threshold, 6 m clearance applies to every part, including podium and basement; only above-ground massing is modelled."
     >
       {!envs ? (
         <Empty>{result ? 'The volume appears once the problems at the top of the panel are fixed.' : 'Outline a plot to see its buildable volume.'}</Empty>
@@ -845,7 +845,7 @@ export function VolumeSection() {
               );
             })}
           </div>
-          <p className="text-[12.5px] text-[var(--c-muted)]">The top shown may be a fixed massing/display cutoff, not a legal height limit. The high-rise envelope also applies to extra-large buildings.</p>
+          <p className="text-[12.5px] text-[var(--c-muted)]">The top shown may be a massing/display cutoff, not a legal height limit. Regime labels describe the default rules; switched-off scenarios are not compliance findings.</p>
           <Legend />
         </div>
       )}
@@ -867,7 +867,7 @@ function Legend() {
     ['Plot boundary', 'var(--c-plot)'],
     ['Buildable volume', 'var(--c-volume)'],
     ['Waterway', 'var(--c-water)'],
-    ['Homes', rgb(USE_COLOURS.residential)],
+    ['Homes / guest rooms', rgb(USE_COLOURS.residential)],
     ['Offices', rgb(USE_COLOURS.office)],
     ['Parking', rgb(USE_COLOURS.parking)],
     ['Lobby', rgb(USE_COLOURS.lobby)],
@@ -1087,6 +1087,7 @@ function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: bo
 }
 
 export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
+  const guestFloors = useApp(s => typeDef(s.buildingType)?.unitNoun === 'rooms');
   const total = d.gfaM2;
   const actualTotal = d.floors.reduce((s,f)=>s+f.areaM2,0);
   const rounded = roundedGroupAreas(d.floors.map(f => ({ total: f.areaM2 })), d.gfaM2);
@@ -1144,7 +1145,7 @@ export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
                   <td>
                     <span className="inline-flex items-center gap-1.5 capitalize">
                       <span className="h-2.5 w-2.5 rounded-[2px] border border-black/15" style={{ background: rgb(USE_COLOURS[f.use] ?? USE_COLOURS.residential) }} aria-hidden />
-                      {f.use}
+                      {guestFloors && f.use === 'residential' ? 'guest rooms' : f.use}
                     </span>
                   </td>
                   <td className="r">

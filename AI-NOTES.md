@@ -1,6 +1,6 @@
 # AI-NOTES
 
-A running list of things an AI is likely to get wrong in this domain, and things I (or my agents) got wrong and corrected, with how each was caught. Feeds part 4 of the submission ("what did the AI miss").
+A running list of things an AI is likely to get wrong in this domain, and mistakes made during implementation and corrected, with how each was caught. Feeds part 4 of the submission ("what did the AI miss").
 
 ## Domain: what an AI would likely get wrong
 
@@ -16,14 +16,14 @@ A running list of things an AI is likely to get wrong in this domain, and things
 | 8 | Applying the 6 m high-rise setback only to the tower floors. | MR33 ข้อ 4: **every part** of a high-rise or extra-large building, above and below ground, 6 m from roads and neighbours. The podium and basement move in too. | MR33 ข้อ 4 text; this is what makes "mid-rise vs tower" the key design fork. |
 | 9 | "Open space is 30% of the plot" everywhere. | MR55 ข้อ 33 bases it on the building's largest floor; the Bangkok ordinance and MR 33 use plot area. In Bangkok the stricter plot basis applies. | BMA44 ข้อ 52 (spot-checked) vs MR55 ข้อ 33. |
 | 10 | "The Bangkok ordinance replaces MR 55 in Bangkok." | It supplements it (BCA s.10(1)); apply the stricter. Only area ordinances under s.10(2) override. | BMA44's own stated rationale. |
-| 11 | FAR depends on road width in the zoning plan. | Not in the 2013 plan. Road width only gates uses (e.g. offices > 10,000 m² in ย.10 need a ≥ 12 m road) and drives building-law setbacks and height. | CP56 ข้อ 8–36. |
+| 11 | FAR depends on road width in the zoning plan. | Not in the 2013 plan. Road width only gates uses (e.g. offices > 10,000 m² operating area in ย.10 need a ≥ 12 m road or a station within 500 m) and drives building-law setbacks and height. | CP56 ข้อ 8–36. |
 | 12 | Condos get the transit or public-open-space FAR bonus. | Those (ข้อ 53–54) are for public buildings only; condos can use affordable housing, water retention, energy certification; +20% combined cap. | CP56 ข้อ 50–57 with MR55's definition of อาคารสาธารณะ. |
 | 13 | Station distance measured from the station centre. | From the **platform boundary** (CP56 ข้อ 37). | Clause text. |
 | 14 | Citing MR 41 for parking ratios; "1 space per unit". | Ratios are MR 7 / BMA44 ข้อ 84; 1 per unit only for units ≥ 60 m²; large buildings also need 1 per 120 m² (the larger governs). | Clause text. |
 | 15 | "Waterway setback is 6 m." | 3 m (< 10 m wide), 6 m (≥ 10 m), 12 m (lakes, sea). | MR55 ข้อ 42. |
 | 16 | Quoting the condo EIA threshold (80 units / 4,000 m²) as fact. | Not verified: the 2023 ONEP notification is in force but its PDF was unreachable. Shown as an unverified flag only. | The BCA agent admitted it came from memory. |
 | 17 | Trusting FAR/OSR fields in the official BMA zoning GIS. | Wrong for พ.3-16, ย.9-4 and ศ.2 (OSR "75" for 7.5). Read the zone code; take numbers from the regulation. | Agent cross-checked every polygon against the regulation text. |
-| 18 | "OSM has road widths" or "the gap between buildings ≈ road width." | 0 `width` tags on 1,115 central ways; Soi 23's median building gap is 58.8 m vs a 12 m right-of-way. Use the BMA register `ROAD_WIDTH` (76% filled); not `RC_RWIDTH` (all zeros). | Measured with Overpass and BMA services. |
+| 18 | "OSM has road widths" or "the gap between buildings ≈ road width." | 0 `width` tags on 1,115 central ways; Soi 23's median building gap is 58.8 m vs a 12 m right-of-way. Use the BMA register `ROAD_WIDTH` (earlier register probe: 76% filled; shipped OSM ways with matched width: 779 of 4,097); not `RC_RWIDTH` (all zeros). | Measured with Overpass and BMA services. |
 | 19 | "Overpass is fine for a live app." | 502 "at capacity" on 3 of 4 tries today; policy discourages app use. Prefetch. | Measured. |
 | 20 | "Microsoft footprints have heights" / "Google Open Buildings has no Thailand heights." | Microsoft: height −1 everywhere in Bangkok. Google 2.5D does cover Thailand but caps at 100 m and reads towers 20–50% low. | Measured against OSM heights in Asok. |
 | 21 | Computing FAR with `@turf/area` or Web Mercator metres. | +0.37% and +6.6% area error in Bangkok; a local ellipsoidal tangent plane is within 1 mm. | Measured against geodesic ground truth. |
@@ -31,7 +31,7 @@ A running list of things an AI is likely to get wrong in this domain, and things
 | 23 | Using `MapboxOverlay` from `@deck.gl/mapbox` with MapLibre 6. | It reads `map.transform`, removed in MapLibre 6; npm gives no warning. Use `MapLibreOverlay` from `@deck.gl/maplibre`. | Agent read deck.gl source after a bundle test. |
 | 24 | Picking "latest" npm versions. | Several latest releases are under two weeks old (maplibre-gl 6.20.0, deck.gl 9.4.2, clipper2-ts 3.0.0, two days old); version sorting picked a 2013 three.js tag and clipper prereleases. | Checked release dates with `npm view`. |
 
-## Process: what I or the AI got wrong, and how it was caught
+## Process: implementation mistakes and how they were caught
 
 | When (IST) | What happened | How it was caught / fixed |
 |---|---|---|
@@ -78,11 +78,11 @@ A running list of things an AI is likely to get wrong in this domain, and things
 ## Laptop performance round (Fri 4 Dec 19:25 IST)
 
 - The coding agent found that the existing engine warm-up did not send site data, leaving the first study to clone about 6.9 MB of nested GeoJSON. Tests for early preparation, transferable buffers and the detached-buffer restart path preceded the change. The coding agent's initial quality sampler required six late frames out of eight, which missed the alternating 33/50 ms cadence of the measured software-GPU run; a failing replay test caught it, and the threshold is now four.
-- The coding agent measured the Node transport and render-work proxies, not browser latency or GPU speed. MapLibre already batches context extrusions per tile and culls off-screen tiles; no replacement geometry or changes to calculation accuracy were made. The supervisor still needs to verify both GPU profiles, the extra browser tests and the appearance at reduced quality.
+- The coding agent measured the Node transport and render-work proxies, not browser latency or GPU speed. MapLibre already batches context extrusions per tile and culls off-screen tiles; no replacement geometry or changes to calculation accuracy were made. Later live runs measured both GPU profiles; see README Performance for the current measurements.
 
 ## Independent correctness review (Fri 4 Dec 19:47 IST)
 
-- After the coding agent's own tests passed, an independent review reproduced eleven correctness bugs against RULES.md: actual-area R24 threshold, actual road-boundary clearance, disconnected sides, unknown road continuity, interior height maxima, duplicated road planes, public/private classification after width edits, impossible tower claims, inconsistent FAR displays, small-building R14 setbacks, and exact threshold precision. The coding agent reproduced all eleven with twelve failing regression tests before changing production code, fixed them and added positive/negative network and whole-building setback checks. The mapped ground-truth cases were re-run; recorded verdicts remain unchanged, but several plane maxima and scheme areas differ. The example still reads FAR 3.86 / 7.93 with B failing R24. Concurrent full-suite runs intermittently exceeded the unchanged wall-clock latency guards (including the untouched shadow calculation); the suites now run serially to measure engine latency without sibling-suite CPU contention.
+- After the coding agent's own tests passed, an independent review reproduced eleven correctness bugs against RULES.md: actual-area R24 threshold, actual road-boundary clearance, disconnected sides, unknown road continuity, interior height maxima, duplicated road planes, public/private classification after width edits, impossible tower claims, inconsistent FAR displays, small-building R14 setbacks, and exact threshold precision. The coding agent reproduced all eleven with twelve failing regression tests before changing production code, fixed them and added positive/negative network and whole-building setback checks. The mapped ground-truth cases were re-run; recorded verdicts remain unchanged, but several plane maxima and scheme areas differ. At that review the example read FAR 3.86 / 7.93 with B failing R24. Concurrent full-suite runs intermittently exceeded the unchanged wall-clock latency guards (including the untouched shadow calculation); the suites now run serially to measure engine latency without sibling-suite CPU contention.
 
 ## Intermittent rendering performance follow-up (Fri 4 Dec 20:08 IST)
 
@@ -105,4 +105,6 @@ A running list of things an AI is likely to get wrong in this domain, and things
 
 - Sat 5 Dec 01:55 IST: Seventh review: reproduced both manual frontage bypasses, both eligibility failures and rounded-edit choice loss before fixes; all mapped stretches retained, conflicting choices disclosed with check warnings, untouched sides preserved; 488 tests and build pass, five exact automatic baselines unchanged, report checklist markup verified, browser execution blocked by loopback permission.
 
-- Sat 05 Dec 02:27 IST: Eighth review: seven failing regressions fixed, eight cases pass; automatic baselines identical, 499 tests and build pass; near-collinear rounding choice loss documented as a known limit.
+- Sat 05 Dec 02:27 IST: Eighth review: seven failing regressions fixed, eight cases pass; automatic baselines identical, 499 tests in 44 files and build pass; near-collinear rounding choice loss documented as a known limit. All 61 browser tests in 9 files passed on this machine at HEAD, 02:27 IST. Earlier startup restrictions in this log were historical.
+
+- Documentation truth pass (5 Dec): recomputed the default example using the actual site-input builder; A 9,547 m² (FAR 3.90, 134 units), C 5,786 m² (FAR 2.36, 75 units), rejected B 19,594 m² (FAR 8.00, 277 units), conditional 10 m B 19,594 m² (278 units). Offline ground truth: 8 passed, 2 optional skipped; latest scheme areas and unsupported manual override documented in the comparison. Live performance JSON at 3469487 records long tasks over 50 ms in five of six huge-plot runs (max 74 ms), not a guarantee of no long tasks.

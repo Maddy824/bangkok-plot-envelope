@@ -1,6 +1,6 @@
 # Reference notes: brief PDF and Silicon Bricks site
 
-Collected 4 Dec 2026 with Playwright (system Chrome, 1440×900). Internal reference only; see "Do not copy" at the end.
+Collected 4 Dec 2026 with Playwright (system Chrome, 1440×900). Historical research reference, not a description or screenshot of the shipped app; see "Do not copy" at the end.
 
 ## 1. Brief PDF vs BRIEF.md
 
@@ -18,7 +18,7 @@ The personal PDF (4 pages) has the same text as BRIEF.md, section for section. D
 
 "The AI team for your building project." AI agents do the slow work and engineers check every result. Services run across a building's life: **Concept study** (plot → permitted size → 2–3 options with a first cost), **Regulation check** on drawing sets, BIM and cost, build sequence, launch film, 3D walkthroughs, leasing in 3D, FloorSense (CCTV counts), wayfinding. Regions: India, Thailand, UAE, APAC/EMEA.
 
-**Their concept study is the product the brief describes.** `/lifecycle/concept` shows the real tool on "a hotel over retail on Ratchadamri Road, Bangkok" (zone พ.5, 6,400 m² plot). See `sb-tool-permitted.png`, `sb-tool-options.png` and `sb-concept-realtool.png`. Our tool will be compared against it.
+**Their concept study is the product the brief describes.** `/lifecycle/concept` shows the real tool on "a hotel over retail on Ratchadamri Road, Bangkok" (zone พ.5, 6,400 m² plot). See `sb-tool-permitted.png`, `sb-tool-options.png` and `sb-concept-realtool.png`. The brief concerns a similar workflow.
 
 ## 3. Their vocabulary (exact words)
 
@@ -74,7 +74,7 @@ Tone: plain, short sentences, no jargon without a "?" explainer. Thai zone codes
 - **Buttons:** primary filled (black in the tool, `#d8452b` on the site), secondary = transparent with 1 px inset ring in ink; padding `0 24px`, pill shaped.
 - **Spacing:** page content width 1160 px (140 px side margins at 1440), section spacing `clamp(96px, 12vw, 176px)`, 8 px pill gaps, generous whitespace.
 
-## What to match
+## Initial design research observations (not current implementation requirements)
 
 1. **Map left (~40%), panel right (~60%)**, one divider, no floating cards over the 3D except a small lighting toggle and a one-line caption under the map.
 2. **Numbered step pills in the top bar** (Plot · Rules · Envelope/Brief · Options · Scheme style), plus a persistent **compliance status chip** on the right ("n comply · n to check").
@@ -91,4 +91,4 @@ Tone: plain, short sentences, no jargon without a "?" explainer. Thai zone codes
 
 ## Do not copy
 
-Their name, logo (the red/black cube mark), wordmark, images, videos, screenshots, marketing text and code. The screenshots in this folder are for internal reference only; keep them out of the shipped app, and consider removing them (or keeping the repo's `docs/reference/` out of the public repo) before submission. Match the conventions and vocabulary, not the assets. Use our own option names, colours tuned for our palette, and our own copy.
+Their name, logo (the red/black cube mark), wordmark, images, videos, screenshots, marketing text and code. The screenshots in this folder are for internal reference only; keep them out of the shipped app, and consider removing them (or keeping the repo's `docs/reference/` out of the public repo) before submission. Match the conventions and vocabulary, not the assets. The shipped tool uses its own option names, palette and copy.
