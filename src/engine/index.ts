@@ -1,16 +1,173 @@
-// TEMPORARY STUB: replaced by the engine implementation.
-import type { SiteInput, SiteResult } from './types';
+// Rules and geometry engine: computeSite(input) -> SiteResult.
+//
+// Edge indices: on validation errors (self-intersection etc.) issue edgeIndices and plotLocal refer
+// to the drawn ring. Otherwise plotLocal is the cleaned, counter-clockwise ring and every edge index
+// (EdgeInfo.index, Issue.edgeIndices, frontageOverride, blankWallEdges) refers to its edges;
+// EdgeInfo.sourceIndex maps back to the drawn edge.
+import type { Envelope, Issue, LngLat, RuleEval, SiteInput, SiteResult, XY } from './types';
+import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled } from './rules';
+import { makeFrame } from './geo';
+import { cleanRing, ensureCCW, ringArea, validateRing } from './polygon';
+import { detectFrontage, type LocalRoad } from './frontage';
+import { buildPlanes, governing } from './heightPlane';
+import { buildEnvelope, type EnvContext } from './envelope';
+import { computeTotals } from './totals';
+import { designA, designB } from './designs';
+
 export * from './types';
+export { RULES, ASSUMPTIONS, SOURCES } from './rules';
+
+function fail(origin: LngLat, plotLocal: XY[], issues: Issue[]): SiteResult {
+  return { ok: false, issues, origin, plotLocal, edges: [], rules: [], totals: null, envelopes: null, designs: [] };
+}
+
 export function computeSite(input: SiteInput): SiteResult {
-  return {
-    ok: false,
-    issues: [{ code: 'engine-pending', severity: 'error', message: 'Engine not built yet.' }],
-    origin: input.plot[0] ?? [100.57, 13.737],
-    plotLocal: [],
-    edges: [],
-    rules: [],
-    totals: null,
-    envelopes: null,
-    designs: [],
+  const opts = input.options;
+  const raw = input.plot;
+  const origin: LngLat = raw.length
+    ? [raw.reduce((s, p) => s + p[0], 0) / raw.length, raw.reduce((s, p) => s + p[1], 0) / raw.length]
+    : [100.5708, 13.7375];
+  const frame = makeFrame(origin);
+  const rawLocal = raw.map((p) => frame.toLocal(p));
+
+  const vIssues = validateRing(rawLocal);
+  if (vIssues.some((i) => i.severity === 'error')) return fail(origin, rawLocal, vIssues);
+
+  const cleaned = cleanRing(rawLocal);
+  const { ring, reversed } = ensureCCW(cleaned.ring);
+  const n0 = cleaned.ring.length;
+  const sourceEdge = reversed ? ring.map((_, k) => cleaned.sourceEdge[(n0 - k) % n0]) : cleaned.sourceEdge;
+  const issues: Issue[] = [];
+  const v2 = validateRing(ring);
+  if (v2.some((i) => i.severity === 'error')) return fail(origin, ring, v2);
+  if (cleaned.merged > 0) issues.push({ code: 'short-edges-merged', severity: 'info', message: `${cleaned.merged} edge(s) shorter than ${ASSUMPTIONS.minEdgeM} m were merged into their neighbours.` });
+
+  if (!input.zoneCode || !input.zoneCode.startsWith('ย.10')) {
+    return fail(origin, ring, [
+      { code: 'outside-zone', severity: 'error', message: `This tool covers zone ย.10 (high-density residential) only; the plot is ${input.zoneCode ? `in ${input.zoneCode}` : 'outside the known zones'}. Draw the plot fully inside a brown ย.10 area.` },
+    ]);
+  }
+
+  // roads, width clamped (R34)
+  const { minM, maxM } = RULES.R34.params;
+  const roads: LocalRoad[] = input.roads.map((r) => {
+    let w = r.widthM;
+    if (!(w >= minM && w <= maxM)) {
+      const c = Math.min(maxM, Math.max(minM, isFinite(w) ? w : minM));
+      issues.push({ code: 'road-width-clamped', severity: 'warning', message: `Road ${r.name} width ${w} m is outside ${minM}–${maxM} m; using ${c} m.` });
+      w = c;
+    }
+    return { id: r.id, widthM: w, line: r.centerline.map((p) => frame.toLocal(p)) };
+  });
+  const width = new Map(roads.map((r) => [r.id, r.widthM]));
+
+  // frontage overrides are keyed by cleaned edge index
+  const edgesRaw = detectFrontage(ring, roads, input.frontageOverride);
+  if (!edgesRaw.some((e) => e.roadId)) {
+    return fail(origin, ring, [
+      ...issues,
+      { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Move the plot onto a road, or mark the edge that faces the road.' },
+    ]);
+  }
+  const edges = edgesRaw.map((e, i) => ({ ...e, sourceIndex: sourceEdge[i], widthM: e.roadId ? width.get(e.roadId)! : null }));
+  for (const e of edges) {
+    if (e.roadId && e.centerlineDistM !== null && e.centerlineDistM < e.widthM! / 2 - RULES.R14.params.inRoadToleranceM) {
+      issues.push({ code: 'plot-in-road', severity: 'warning', message: `Edge ${e.index + 1} lies inside the right-of-way of road ${input.roads.find((r) => r.id === e.roadId)?.name ?? e.roadId} (${e.centerlineDistM.toFixed(1)} m from its centreline, half-width ${(e.widthM! / 2).toFixed(1)} m). Check the plot or the road width.`, edgeIndices: [e.index] });
+    }
+  }
+
+  const A = ringArea(ring);
+  const totals = computeTotals(A, input.buildingType, opts);
+  const planes = ruleEnabled(opts, 'R17') ? buildPlanes(ring, edgesRaw, roads) : [];
+  const gov = governing(ring, planes, opts);
+  const sOpts = { disabledRules: opts.disabledRules, blankWallEdges: opts.blankWallEdges ?? [] };
+  const ctx: EnvContext = {
+    ring,
+    edges,
+    gov,
+    opts: sOpts,
+    gfaCap: totals.gfaCapM2,
+    floorM: input.buildingType === 'office' ? ASSUMPTIONS.officeFloorM : ASSUMPTIONS.residentialFloorM,
   };
+  const low = buildEnvelope(ctx, 'lowrise');
+  const high = buildEnvelope(ctx, 'highrise');
+  const outEdges = edges.map((e) => ({
+    index: e.index,
+    lengthM: e.lengthM,
+    roadId: e.roadId,
+    centerlineDistM: e.centerlineDistM,
+    sourceIndex: e.sourceIndex,
+    setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
+  }));
+
+  const dctx = { A, ring, edges, totals, type: input.buildingType, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const designs = [designA(dctx), designB(dctx)];
+
+  return {
+    ok: true,
+    issues,
+    origin,
+    plotLocal: ring,
+    edges: outEdges,
+    rules: ruleEvals(input, edges, gov.widerRoadId, gov.pieces.length > 1, totals.gfaCapM2, low.envelope, high.envelope),
+    totals,
+    envelopes: { lowrise: low.envelope, highrise: high.envelope },
+    designs,
+  };
+}
+
+function ruleEvals(
+  input: SiteInput,
+  edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null }[],
+  widerRoad: string | null,
+  multiRoad: boolean,
+  gfaCap: number,
+  low: Envelope,
+  high: Envelope,
+): RuleEval[] {
+  const o = input.options;
+  const office = input.buildingType === 'office';
+  const roadEdges = edges.filter((e) => e.roadId);
+  const v: Record<string, [string, boolean]> = {
+    R2: ['GFA ÷ plot area', true],
+    R3: [`FAR ${RULES.R3.params.far} : 1`, true],
+    R4: ['Open land ÷ total floor area', true],
+    R5: [`OSR ≥ ${RULES.R5.params.osrPct}% of GFA`, true],
+    R6: [`≥ ${RULES.R6.params.plantedPct}% of OSR open space permeable`, true],
+    R8: ['Condominium allowed', !office],
+    R8a: [`Office > ${RULES.R8a.params.officeAreaM2.toLocaleString('en-US')} m² needs road ≥ ${RULES.R8a.params.roadMinM} m or station ≤ ${RULES.R8a.params.stationM} m`, office],
+    R10: [`Bonus ${Math.min(o.farBonusPct || 0, RULES.R10.params.capPct)}% (cap ${RULES.R10.params.capPct}%)`, (o.farBonusPct || 0) > 0],
+    R13: ['Parking counted in GFA', true],
+    R14: [roadEdges.map((e) => `${e.widthM} m road: ${roadSetbackText(e.widthM!)}`).join('; '), roadEdges.length > 0],
+    R15: [`Open space ≥ ${RULES.R15.params.pct}% of plot`, !office],
+    R16: [`Open space ≥ ${RULES.R16.params.pct}% of plot`, office],
+    R17: [`Height ≤ ${RULES.R17.params.slope} × distance to far road boundary`, true],
+    R18: [widerRoad ? `Wider road (${widerRoad}) governs everywhere` : 'Nearest road governs per point', multiRoad || widerRoad !== null],
+    R19: [`High-rise if roof deck ≥ ${RULES.R19.params.highRiseM} m`, true],
+    R20: [`Extra-large if GFA ≥ ${RULES.R20.params.extraLargeM2.toLocaleString('en-US')} m²`, true],
+    R21: [`${RULES.R21.params.lowSetback} m up to ${RULES.R21.params.lowM} m, ${RULES.R21.params.midSetback} m above (low-rise)`, true],
+    R22: [`Blank walls ${RULES.R22.params.lowSetback} m up to ${RULES.R22.params.lowM} m, ${RULES.R22.params.highSetback} m above`, (o.blankWallEdges ?? []).length > 0],
+    R23: [`${RULES.R23.params.setbackM} m from every boundary (high-rise)`, true],
+    R24: [`Frontage ≥ ${RULES.R24.params.frontageM} m on a road ≥ ${gfaCap > RULES.R24.params.largeGfaM2 ? RULES.R24.params.roadMinLargeM : RULES.R24.params.roadMinM} m`, true],
+    R25: [`${RULES.R25.params.laneM} m fire lane all round`, !high.empty],
+    R26: [`FAR ≤ ${RULES.R26.params.far} with a high-rise`, true],
+    R27: ['Waterway setback (no waterway input)', false],
+    R28: ['Not checked', true],
+    R29: [office ? 'Office ratio not researched' : `max(units ≥ ${RULES.R29.params.unitMinM2} m², ⌈GFA ÷ ${RULES.R29.params.m2PerSpace}⌉)`, true],
+    R31: [`Units ≥ ${RULES.R31.params.unitMinM2} m²`, !office],
+    R32: [`Roof ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m clear`, true],
+    R33: ['Unverified flag only', !office],
+    R34: ['Right-of-way width', true],
+  };
+  return Object.values(RULES).map((r) => {
+    const [value, applies] = v[r.id] ?? ['', true];
+    return { id: r.id, title: r.title, value, clause: r.clause, confidence: r.confidence, enabled: ruleEnabled(o, r.id), applies };
+  });
+}
+
+function roadSetbackText(W: number): string {
+  const p = RULES.R14.params;
+  if (W < p.narrowW) return `${p.narrowFromCentreM} m from the centreline`;
+  if (W <= p.wideW) return `${(W * p.midFraction).toFixed(1)} m from the road boundary`;
+  return `${p.wideFromBoundaryM} m from the road boundary`;
 }

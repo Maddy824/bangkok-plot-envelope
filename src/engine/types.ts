@@ -57,6 +57,10 @@ export interface EdgeInfo {
   roadId: string | null; // frontage road, or null for a side/rear boundary
   /** Distance from this edge to the road centreline (m), if a frontage. */
   centerlineDistM: number | null;
+  /** Required distance from this edge per envelope tier (m), low-rise tiers then high-rise. */
+  setbacksM?: { lowrise: number[]; highrise: number[] };
+  /** Index of the drawn edge (SiteInput.plot) this cleaned edge starts on. */
+  sourceIndex?: number;
 }
 
 export interface RuleEval {
@@ -73,6 +77,8 @@ export interface Face {
   points: XYZ[]; // planar polygon in local metres
   kind: 'roof' | 'slope' | 'wall';
   ruleId: string | null; // rule that creates this face (for highlight), if any
+  /** true for the ground (z = 0) faces closing the solid */
+  isBase?: boolean;
 }
 
 export interface Tier {
