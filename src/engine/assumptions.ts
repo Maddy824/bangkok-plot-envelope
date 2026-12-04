@@ -6,6 +6,7 @@ import { formatRoadWidth, plausibleRange } from './roadWidth';
 import { MASSING } from './massing';
 import { multiArea } from './clip';
 import { hasUsableMassing } from './designStatus';
+import { roadSetbackStretches } from './setbacks';
 import { averageUnitM2, mixText, requiredParking } from './buildingType';
 import type { LocalWaterway } from './waterway';
 
@@ -14,7 +15,7 @@ export interface AssumptionInput {
   def: BuildingTypeDef;
   A: number;
   totals: Totals;
-  edges: { roadId: string | null; widthM: number | null; lengthM: number; frontageSpans?: import('./types').FrontageSpan[] }[];
+  edges: { roadId: string | null; widthM: number | null; centerlineDistM: number | null; lengthM: number; frontageSpans?: import('./types').FrontageSpan[] }[];
   designs: Design[];
   lowrise: Envelope;
   nearWater: LocalWaterway[];
@@ -189,14 +190,20 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     const allowed = Math.min(ground, c.A * (1 - c.totals.openSpacePctOfPlot / 100));
     const short = Math.max(0, allowed - A.footprintM2);
     const limited = A.floors.length > 0 && short > 0.05 * allowed;
+    const bRejection = B && !hasUsableMassing(B)
+      ? ` Scheme B is a rejected attempt: ${!B.floors.length && B.binding ? B.binding.detail : B.summary}`
+      : '';
+    const bAdvice = B && hasUsableMassing(B)
+      ? `; scheme B's tower plates (${ASSUMPTIONS.towerDepthM.join('–')} m deep) could grow with deeper plates.`
+      : `.${bRejection}`;
     out.push({
       id: 'daylight-depth',
       label: 'Daylight depth of plates',
       value: `No point of a ${c.def.unitNoun === 'rooms' ? 'room' : 'flat or office'} more than ${MASSING.maxFacadeDistM} m from a facade (plates up to ${2 * MASSING.maxFacadeDistM} m deep, courtyards ≥ ${MASSING.minCourtM} m)`,
       basis: 'Design assumption (MASSING.maxFacadeDistM); not law',
       ifWrong: limited
-        ? `Scheme A's ground plate is ${about(A.footprintM2)} m² of the ${about(allowed)} m² the setbacks and open-space rule allow; deeper plates (e.g. internal-corridor blocks) could use up to about ${about(short)} m² more per floor.`
-        : `Not binding for scheme A here: its plate already uses the area the setbacks and open-space rule allow (${about(A.footprintM2)} of ${about(allowed)} m²); scheme B's tower plates (${ASSUMPTIONS.towerDepthM.join('–')} m deep) could grow with deeper plates.`,
+        ? `Scheme A's ground plate is ${about(A.footprintM2)} m² of the ${about(allowed)} m² the setbacks and open-space rule allow; deeper plates (e.g. internal-corridor blocks) could use up to about ${about(short)} m² more per floor.${bRejection}`
+        : `Not binding for scheme A here: its plate already uses the area the setbacks and open-space rule allow (${about(A.footprintM2)} of ${about(allowed)} m²)${bAdvice}`,
       ruleIds: ['R15', 'R21', 'R23'],
       severity: limited ? 'medium' : 'low',
     });
@@ -204,7 +211,10 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
 
   // --- walls with openings on every side (Q6)
   {
-    const side = c.edges.filter((e) => !e.roadId).reduce((s, e) => s + e.lengthM, 0);
+    const side = c.edges.reduce((sum, e) => {
+      const stretches = roadSetbackStretches(e, true);
+      return sum + (stretches.length ? stretches.filter(s=>!s.road).reduce((n,s)=>n+s.toM-s.fromM,0) : e.lengthM);
+    }, 0);
     const blank = c.input.options.blankWallEdges ?? [];
     const r21 = RULES.R21.params, r22 = RULES.R22.params;
     out.push({

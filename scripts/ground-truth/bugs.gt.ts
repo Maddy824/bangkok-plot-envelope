@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeSite, isPrivateLane, type LngLat, type RoadInput, type SiteInput, type XY } from '../../src/engine';
 import { makeFrame } from '../../src/engine/geo';
+import { detectFrontage, straightRoadLine } from '../../src/engine/frontage';
+import { buildRoadNetwork } from '../../src/engine/roadNetwork';
 import { buildPlanes, ceilingAt, governing } from '../../src/engine/heightPlane';
 
 const O: LngLat = [100.57, 13.73];
@@ -28,8 +30,8 @@ function ceilingAtPoint(input: SiteInput, p: XY): number {
   expect(r.ok, r.issues.map((i) => i.code).join()).toBe(true);
   const f = makeFrame(r.origin);
   const toRes = (q: XY) => f.toLocal(ll(q));
-  const roads = input.roads.map((x) => ({ id: x.id, widthM: x.widthM, line: x.centerline.map((q) => f.toLocal(q)), privateLane: isPrivateLane(x) }));
-  const gov = governing(r.plotLocal, buildPlanes(r.plotLocal, r.edges, roads), input.options);
+  const roads = input.roads.map((x) => ({ id: x.id, widthM: x.widthM, line: straightRoadLine(x.centerline.map((q) => f.toLocal(q))), privateLane: isPrivateLane(x) }));
+  const gov = governing(r.plotLocal, buildPlanes(r.plotLocal, detectFrontage(r.plotLocal, roads, input.frontageOverride), roads, input.roadNetwork ?? buildRoadNetwork(input.roads)), input.options);
   return ceilingAt(gov, toRes(p), Infinity);
 }
 

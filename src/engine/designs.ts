@@ -8,8 +8,8 @@ import type { EnvModel } from './envelope';
 import { edgeDistances, roadSetbackStretches, setbackStretches, stretchStrip, type Regime } from './setbacks';
 import { candidateAngles, roofSquareFits } from './rect';
 import { distToSegment, polylineCrossesInterior } from './polygon';
-import { SCALE, multiToPaths, multiArea, toPath } from './clip';
-import { Clipper, FillRule, type Paths64 } from 'clipper2-ts';
+import { SCALE, FIT_SCALE, multiToPaths, multiArea, toPath, pathAtScale } from './clip';
+import { Clipper, EndType, FillRule, JoinType, type Paths64 } from 'clipper2-ts';
 import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
 import { pieceAt, planeHeight, type Governance } from './heightPlane';
@@ -486,7 +486,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const g0 = R(ASSUMPTIONS.groundFloorM);
   const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
   const podA = pathsArea(pod0);
-  if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `The 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
+  if (podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
   // Gross area is limited independently of the zoning FAR (parking may be exempt there).
   // Use the actual ground footprint, not coverage at the theoretical zoning cap.
   const osr = ctx.totals.osrPct / 100;
@@ -824,7 +824,12 @@ function fireAccess(d: Design, ctx: DesignContext): boolean {
   let access = FIRE_ACCESS.get(ctx);
   if (!access) {
     const radius = RULES.R25.params.laneM / 2;
-    const components = pathsToMulti(offsetPaths([toPath(ctx.ring)],-radius));
+    // A mm-grid inset can collapse a legal 6.001 m neck in one orientation
+    // but retain it in another. Preserve sub-mm topology for this predicate.
+    // Encode the closed inset with one fine-grid unit of thickness so a
+    // centreline exactly tangent to both sides is not discarded as zero area.
+    const components = pathsToMulti(Clipper.inflatePaths([pathAtScale(ctx.ring,FIT_SCALE)],
+      -(radius * FIT_SCALE - 1), JoinType.Miter, EndType.Polygon, 4, 50), 0, FIT_SCALE);
     const roadSegments = ctx.edges.flatMap((e,i) => {
       if (!e.roadId) return [];
       const a = ctx.ring[i], b = ctx.ring[(i+1)%ctx.ring.length];
