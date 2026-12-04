@@ -118,7 +118,7 @@ test('frontage choices update the map, study, report and shared link without rem
   await settled(page);
   expect(await page.evaluate(()=>window.__app.getResult())).toEqual(auto);
   await page.goto(page.url()+'&f=999:osm-1');
-  await page.reload();
+  // a pasted link applies at once; no reload needed
   await settled(page);
   await expect(page.getByTestId('issues')).toContainText('frontage choices in this link were not used');
   await expand(page);

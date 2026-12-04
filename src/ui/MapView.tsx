@@ -9,13 +9,13 @@ import {
   TerraDraw,
   TerraDrawPolygonMode,
   TerraDrawSelectMode,
-  ValidateNotSelfIntersecting,
   type GeoJSONStoreFeatures,
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import { makeFrame, roundPlotCoordinate } from '../engine/geo';
 import type { LngLat } from '../engine';
 import { useApp } from '../store';
+import { drawValidation, plotEditFlags, sameDrawnPlot } from './drawValidation';
 import type * as LayerModule from './layers';
 import { cacheByKeys } from './layerCache';
 import { shadowLayerData, subscribeShadows } from './sun/bridge';
@@ -403,19 +403,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
 
     const setupDraw = () => {
-      const rejected = (reason?: string) =>
-        useApp
-          .getState()
-          .setDrawMessage(
-            reason && /intersect/i.test(reason)
-              ? 'That shape would cross itself, so the change was not applied. Choose a corner that does not cross another edge.'
-              : `That change was not applied${reason ? ` (${reason})` : ''}. Try another corner.`,
-          );
-      const validation = (f: GeoJSONStoreFeatures) => {
-        const v = ValidateNotSelfIntersecting(f);
-        if (!v.valid) rejected(v.reason);
-        return v;
-      };
+      const validation = drawValidation(message => useApp.getState().setDrawMessage(message));
       draw = new TerraDraw({
         adapter: new TerraDrawMapLibreGLAdapter({ map }),
         modes: [
@@ -433,15 +421,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
             },
           }),
           new TerraDrawSelectMode({
-            validation: (f) => validation(f),
-            flags: {
-              polygon: {
-                feature: {
-                  draggable: false,
-                  coordinates: { draggable: true, midpoints: true, deletable: true },
-                },
-              },
-            },
+            flags: plotEditFlags(validation),
             styles: {
               selectedPolygonColor: PLOT_COLOUR,
               selectedPolygonFillOpacity: 0.12,
@@ -477,7 +457,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         if (raf) cancelAnimationFrame(raf);
         raf = 0;
         const plot = readPlot();
-        if (!plot) return;
+        if (!plot || sameDrawnPlot(useApp.getState().plot, plot)) return;
         lastFromDraw = JSON.stringify(plot);
         useApp.getState().setPlot(plot, { now: true });
       };

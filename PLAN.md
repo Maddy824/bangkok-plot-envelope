@@ -166,22 +166,22 @@ Everything is prefetched at build time by a script and shipped as static GeoJSON
 
 | Attack | How the tool holds |
 |---|---|
-| Self-intersecting or bow-tie polygon | Validated on every edit (terra-draw check plus our own); inline message, crossing edge highlighted; last valid result stays on screen. |
-| Very concave plots (L, U, flag lots with a narrow access strip) | Per-edge mitred forbidden zones subtracted from the plot, not a single buffer; notches and necks handled; multipolygon results supported; property test: every result vertex ≥ d_i − 1 mm from edge i. |
-| Acute spikes and collinear edges with different setbacks | Mitre capped; parallel-offset case handled by stepping; square-strip safety net. |
-| Tiny, sliver, or too-narrow plot | Empty envelope shown with the reason ("after the 6 m road setback and 3 m side setbacks nothing remains"); designs say "no fit" and why. |
+| Self-intersecting or bow-tie polygon | Map drawing and corner edits reject self-intersections with an inline message; the previous valid study stays on screen for a rejected change. The engine also validates submitted outlines. |
+| Very concave plots (L, U, flag lots with a narrow access strip) | Per-edge and per-frontage-stretch mitred forbidden zones subtracted from the plot, not a single buffer; notches and necks handled; multipolygon results supported. Unit property tests check distances to each edge for uniform per-edge setbacks (≥ d_i − 1 mm). |
+| Acute spikes and collinear edges with different setbacks | Mitre capped; square-strip safety net. Redundant collinear corners are cleaned; differing measured frontage stretches on the cleaned side retain their own setback distances. |
+| Tiny, sliver, or too-narrow plot | Plots under 100 m² are refused with the minimum-area message. For supported-area slivers, an empty envelope names the setbacks that leave nothing to build on; rejected schemes explain why they do not fit. |
 | Huge plot (a whole block) | Area capped at 50,000 m² with a message. |
-| Plot over a road or canal, outside ย.10, outside the data box | Warnings for overlap with road right-of-way or water; outside ย.10 or the data box: no result, clear message, link to the supported area. |
-| Plot touching no road, or several | No frontage: frontage-dependent rules fail visibly (Q17). Several: R18 per point; each road's width editable. |
-| Absurd road width (0, 500 m) | Clamped to 2–80 m with a message; source label switches to "user". |
-| Rapid edits, dragging vertices fast, switching type/road repeatedly | Geometry < 2 ms; recompute on animation frames, last edit wins; no reloads; layers updated in place. |
+| Plot over a road or canal, outside ย.10, outside the data box | Warnings for overlap with road right-of-way; a public road through the plot or overlapping mapped uncovered water is refused. Outside mapped ย.10: no result, a clear message and directions to redraw inside the outlined supported area. |
+| Plot touching no road, or several | No frontage: study refused with an explanation and next action (Q17). Several: R17/R18 evaluated per point; each road's width editable. |
+| Absurd road width (0, 500 m) | Typed entries outside 2–80 m are refused with a message; the last valid width and its source stay in use. A valid edit switches the source to "user"; widths restored from links are clamped. |
+| Rapid edits, dragging vertices fast, switching type/road repeatedly | Inputs coalesced on animation frames and computed in a worker; last edit wins, no reloads, layers updated in place. Previous results may remain visible while updating. |
 | Numbers that don't add up | Single source of truth (section 6); tests assert totals; checklist reads the same numbers as the table. |
-| High-rise edge cases: 22.99 m vs 23.00 m roof deck; GFA 9,999 vs 10,000 m² | Thresholds implemented exactly as written (≥ 23.00 m; ≥ 10,000 m²) with unit tests at the boundary. |
-| Tiles or data hosts down | Data shipped with the app; basemap failure degrades to a plain ground; tool still works. |
+| High-rise edge cases: 22.99 m vs 23.00 m roof deck; GFA 9,999 vs 10,000 m² | Thresholds implemented exactly as written (≥ 23.00 m; ≥ 10,000 m²) with unit tests at the boundary. The browser shows the inequalities and the generated schemes' checks; exact roof deck/GFA are not editable inputs. |
+| Tiles or data hosts down | Data shipped with the app; failed basemap style falls back to plain ground with a notice. Tile failures leave the shipped layers and study usable. A missing required shipped file blocks calculation with retry; missing optional context is disclosed. |
 | WebGL2 missing | MapLibre 6 needs WebGL2: catch the init error and show a clear message. |
-| Reload, share, back button | State in the URL hash; reload restores the same plot. |
-| Small laptop screen, trackpad, weak GPU | Tested at 1280 × 800 with 4× CPU throttle; context limited to a radius; panel collapsible. |
-| "Is this law right?" | Every rule shows clause, source link and confidence; assumptions listed and toggleable. |
+| Reload, share, back button | Study inputs in the URL hash; reload and back/forward between shared links restore the study. Edits replace the current history entry rather than creating one per edit. |
+| Small laptop screen, trackpad, weak GPU | Browser test at 1280 × 800 with 4× CPU throttle covers the scrollable panel, scheme selection and map zoom; sustained slow map movement reduces rendering detail without changing study results. |
+| "Is this law right?" | Rule rows show clause, source link and confidence; assumptions listed with their effect and related rule links. Modelled rules are toggleable; editable inputs have their own controls. |
 
 ## 10. Time plan (IST)
 

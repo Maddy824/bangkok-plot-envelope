@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../store';
 import { loadSiteData } from '../data/load';
-import { encodeHash, readHash } from './hash';
+import { encodeHash, restoreHash } from './hash';
 import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT, heightPlaneCaption } from './format';
@@ -42,9 +42,14 @@ export function App() {
 
   // Boot: restore the hash, load site data.
   useEffect(() => {
-    const { saved, problem } = readHash(window.location.hash);
-    if (Object.keys(saved).length) useApp.getState().hydrate(saved);
-    if (problem) useApp.getState().setDrawMessage(problem);
+    const restore = () => {
+      const { saved, problem } = restoreHash(window.location.hash);
+      useApp.getState().hydrate(saved);
+      useApp.getState().setDrawMessage(problem);
+      setPart('site');
+    };
+    restore();
+    window.addEventListener('hashchange', restore);
     let alive = true;
     loadSiteData().then((d) => {
       if (!alive) return;
@@ -53,6 +58,7 @@ export function App() {
     });
     return () => {
       alive = false;
+      window.removeEventListener('hashchange', restore);
     };
   }, []);
 
@@ -162,7 +168,7 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <a href="#panel" className="sr-only-focusable btn absolute left-2 top-2 z-50">
+      <a href="#panel" onClick={e => { e.preventDefault(); document.getElementById('panel')?.focus(); }} className="sr-only-focusable btn absolute left-2 top-2 z-50">
         Skip to the study panel
       </a>
       <TopBar plotSet={!!plot} showMassing={showMassing} />
