@@ -4,3 +4,10 @@ dist/
 .access-key
 .gm-mcp.json
 .claude/
+
+# test output
+test-results/
+playwright-report/
+
+# third-party site screenshots: local reference only, never published
+docs/reference/*.png
