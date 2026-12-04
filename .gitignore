@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env*
+.access-key
+.gm-mcp.json
+.claude/
