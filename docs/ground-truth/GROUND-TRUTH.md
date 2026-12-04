@@ -5,12 +5,14 @@ geometry (plot outline, footprint, road), and one has published figures only. Do
 `npx vitest run --config scripts/ground-truth/vitest.config.ts`, which prints the table rows, writes
 [results.json](results.json) and runs the bug reproductions. The inputs are in [cases.json](cases.json).
 
-**Bottom line.** None of the four mapped buildings fits the tool's envelope exactly as built. No mismatch is a clear
-error in the tool's rule values. FAR, the 6 m high-rise setback, open space and R24 behave as RULES.md says. The
+**Bottom line (latest re-run).** None of the four mapped buildings fits the tool's envelope exactly as built. The
+independent review found eleven implementation errors against RULES.md; they are fixed and covered by regression tests.
+The four real-building verdicts and all checked fields in cases.json are unchanged. Several numeric results did change;
+see [the independent-review re-run](#re-run-after-the-independent-review-4-dec-2026) below. The
 mismatches come from data (plot outlines, register and default road widths, road classes, single-height OSM footprints),
 one likely FAR bonus, and our reading of the height plane. The first run exposed two engine gaps. First, the 2:1 height
 plane ignored a public road the plot does not touch. Second, frontage silently depended on a guessed width. Both were
-fixed on 4 Dec 2026 and the cases re-run ([what changed](#re-run-after-the-engine-fixes-4-dec-2026)). The fix makes the
+fixed on 4 Dec 2026 and the cases re-run ([first re-run](#re-run-after-the-engine-fixes-4-dec-2026)). The fix makes the
 tool stricter on three of the four buildings. It also makes the plane depend on whether a road behind the plot is
 really public, which OSM does not always say. Several published figures could not be found (GFA for three of the
 four), so some checks stay open.
@@ -35,18 +37,19 @@ four), so some checks stay open.
    OSM levels × 3.2 m + 1 m. The roof deck is estimated from storeys when not published.
 5. **Road.** The frontage road(s) the engine detects in `public/data/roads.geojson`, with width and source (BMA
    register or class default). A variant re-runs with the published or a critical width.
-6. **Engine run.** `SiteInput` is built as `src/store.ts` builds it (zone shares, `findRoads`, waterways, station), as
+6. **Engine run.** `SiteInput` is built as the app builds it (zone shares, candidate roads and mapped road junctions, waterways, station), as
    a condo with no rules off and no bonus. Recorded:
    - FAR cap and GFA cap;
-   - the height-plane limit at the footprint corners, from the engine's own `buildPlanes`/`governing` (same road
-     list and private-lane flag as `computeSite`), plus the share of the footprint where the plane allows the
+   - the exact height-plane extrema over the footprint intersected with each governing cell (including interior ridges),
+     from the same planes and private-lane classification as `computeSite`, plus the share of the footprint where the plane allows the
      building's full height;
-   - R24 for the real building;
+   - R24 for the real building: actual published GFA if known, otherwise the provisional 10 m minimum; a single side
+     ≥ 12 m and mapped continuity to a distinct public road of the required width (unknown continuity is a warning);
    - the tool's schemes and the best one.
 7. **Does the real building fit?** The regime comes from the real building: high-rise if roof deck ≥ 23 m (R19) or
    GFA ≥ 10,000 m² (R20), else low-rise. Tests:
    - footprint inside that regime's setback region (low-rise above 9 m: the 3 m tier);
-   - top ≤ plane at every footprint corner;
+   - top ≤ plane throughout the footprint;
    - published GFA ≤ cap;
    - open land (plot − footprint) ≥ max(4% GFA, 30% plot);
    - R24 for a high-rise.
@@ -57,10 +60,10 @@ four), so some checks stay open.
 
 | Building | Zone | Soi and width (source) | Plot m²: published / outline | Published GFA (FAR), storeys, height | Tool: FAR cap; plane at footprint; high-rise legal (R24); schemes | Real building fits? | Verdict |
 |---|---|---|---|---|---|---|---|
-| **The ESSE Sukhumvit 36** (Singha Estate, done 2020) | ย.10-7 | Soi 36: no published width; tool 12 m class default, not a frontage (now **warned**: would be at 19.6 m), but **used for the height plane** (nearest public road). Sukhumvit Rd 31 m (BMA), 35 m frontage at the plot's tip | 4,000 / 4,118 (+2.9%), OSM site boundary | **38,352 (9.59)**, 43 st, 177 m | FAR 8 → 32,942 m². Plane **53.9–101.6 m** (was 101.6–260 from Sukhumvit only). R24 yes. A ok 9,999; **B fails R17** 32,942 (was ok) | Setbacks ✔ open space ✔ R24 ✔ · **GFA ✘** (ok with +20% bonus: cap 39,530) · **plane ✘**: full 177 m allowed on 0% of the footprint (was 53%) | FAR: bonus likely. Plane: massing (SOM: stacked masses) or rule reading, unresolved. Exposed bugs 1–2 |
-| **Noble BE33** (Noble, launched Jun 2015, done 2019) | ย.10-4 | Soi 33: "2 lanes, fairly narrow" (no figure); tool **9.5 m BMA**. Behind the plot: way 868601722, `residential` 8 m in the app's data but a **private driveway** in OSM | 3,223.6 / 3,224, fitted rectangle | not found; 31 st + 5 basements; ~100 m (OSM est.) | FAR 8 → 25,787. Plane **56.0–96.0 m** from the rear driveway (92.9–132 m without it). **R24 no (9.5 < 10 m)**; at 10 m yes. A ok 9,875; **B fails R24** | Setbacks ✔ open space ✔ · **R24 ✘** · plane ✘: 0% ok with the driveway; without it ✘ by 7 m at one corner (84% ok; height is an estimate) | Data (road width; driveway class), most likely |
-| **The Diplomat 39** (Raimon Land, done 2019) | ย.10-4 | Soi 39: no published width; tool 12 m class default. Behind the plot: an unnamed OSM `residential` way, public status unknown | 2,948 / 2,948, fitted rectangle | not found; 31 st; ~100 m (OSM est.) | FAR 8 → 23,582. Plane **53.6–106.2 m** (53.6–165 without the rear way). R24 yes. A ok 9,898; B ok 23,582 | Setbacks ✔ open space ✔ R24 ✔ · **plane ✘**: full height on 10% of the footprint (58% without the rear way); the soi-side end is allowed 53.6 m | Data (single-height footprint, rear way) or rule reading, unresolved |
-| **The Nest Sukhumvit 22** (EIA approved 27 Mar 2015) | ย.10-7 | Soi Sukhumvit 16: no published width; tool 8 m class default; plus an OSM lane counted as a road | 4,236 / 4,462 (+5.3%), drawn from OSM features | not found; 2 buildings × 8 st, 316 units | FAR 8 → 35,697. Plane 14.0–74.4 m (was 14.0–90.2; a BMA-registered 8 m road at the rear now counts). **R24 no (8 m road)**. A ok 9,728; B fails R24 (31,316; was 32,812, failing R24 and R17) | As low-rise: **footprint ✘** (10 m², 3 m into the setback) and **plane ✘** at one corner (98% ok). If GFA ≥ 10,000 (likely): extra-large, so **6 m ✘ and R24 ✘** | Data (OSM footprint inside the soi right-of-way; GFA missing). R20/R24 question open |
+| **The ESSE Sukhumvit 36** (Singha Estate, done 2020) | ย.10-7 | Soi 36: no published width; tool 12 m class default, not a frontage (now **warned**: would be at 19.6 m), but **used for the height plane** (nearest public road). Sukhumvit Rd 31 m (BMA), 35 m frontage at the plot's tip | 4,000 / 4,118 (+2.9%), OSM site boundary | **38,352 (9.59)**, 43 st, 177 m | FAR 8 → 32,942 m². Plane **53.9–129.0 m** (was 101.6–260 from Sukhumvit only). R24 yes. A ok 9,999; **B fails R17** 32,942 (was ok) | Footprint inside modelled setbacks; R23/R25 need a boundary check; open space ✔ R24 ✔ · **GFA ✘** (ok with +20% bonus: cap 39,530) · **plane ✘**: full 177 m allowed on 0% of the footprint (was 53%) | FAR: bonus likely. Plane: massing (SOM: stacked masses) or rule reading, unresolved. Exposed bugs 1–2 |
+| **Noble BE33** (Noble, launched Jun 2015, done 2019) | ย.10-4 | Soi 33: "2 lanes, fairly narrow" (no figure); tool **9.5 m BMA**. Behind the plot: way 868601722, `residential` 8 m in the app's data but a **private driveway** in OSM | 3,223.6 / 3,224, fitted rectangle | not found; 31 st + 5 basements; ~100 m (OSM est.) | FAR 8 → 25,787. Plane **56.0–96.1 m** from the rear driveway (92.9–132 m without it). **R24 no (9.5 < 10 m)**; at 10 m yes. A ok 9,875; **B fails R24** 25,599 | Setbacks ✔ open space ✔ · **R24 ✘** · plane ✘: 0% ok with the driveway; without it ✘ by 7 m at one corner (84% ok; height is an estimate) | Data (road width; driveway class), most likely |
+| **The Diplomat 39** (Raimon Land, done 2019) | ย.10-4 | Soi 39: no published width; tool 12 m class default. Behind the plot: an unnamed OSM `residential` way, public status unknown | 2,948 / 2,948, fitted rectangle | not found; 31 st; ~100 m (OSM est.) | FAR 8 → 23,582. Plane **53.6–116.2 m** (53.6–165 without the rear way). R24 yes. A ok 9,898; B ok 23,582 | Setbacks ✔ open space ✔ R24 ✔ · **plane ✘**: full height on 10% of the footprint (58% without the rear way); the soi-side end is allowed 53.6 m | Data (single-height footprint, rear way) or rule reading, unresolved |
+| **The Nest Sukhumvit 22** (EIA approved 27 Mar 2015) | ย.10-7 | Soi Sukhumvit 16: no published width; tool 8 m class default; plus an OSM lane counted as a road | 4,236 / 4,462 (+5.3%), drawn from OSM features | not found; 2 buildings × 8 st, 316 units | FAR 8 → 35,697. Plane 14.0–93.5 m (was 14.0–90.2; a BMA-registered 8 m road at the rear now counts). **R24 no (8 m road)**. A ok 9,728; B fails R24/R17 (32,266) | As low-rise: **footprint ✘** (10 m², 3 m into the setback) and **plane ✘** at one corner (98% ok). If GFA ≥ 10,000 (likely): extra-large, so **6 m ✘ and R24 ✘** | Data (OSM footprint inside the soi right-of-way; GFA missing). R20/R24 question open |
 | **FYNN Sukhumvit 31** (EIA approved 6 Dec 2016) | ย.10-4 likely (location not found) | Soi 31: no published width; BMA 12.5 m on part of the soi | 1,284 (0-3-21) / not run | **8,242.82 (6.42)**, 8 st + 2 basements, 63 units | Figures only: FAR 6.42 ≤ 8 ✔; GFA < 10,000 so not extra-large ✔ (matches the tool's scheme A logic) | No geometry check | Consistent as far as checked |
 
 Variants run (all in `results.json`):
@@ -94,7 +97,7 @@ Variants run (all in `results.json`):
   - **Cause: data (class-default width, OSM boundary); the engine gaps (bugs 1–2) are fixed.**
 - **Height plane.** Sukhumvit Road alone (35 m from the centreline at the tower's north-east corner, 31 m right-of-way)
   would allow 101.6 m at that corner, and 177 m on the southern 53% of the footprint. With Soi 36, which the tool now
-  uses, it allows 53.9–101.6 m at the corners and 177 m nowhere on the footprint.
+  uses, it allows 53.9–129.0 m across the footprint (maximum at an interior plane junction) and 177 m nowhere on the footprint.
   - MR55 ข้อ 44 as read in the ASA copy today: "ความสูงของอาคารไม่ว่าจากจุดหนึ่งจุดใด ต้องไม่เกินสองเท่าของระยะราบ
     วัดจากจุดนั้นไปตั้งฉากกับแนวเขตด้านตรงข้ามของถนนสาธารณะที่อยู่ใกล้อาคารนั้นที่สุด". The building's height at any
     point must not exceed twice the horizontal distance from that point to the far boundary of the nearest public road.
@@ -120,8 +123,7 @@ Variants run (all in `results.json`):
   calls the soi "2 lanes, fairly narrow", with no figure.
   - **Cause: data (road width), most likely.** The register value sits 0.5 m under the line. Either the right-of-way
     at the plot is ≥ 10 m (e.g. after a land dedication), or the register is out of date.
-  - The tool shows the width as "BMA register" and editable, and the `soi33-10m` variant flips R24 and the tower
-    becomes legal at FAR 7.97. Correct tool behaviour, but the register can't be trusted to ±0.5 m (RULES.md already
+  - The tool shows the width as "BMA register" and editable, and the `soi33-10m` variant flips R24 and scheme B passes the modelled checks at FAR 7.95 (25,624 m²), with a mapped connection to Sukhumvit Road. Correct tool behaviour, but the register can't be trusted to ±0.5 m (RULES.md already
     says so).
 - **Plane, rear (new since the fix): 56 m at the rear corners, from a private driveway.** The tool now takes the plane
   of public roads the plot does not front. About 13 m behind the plot it finds way 868601722, which the app's
@@ -162,8 +164,9 @@ Variants run (all in `results.json`):
   is about 3 m from the Soi 16 centreline, which puts it **inside** the assumed 8 m right-of-way. Either the soi is
   narrower than the 8 m class default, or the OSM building or soi geometry is offset. **Cause: data.**
 - **A BMA-registered road behind the plot (new since the fix).** Way 25026380 (8 m in the BMA register) now gives a
-  plane at the rear, which lowers the plane's maximum over the footprint from 90.2 m to 74.4 m. It does not bind the
-  8-storey building. The tool's own scheme B now stops under it (31,316 m²) instead of failing R17. B still fails R24.
+  plane at the rear, which lowers the plane's maximum at the footprint corners to 74.4 m in the first re-run. Including the interior plane junction now gives a
+  maximum over the footprint of 93.5 m. The tool's B massing is now 32,266 m²; it fails R24 and narrowly fails R17
+  (a 1.45 mm plane-margin shortfall against the 1 mm geometry tolerance).
 - **An OSM lane counted as a public road.** Way 880002258 is tagged `highway=residential` and dead-ends at the
   building. The engine makes it a frontage with an 8 m default; only `service` lanes are treated as private.
   **Cause: data / heuristic**; the `lane-private` variant removes it.
@@ -171,7 +174,7 @@ Variants run (all in `results.json`):
   The real project has 316 units in two 8-storey blocks, which suggests ≥ 10,000 m² (estimate ~13,500 m², L). If so,
   the real building is extra-large:
   - it needs 6 m all round (the mapped footprint is up to 7 m inside that line);
-  - it needs R24: ≥ 12 m frontage on a ≥ 10 m road, and Soi 16 is an 8 m class default.
+  - it needs R24: one ≥ 12 m side on a ≥ 10 m public road continuing to another qualifying public road, and Soi 16 is an 8 m class default.
 
   Either the GFA is under 10,000 m², or the soi is ≥ 10 m. The full EIA report (1,164 scanned pages) has the GFA in
   chapter 2; not read.
@@ -220,7 +223,7 @@ Worth knowing (not bugs):
 
 ## Re-run after the engine fixes (4 Dec 2026)
 
-Same inputs, same verdicts on every documented check (`expected` in cases.json), with these number changes:
+Historical first re-run (before the independent review): same inputs, same verdicts on every documented check (`expected` in cases.json), with these number changes:
 
 | Building (run) | Plane at footprint corners | Full height allowed on | Tool's schemes | Why |
 |---|---|---|---|---|
@@ -231,6 +234,38 @@ Same inputs, same verdicts on every documented check (`expected` in cases.json),
 | Diplomat (data) | 53.6–164.7 → **53.6–106.2 m** | 58% → **10%** | unchanged | unnamed `residential` way behind the plot, public status unknown |
 | Diplomat (rear-lane-not-public, new) | 53.6–164.7 m | 58% | as before | rear way left out |
 | Nest (data) | 14.0–90.2 → 14.0–74.4 m | 98%, unchanged | B 32,812 failing R24/R17 → 31,316 failing R24 | BMA-registered 8 m road at the rear |
+
+## Re-run after the independent review (4 Dec 2026)
+
+Re-ran the same 11 mapped variants with the corrected engine and updated harness. The harness now checks actual
+published GFA against R24, tests the single-side requirement and mapped continuity through the same check as the
+engine, records each scheme's R23/R24/R25 status, and computes extrema over the entire footprint. The previous
+maximum sampled only footprint corners, which missed interior road-plane intersections. All changes from the
+previous saved results are below (areas in m², height maxima in m; A and the real-building failure verdicts are unchanged).
+
+| Run | Footprint plane maximum (old → new) | Scheme B GFA (old → new) | Reason |
+|---|---:|---:|---|
+| ESSE data / soi36-frontage | 101.6 → **129.0** | 32,942 → 32,942 | Interior plane junction; R23/R25 now need a check because the drawn plot overlaps the mapped ROW |
+| ESSE bonus-20 | 101.6 → **129.0** | 36,788 → **36,341** | Exact plane cap and actual road-boundary setback change the massing; B still fails R17/R32 |
+| BE33 data | 96.0 → **96.1** | 25,606 → **25,599** | Interior cell extrema and actual road-boundary clearance; B still fails R24 |
+| BE33 soi33-10m | 96.5 → **96.8** | 25,674 → **25,624** (FAR 7.96 → 7.95) | Actual road-boundary clearance as the width increases; mapped continuity to Sukhumvit Road passes R24 |
+| BE33 rear-driveway-private | 132.3 → 132.3 | 25,607 → **25,601** | Actual road-boundary clearance; B still fails R24 |
+| Diplomat data | 106.2 → **116.2** | 23,582 → 23,582 | Interior maximum; R24 passes with mapped connection to Soi Phrom Si 1 |
+| Diplomat rear-lane-not-public | 164.7 → 164.7 | 23,582 → 23,582 | No numeric change |
+| Nest data | 74.4 → **93.5** | 31,316 → **32,266** (FAR 7.02 → 7.23) | Interior maximum and revised clearance; B fails R24/R17 (plane margin −1.45 mm vs 1 mm tolerance), R23/R25 need a boundary check |
+| Nest lane-private / xl-if-gfa-13500 | 134.2 → 134.2 | 35,697 → 35,697 | No numeric change |
+
+Mapped R24 connections use distinct named roads sharing junction vertices, not just proximity or another feature
+ID. ESSE's 31 m frontage has a mapped qualifying connection to Soi Sukhumvit 22; BE33 at 10 m connects to
+Sukhumvit Road; Diplomat connects to Soi Phrom Si 1. These are passes **under the mapped widths and classification**,
+not survey evidence or legal approvals. Where GFA is unknown, R24 for the real building uses the provisional 10 m
+minimum; the generated B is checked against its actual total GFA (including parking). The four buildings' footprint
+intrusion figures, plane minima, percentage of footprint meeting full height, FAR caps, open-space verdicts
+and real-building fit verdicts did not change. FYNN's figures-only check is unchanged.
+
+The shipped example is unchanged at its headline precision: **A FAR 3.86 (9,464 m²); B FAR 7.93 (19,427 m²),
+fails R24 at 9.5 m**. At a typed 10 m Phrom Chit the map establishes a qualifying connection to Soi Sukhumvit 39.
+Widening to 12 m moves the modelled ROW into the drawn plot: B reaches FAR 7.94, but R23/R25 need a boundary check.
 
 ## Process notes
 

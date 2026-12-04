@@ -11,5 +11,9 @@ export default defineConfig(({ command, isPreview }) => ({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    // These files include real wall-clock engine/shadow latency assertions.
+    // Run them without sibling CPU-heavy suites contending for the same cores;
+    // keep the existing local and CI latency budgets unchanged.
+    maxWorkers: 1,
   },
 }));

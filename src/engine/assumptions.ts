@@ -2,7 +2,7 @@
 // wrong. Cheap: arithmetic on the computed result, plus at most one re-run of design B (R13).
 import type { AssumptionItem, Design, Envelope, Floor, SiteInput, Totals, UnitMixEntry } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
-import { plausibleRange } from './roadWidth';
+import { formatRoadWidth, plausibleRange } from './roadWidth';
 import { MASSING } from './massing';
 import { multiArea } from './clip';
 import { averageUnitM2, mixText } from './buildingType';
@@ -34,11 +34,11 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
   const on = (id: string) => ruleEnabled(c.input.options, id);
   const r24 = RULES.R24.params;
   const r14 = RULES.R14.params;
-  const towerNeed = c.totals.gfaCapM2 > r24.largeGfaM2 ? r24.roadMinLargeM : r24.roadMinM;
+  const towerNeed = (c.designs.find(d => d.id === 'B')?.gfaM2 ?? 0) > r24.largeGfaM2 ? r24.roadMinLargeM : r24.roadMinM;
 
   // --- road widths, one per frontage road
   const front = new Map<string, number>();
-  for (const e of c.edges) if (e.roadId) front.set(e.roadId, (front.get(e.roadId) ?? 0) + e.lengthM);
+  for (const e of c.edges) if (e.roadId) front.set(e.roadId, Math.max(front.get(e.roadId) ?? 0, e.lengthM));
   for (const [roadId, frontM] of front) {
     const r = c.input.roads.find((x) => x.id === roadId);
     if (!r) continue;
@@ -48,22 +48,22 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     const flips: string[] = [];
     let high = false;
     if (on('R24') && frontM >= r24.frontageM) {
-      if (w < towerNeed && hi >= towerNeed) { flips.push(`at ${fmt(towerNeed, 1)} m or more a tower becomes possible (R24, MR33 ข้อ 2)`); high = true; }
-      if (w >= towerNeed && lo < towerNeed) { flips.push(`below ${fmt(towerNeed, 1)} m a tower is no longer allowed (R24, MR33 ข้อ 2)`); high = true; }
+      if (w < towerNeed && hi >= towerNeed) { flips.push(`at ${fmt(towerNeed, 1)} m or more this frontage meets the width minimum (R24, MR33 ข้อ 2; continuity and scheme fit still need checking)`); high = true; }
+      if (w >= towerNeed && lo < towerNeed) { flips.push(`below ${fmt(towerNeed, 1)} m this frontage falls below the width minimum (R24, MR33 ข้อ 2)`); high = true; }
     }
     if (on('R14')) {
-      if ((w < r14.narrowW && hi >= r14.narrowW) || (w >= r14.narrowW && lo < r14.narrowW)) flips.push(`at ${fmt(r14.narrowW, 1)} m the road setback switches between ${r14.narrowFromCentreM} m from the centreline and W/10 from the road boundary (R14)`);
-      if ((w <= r14.wideW && hi > r14.wideW) || (w > r14.wideW && lo <= r14.wideW)) flips.push(`above ${fmt(r14.wideW, 1)} m the road setback drops to ${r14.wideFromBoundaryM} m (R14)`);
+      if ((w < r14.narrowW && hi >= r14.narrowW) || (w >= r14.narrowW && lo < r14.narrowW)) flips.push(`at ${fmt(r14.narrowW, 1)} m the road setback for buildings over 2 storeys or 8 m switches between ${r14.narrowFromCentreM} m from the centreline and W/10 from the road boundary (R14)`);
+      if ((w <= r14.wideW && hi > r14.wideW) || (w > r14.wideW && lo <= r14.wideW)) flips.push(`above ${fmt(r14.wideW, 1)} m the road setback for buildings over 2 storeys or 8 m changes to ${r14.wideFromBoundaryM} m (R14)`);
     }
     const plane = on('R17') ? ` Each metre of width moves the height plane by ${RULES.R17.params.slope} m (R17).` : '';
     out.push({
       id: `road-width:${roadId}`,
       label: `Width of ${r.name || roadId}`,
-      value: `${r.name || roadId}: ${fmt(w, 1)} m right-of-way, ${src}`,
+      value: `${r.name || roadId}: ${formatRoadWidth(w)} m right-of-way, ${src}`,
       basis: r.widthSource === 'bma' ? 'R34; BMA road register ROAD_WIDTH matched to the OSM road' : r.widthSource === 'user' ? 'R34; user input' : 'R34; OSM road class default (DATA.md)',
       ifWrong: (flips.length
-        ? `Plausible range ${fmt(lo, 1)}–${fmt(hi, 1)} m: ${flips.join('; ')}.`
-        : `No rule threshold lies in the plausible range ${fmt(lo, 1)}–${fmt(hi, 1)} m, so the same rules apply.`) + plane,
+        ? `Plausible range ${formatRoadWidth(lo)}–${formatRoadWidth(hi)} m: ${flips.join('; ')}.`
+        : `No rule threshold lies in the plausible range ${formatRoadWidth(lo)}–${formatRoadWidth(hi)} m, so the same rules apply.`) + plane,
       ruleIds: ['R34', 'R14', 'R17', 'R24'],
       severity: high ? 'high' : flips.length || r.widthSource === 'class-default' ? 'medium' : 'low',
     });
@@ -80,7 +80,7 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
       label: 'Road width means right-of-way',
       value: 'Road width = right-of-way (เขตทาง), boundary to boundary incl. footpaths, not the carriageway',
       basis: 'R34: BMA44 ข้อ 4(4) defines เขตทาง; MR33 ข้อ 2 says เขตทาง; MR55 ข้อ 41 says only "ความกว้าง" (M-H)',
-      ifWrong: `If width meant the carriageway (say 3 m less for footpaths), the widest frontage road would count as ${fmt(Wc, 1)} m instead of ${fmt(W, 1)} m: the height plane at the far road edge drops from ${fmt(2 * W, 1)} m to ${fmt(2 * Wc, 1)} m (R17)${lost ? ` and a tower would no longer be allowed (R24 needs ${towerNeed} m)` : ''}${W >= r14.narrowW && Wc < r14.narrowW ? `, and the road setback becomes ${r14.narrowFromCentreM} m from the centreline (R14)` : ''}.`,
+      ifWrong: `If width meant the carriageway (say 3 m less for footpaths), the widest frontage road would count as ${formatRoadWidth(Wc)} m instead of ${formatRoadWidth(W)} m: the height plane at the far road edge drops from ${fmt(2 * W, 1)} m to ${fmt(2 * Wc, 1)} m (R17)${lost ? ` and this frontage would fall below the R24 width minimum (needs ${towerNeed} m)` : ''}${W >= r14.narrowW && Wc < r14.narrowW ? `, and the road setback becomes ${r14.narrowFromCentreM} m from the centreline (R14)` : ''}.`,
       ruleIds: ['R34', 'R14', 'R17', 'R24'],
       severity: lost ? 'high' : 'medium',
     });

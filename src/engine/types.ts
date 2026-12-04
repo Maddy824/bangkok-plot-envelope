@@ -20,7 +20,11 @@ export interface RoadInput {
   widthM: number; // right-of-way (เขตทาง), boundary to boundary
   widthSource: WidthSource;
   osmClass?: string;
+  /** Registration comes from the original road attributes, never from a width edit. */
+  registered?: boolean;
 }
+
+export type RoadNetwork = Record<string, { name: string; widthM: number; neighbours: string[] }>;
 
 export interface SiteOptions {
   /** Rule ids (from src/engine/rules.ts) switched off by the user to see their effect. */
@@ -46,6 +50,8 @@ export interface UnitMixEntry {
 export interface SiteInput {
   plot: LngLat[]; // open ring as drawn
   roads: RoadInput[]; // candidate roads near the plot
+  /** Mapped junction evidence, including connections beyond the local road search radius. */
+  roadNetwork?: RoadNetwork;
   /** Optional manual override: plot edge index -> road id (or null = not a frontage). */
   frontageOverride?: Record<number, string | null>;
   buildingType: BuildingType;
@@ -141,7 +147,8 @@ export interface Design {
   summary: string; // one sentence on what limits it
   floors: Floor[];
   gfaM2: number; // = sum of floors[].areaM2
-  far: number; // = gfaM2 / plotAreaM2
+  far: number; // FAR-counted floor area / plotAreaM2 (R13)
+  farAreaM2: number; // counted area for R3; gfaM2 always includes parking
   footprintM2: number;
   openLandM2: number; // = plotAreaM2 - footprintM2
   heightM: number; // to highest point
@@ -257,7 +264,7 @@ export interface WidthSample {
   widthM: number;
   bestGfaM2: number;
   bestFar: number;
-  towerAllowed: boolean; // high-rise frontage rule R24 satisfied by this width
+  towerAllowed: boolean; // nonempty high-rise design with no fails and verified road/setback checks
   lowriseGfaM2: number; // design A
   highriseGfaM2: number; // design B (0 if it fails)
 }

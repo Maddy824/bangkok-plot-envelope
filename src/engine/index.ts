@@ -8,6 +8,8 @@ import type { Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, SiteResul
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue } from './buildingType';
 import { makeFrame } from './geo';
+import { Clipper, JoinType, EndType } from 'clipper2-ts';
+import { SCALE, toPath, union, intersect } from './clip';
 import { cleanRing, ensureCCW, polylineCrossesInterior, ringArea, validateRing } from './polygon';
 import { detectFrontage, frontageHints, type LocalRoad } from './frontage';
 import { buildPlanes, governing } from './heightPlane';
@@ -16,6 +18,9 @@ import { computeTotals } from './totals';
 import { designA, designB, designBFloors, designBHint, parkingBalance } from './designs';
 import { analyseWaterways, waterRuleText, type LocalWaterway } from './waterway';
 import { buildAssumptions } from './assumptions';
+import { buildRoadNetwork, isPrivateLane } from './roadNetwork';
+import { formatRoadWidth } from './roadWidth';
+export { isPrivateLane } from './roadNetwork';
 
 export * from './types';
 export { RULES, ASSUMPTIONS, SOURCES, BUILDING_TYPES } from './rules';
@@ -34,11 +39,6 @@ function originOf(raw: LngLat[]): LngLat {
   const pts = Array.isArray(raw) ? raw.filter(finitePt) : [];
   return pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : DEFAULT_ORIGIN;
 }
-
-/** An OSM service lane that is not in the BMA road register: most likely a private lane. A crossing one is ignored
- * (with a warning) rather than refusing the plot, and none counts as a public road for the R17 height plane
- * unless the plot fronts it. */
-export const isPrivateLane = (r: Pick<RoadInput, 'osmClass' | 'widthSource'>) => r.osmClass === 'service' && r.widthSource === 'class-default';
 
 /** Never throws: unexpected errors inside the engine become an 'internal' error issue. */
 export function computeSite(input: SiteInput): SiteResult {
@@ -149,7 +149,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     issues.push({
       code: 'frontage-width-dependent',
       severity: 'warning',
-      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${+h.widthM.toFixed(1)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
+      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${h.centerlineDistM.toFixed(1)} m away) but is not counted as a frontage at its current width of ${formatRoadWidth(h.widthM)} m; at ${h.widthNeededM.toFixed(1)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
       edgeIndices: [h.edge],
     });
   }
@@ -166,6 +166,8 @@ function computeSiteInner(input: SiteInput): SiteResult {
     }
   }
 
+  const roadForbidden = ruleEnabled(opts, 'R23') ? intersect(union(roads.filter(r => !r.privateLane && r.line.length >= 2).flatMap(r =>
+    Clipper.inflatePaths([toPath(r.line)], (r.widthM / 2 + RULES.R23.params.setbackM) * SCALE, JoinType.Round, EndType.Round))), [toPath(ring)]) : [];
   const A = ringArea(ring);
   const totals = computeTotals(A, def, opts);
   const unitMix = resolveUnitMix(opts.unitMix);
@@ -181,6 +183,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     gfaCap: totals.gfaCapM2,
     floorM: def.floorM,
     water: water.forbidden,
+    roadForbidden,
     roadNames: Object.fromEntries(input.roads.map((r) => [r.id, r.name || r.id])),
   };
   const low = buildEnvelope(ctx, 'lowrise');
@@ -194,7 +197,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     setbacksM: { lowrise: low.tierDistances.map((d) => d[e.index]), highrise: high.tierDistances.map((d) => d[e.index]) },
   }));
 
-  const dctx = { A, ring, edges, totals, def, mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
+  const dctx = { A, ring, edges, totals, def, roads: input.roads, roadNetwork: input.roadNetwork ?? buildRoadNetwork(input.roads), roadOverlap: issues.some(i => i.code === 'plot-in-road'), mix: unitMix.mix, opts: { ...opts, blankWallEdges: sOpts.blankWallEdges }, low, high, gov };
   const designs = [designA(dctx), designB(dctx)];
   const assumptions = buildAssumptions({
     input,
@@ -221,7 +224,7 @@ function computeSiteInner(input: SiteInput): SiteResult {
     origin,
     plotLocal: ring,
     edges: outEdges,
-    rules: ruleEvals(input, def, edges, gov.widerRoadId, planes.filter((p) => p.frontage).length > 1, gov.pieces.some((p) => p.ruleId === 'R17'), totals.gfaCapM2, low.envelope, high.envelope, water.near),
+    rules: ruleEvals(input, def, edges, gov.widerRoadId, planes.filter((p) => p.frontage).length > 1, gov.pieces.some((p) => p.ruleId === 'R17'), designs[1].gfaM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },
     designs,
@@ -238,7 +241,7 @@ function ruleEvals(
   multiRoad: boolean,
   /** some points take their own nearest road's plane even though a wider road governs the fronted ones */
   mixed: boolean,
-  gfaCap: number,
+  schemeGfa: number,
   low: Envelope,
   high: Envelope,
   nearWater: LocalWaterway[] = [],
@@ -266,8 +269,8 @@ function ruleEvals(
     R20: [`Extra-large if GFA ≥ ${RULES.R20.params.extraLargeM2.toLocaleString('en-US')} m²`, true],
     R21: [`${RULES.R21.params.lowSetback} m up to ${RULES.R21.params.lowM} m, ${RULES.R21.params.midSetback} m above (low-rise)`, true],
     R22: [`Blank walls ${RULES.R22.params.lowSetback} m up to ${RULES.R22.params.lowM} m, ${RULES.R22.params.highSetback} m above`, (o.blankWallEdges ?? []).length > 0],
-    R23: [`${RULES.R23.params.setbackM} m from every boundary (high-rise)`, true],
-    R24: [`Frontage ≥ ${RULES.R24.params.frontageM} m on a road ≥ ${gfaCap > RULES.R24.params.largeGfaM2 ? RULES.R24.params.roadMinLargeM : RULES.R24.params.roadMinM} m`, true],
+    R23: [`${RULES.R23.params.setbackM} m from public road boundaries and all plot boundaries (high-rise)`, true],
+    R24: [`One plot side ≥ ${RULES.R24.params.frontageM} m on a public road ≥ ${schemeGfa > RULES.R24.params.largeGfaM2 ? RULES.R24.params.roadMinLargeM : RULES.R24.params.roadMinM} m for scheme B’s total floor area, continuing to another public road of that width`, true],
     R25: [`${RULES.R25.params.laneM} m fire lane all round`, !high.empty],
     R26: [`FAR ≤ ${RULES.R26.params.far} with a high-rise`, true],
     R27: [waterRuleText(nearWater), nearWater.length > 0],
@@ -292,7 +295,8 @@ function ruleEvals(
 
 function roadSetbackText(W: number): string {
   const p = RULES.R14.params;
-  if (W < p.narrowW) return `${p.narrowFromCentreM} m from the centreline`;
-  if (W <= p.wideW) return `${(W * p.midFraction).toFixed(1)} m from the road boundary`;
-  return `${p.wideFromBoundaryM} m from the road boundary`;
+  const small = W < p.smallW ? `small buildings: ${p.smallFromCentreM} m from centreline` : 'small buildings: no additional R14 setback beyond road boundary';
+  if (W < p.narrowW) return `${small}; >2 floors or >8 m: ${p.narrowFromCentreM} m from the centreline`;
+  if (W <= p.wideW) return `${small}; >2 floors or >8 m: ${(W * p.midFraction).toFixed(1)} m from the road boundary`;
+  return `${small}; >2 floors or >8 m: ${p.wideFromBoundaryM} m from the road boundary`;
 }

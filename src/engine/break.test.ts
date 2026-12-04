@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { computeSite, computeWidthSensitivity } from './index';
 import { EXAMPLE_PLOT } from '../ui/format';
-import { findRoads, findZone } from '../data/site';
+import { findRoads, findZone, roadNetworkFor } from '../data/site';
 import type { RoadFC, ZoneFC } from '../data/load';
 import { makeFrame } from './geo';
 import type { LngLat, RoadInput, SiteInput } from './types';
@@ -13,9 +13,11 @@ const ROADS = load<RoadFC>('roads.geojson');
 const ZONES = load<ZoneFC>('zones.geojson');
 
 function siteInput(plot: LngLat[]): SiteInput {
+  const roads = findRoads(plot, ROADS);
   return {
     plot,
-    roads: findRoads(plot, ROADS).map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls })),
+    roadNetwork: roadNetworkFor(ROADS, roads),
+    roads: roads.map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls, registered: r.wsrc === 'bma' })),
     buildingType: 'condo',
     zoneCode: findZone(plot, ZONES)?.code ?? null,
     options: { disabledRules: [], farBonusPct: 0, blankWallEdges: [], stationDistanceM: null },
@@ -97,10 +99,14 @@ describe('width sensitivity on the example plot (Soi Phrom Chit)', () => {
   const soi = inp.roads.find((r) => r.name === 'Soi Phrom Chit')!;
   const s = computeWidthSensitivity(inp, soi.id);
 
-  it('design A and the tower never lose floor area as the road gets wider', () => {
+  it('design A and the tower do not lose floor area while a widening road stays outside the plot', () => {
+    const edge = computeSite(inp).edges.find(e => e.roadId === soi.id)!;
     for (let k = 1; k < s.samples.length; k++) {
+      // Once the road boundary moves into the plot, R23 uses that moving
+      // boundary and the buildable area can shrink even on a wider road.
+      if (s.samples[k].widthM / 2 > edge.centerlineDistM!) continue;
       expect(s.samples[k].lowriseGfaM2).toBeGreaterThanOrEqual(s.samples[k - 1].lowriseGfaM2 - 1);
-      if (s.samples[k - 1].towerAllowed) expect(s.samples[k].highriseGfaM2).toBeGreaterThanOrEqual(s.samples[k - 1].highriseGfaM2 - 1);
+      if (s.samples[k - 1].towerAllowed && s.samples[k].towerAllowed) expect(s.samples[k].highriseGfaM2).toBeGreaterThanOrEqual(s.samples[k - 1].highriseGfaM2 - 1);
     }
   });
 });

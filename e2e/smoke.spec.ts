@@ -70,6 +70,7 @@ test('desktop: first screen, plot to volume, limits, schemes and type switch', a
   expect(await page.getByTestId('check-row').count()).toBeGreaterThan(3);
   // Roof deck and top are reported separately, each with what it is tested against.
   await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('Roof deck');
+  await expect(page.getByTestId('scheme-A')).toContainText('all floor area counted in FAR');
   await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('R19');
   await expect(page.getByTestId('scheme-A').getByTestId('heights')).toContainText('R17');
 
@@ -117,6 +118,37 @@ test('desktop: a guessed road width is flagged with its sensitivity', async ({ p
   await page.getByTestId('road-row').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(600);
   await page.screenshot({ path: 'docs/screens/road-width.png' });
+});
+
+test('exact road width and conditional setbacks are visible, and FAR labels follow R13', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApp(page);
+  await setPlot(page, PLOT);
+  const width = page.getByRole('spinbutton', { name: 'Width of Soi Phrom Chit in metres' });
+  await width.fill('9.999');
+  await width.blur();
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.designs[1]?.checks.some(c => c.ruleId === 'R24' && c.actual.includes('9.999 m')));
+  await page.getByTestId('design-tab-B').click();
+  const r24 = page.getByTestId('check-row').filter({ hasText: '(R24)' });
+  await expect(r24).toHaveAttribute('data-status', 'fail');
+  await expect(r24).toContainText('9.999 m');
+  await expect(r24).toContainText('under 10 m');
+
+  await width.fill('12');
+  await width.blur();
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.designs[1]?.checks.some(c => c.ruleId === 'R23' && c.status === 'warn'));
+  for (const rule of ['R23', 'R25']) {
+    const row = page.getByTestId('check-row').filter({ hasText: '(' + rule + ')' });
+    await expect(row).toHaveAttribute('data-status', 'warn');
+    await expect(row).toContainText('Needs a check');
+  }
+
+  await page.getByTestId('rule-toggle-R13').click();
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.rules.find(r => r.id === 'R13')?.enabled === false);
+  const b = (await page.evaluate(() => window.__app.getResult()))!.designs[1];
+  expect(b.farAreaM2).toBeLessThan(b.gfaM2);
+  await expect(page.getByTestId('scheme-B')).toContainText('parking excluded from FAR');
+  await expect(page.getByTestId('scheme-B')).toContainText('FAR ' + b.far.toFixed(2));
 });
 
 test('mobile: map and bottom sheet', async ({ page }) => {

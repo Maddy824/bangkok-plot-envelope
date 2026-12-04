@@ -91,7 +91,7 @@ export const RULES = {
     confidence: 'H',
     // W < narrowW: narrowFromCentreM from the centreline; narrowW ≤ W ≤ wideW: W × midFraction
     // from the road boundary; W > wideW: wideFromBoundaryM from the road boundary.
-    params: { narrowW: 10, narrowFromCentreM: 6, wideW: 20, midFraction: 0.1, wideFromBoundaryM: 2, inRoadToleranceM: 0.5 },
+    params: { smallW: 6, smallFromCentreM: 3, smallFloors: 2, smallHeightM: 8, narrowW: 10, narrowFromCentreM: 6, wideW: 20, midFraction: 0.1, wideFromBoundaryM: 2, inRoadToleranceM: 0.5 },
   }),
   R15: rule({ id: 'R15', title: 'Open space, residential (% of plot)', clause: 'BMA44 ข้อ 52(1)', source: 'BMA44', confidence: 'H', params: { pct: 30 } }),
   R15a: rule({ id: 'R15a', title: 'Open space, hotel: lived in day and night, so residential (% of plot)', clause: 'BMA44 ข้อ 4(112), 52(1)–(2)', source: 'BMA44', confidence: 'M', params: { pct: 30 } }),

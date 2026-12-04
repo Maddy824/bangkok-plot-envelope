@@ -18,11 +18,12 @@ const CLASS_RANGE: Record<string, [number, number]> = {
   trunk_link: [20, 45],
 };
 
-const r1 = (x: number) => Math.round(x * 100) / 100;
-
 export function plausibleRange(widthM: number, source: WidthSource, osmClass: string | undefined): [number, number] {
   if (source === 'class-default') return CLASS_RANGE[osmClass ?? ''] ?? CLASS_RANGE.residential;
-  if (source === 'bma') return [r1(Math.max(3, widthM - 2)), r1(widthM + 2)];
-  return [r1(Math.max(RULES.R34.params.minM, widthM * 0.75)), r1(Math.min(RULES.R34.params.maxM, widthM * 1.25))];
+  if (source === 'bma') return [Math.max(3, widthM - 2), widthM + 2];
+  return [Math.max(RULES.R34.params.minM, widthM * 0.75), Math.min(RULES.R34.params.maxM, widthM * 1.25)];
 }
 
+
+/** At least one decimal for ordinary widths, never round a legal input into a different bracket. */
+export const formatRoadWidth = (width: number): string => Number.isInteger(width) ? width.toFixed(1) : String(width);

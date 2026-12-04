@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { computeLimits, computeSite } from './index';
 import { makeFrame } from './geo';
-import { findRoads, findZone } from '../data/site';
+import { findRoads, findZone, roadNetworkFor } from '../data/site';
 import { EXAMPLE_PLOT } from '../ui/format';
 import type { RoadFC, ZoneFC } from '../data/load';
 import type { LngLat, SiteInput, XY, Design } from './types';
@@ -11,11 +11,13 @@ const load = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../public/
 
 /** The example plot as the UI builds it (src/store.ts). */
 function exampleInput(disabled: string[] = []): SiteInput {
-  const roads = findRoads(EXAMPLE_PLOT, load<RoadFC>('roads.geojson'));
+  const data = load<RoadFC>('roads.geojson');
+  const roads = findRoads(EXAMPLE_PLOT, data);
   const zone = findZone(EXAMPLE_PLOT, load<ZoneFC>('zones.geojson'));
   return {
     plot: EXAMPLE_PLOT,
-    roads: roads.map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls })),
+    roadNetwork: roadNetworkFor(data, roads),
+    roads: roads.map((r) => ({ id: r.id, name: r.name_en || r.name, centerline: r.centerline, widthM: r.width, widthSource: r.wsrc, osmClass: r.cls, registered: r.wsrc === 'bma' })),
     buildingType: 'condo',
     zoneCode: zone?.code ?? null,
     options: { disabledRules: disabled, farBonusPct: 0, blankWallEdges: [], stationDistanceM: null },
