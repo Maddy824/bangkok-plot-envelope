@@ -1,13 +1,13 @@
 {
-  "date": "2026-12-04T09:48:48.164Z",
+  "date": "2026-12-04T10:45:45.883Z",
   "base": "http://127.0.0.1:5191/bangkok-plot-envelope/",
   "cpuThrottle": 4,
   "results": [
     {
       "run": 1,
-      "mapMs": 1815,
-      "envelopeMs": 1122,
-      "orbitP95Ms": 16.7,
+      "mapMs": 1182,
+      "envelopeMs": 188,
+      "orbitP95Ms": 16.8,
       "orbitMeanMs": 16.7,
       "frames": 360,
       "plotAreaM2": 2449,
@@ -15,8 +15,8 @@
     },
     {
       "run": 2,
-      "mapMs": 1177,
-      "envelopeMs": 369,
+      "mapMs": 1115,
+      "envelopeMs": 225,
       "orbitP95Ms": 16.8,
       "orbitMeanMs": 16.7,
       "frames": 359,
@@ -25,9 +25,9 @@
     },
     {
       "run": 3,
-      "mapMs": 1297,
-      "envelopeMs": 338,
-      "orbitP95Ms": 16.7,
+      "mapMs": 1092,
+      "envelopeMs": 203,
+      "orbitP95Ms": 16.8,
       "orbitMeanMs": 16.7,
       "frames": 360,
       "plotAreaM2": 2449,

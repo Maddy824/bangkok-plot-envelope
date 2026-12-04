@@ -250,7 +250,8 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
             : 'Loading buildings, roads and zones…';
   return (
     <>
-      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2">
+      {/* On phones the tools sit at the bottom of the map, clear of the scheme label and the zoom controls. */}
+      <div className={`pointer-events-none absolute flex flex-wrap justify-between gap-2 ${compact ? 'bottom-3 left-3 right-14 items-end' : 'inset-x-3 top-3 items-start'}`}>
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]" role="toolbar" aria-label="Plot drawing">
           <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data}>
             {mode === 'draw' ? 'Cancel' : plot ? 'Redraw' : 'Draw plot'}
