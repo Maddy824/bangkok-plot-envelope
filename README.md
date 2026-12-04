@@ -1,5 +1,8 @@
 # Plot envelope study: Bangkok ย.10
 
+**Live tool:** https://maddy824.github.io/bangkok-plot-envelope/  
+**Repository:** https://github.com/Maddy824/bangkok-plot-envelope
+
 A browser tool for a developer weighing a plot in Bangkok's high-density residential zone ย.10. Draw any plot outline on the map and the tool shows:
 
 - **the rules that apply**, each with its source clause (FAR, open-space ratio, road setback, boundary setbacks, the 2:1 height plane from the far side of the road, the 23 m high-rise rules, parking);
