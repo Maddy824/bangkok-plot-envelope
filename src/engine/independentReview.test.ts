@@ -88,12 +88,12 @@ describe('Independent review regressions', () => {
     expect(b.far).toBeCloseTo(far, 12);
     expect(b.farShareOfCap).toBeCloseTo(far / res.totals!.farCap, 12);
   });
-  it('10 the small-building road setback is 1 m even when the plate is too small to count', () => {
+  it('10 a one-storey 6 m A on a 4 m road needs 1 m from the drawn edge', () => {
     const res = computeSite(input(rect(20,18), [road(4)]));
     const a = scheme(res, 'A');
-    expect(a.floors).toHaveLength(0); // below the universal minimum useful area
-    expect(a.gfaM2).toBe(0);
-    expect(a.feasible).toBe(false);
+    expect(a.floors).toHaveLength(1);
+    expect(a.heightM).toBe(6);
+    expect(check(res, 'R14', 'A').required).toContain('1.00 m');
     expect(res.edges.find(e => e.roadId)!.setbacksM!.lowrise[0]).toBeCloseTo(1, 3);
   });
   it('11 exact 9.999 m input is not rounded to the inclusive threshold', () => {
@@ -326,15 +326,15 @@ describe('third review', () => {
     }
   });
 
-  it('5 sizes the podium to actual parking demand on a 24.02 × 40 m plot', () => {
-    const res = computeSite(input(rect(24.02, 40), connected(10)));
+  it('5 sizes the podium to actual parking demand on a 24 × 40 m plot', () => {
+    const res = computeSite(input(rect(24, 40), connected(10)));
     const b = scheme(res, 'B');
     expect(b.feasible).toBe(true);
     expect(b.floors.filter(f => f.use === 'lobby' || f.use === 'parking')).toHaveLength(4);
     expect(b.units).toBeGreaterThanOrEqual(46);
     expect(b.parkingProvided).toBeGreaterThanOrEqual(b.parkingRequired);
     expect(b.parkingProvided).toBeLessThanOrEqual(39);
-    expect(b.gfaM2).toBeCloseTo(3669, 0); // 12 m usable width after the 6 m setbacks and construction inset
+    expect(b.gfaM2).toBeCloseTo(3663, 0); // 3 mm construction inset, same podium and usable floors
   });
 
   it('5 removes surplus podium floors even if they increase gross GFA', () => {
@@ -433,7 +433,7 @@ describe('audit', () => {
   it('6 assumptions respect the R29 small-condo exemption', () => {
     // The earlier 50 × 24 fixture was a lobby-only false pass. Keep
     // the exemption test on a model with actual residential floor area.
-    const r = computeSite(input(rect(42.5,24.1),[road(4)]));
+    const r = computeSite(input(rect(42.5,22.5),[road(4)]));
     expect(scheme(r,'B').units).toBeGreaterThan(0);
     expect(scheme(r,'B').gfaM2).toBeLessThanOrEqual(2000);
     expect(scheme(r,'B').parkingRequired).toBe(0);
@@ -556,14 +556,14 @@ describe('fourth review', () => {
     expect(b.envelopes!.highrise.volumeM3).toBeGreaterThan(a.envelopes!.highrise.volumeM3);
     expect(scheme(b,'B').gfaM2).toBeGreaterThanOrEqual(scheme(a,'B').gfaM2);
   });
-  it('9 tower search excludes the highest unusable plate even with R32 off', async () => {
+  it('9 tower search retains the legal prefix when only the highest roof is too small', async () => {
     const { roofSquareFits } = await import('./rect');
     const i = input(rect(60.518715,31.844510),connectedSouth(12,-6.348400));
     const unrestricted = scheme(computeSite({...i,options:{...i.options,disabledRules:['R32']}}),'B');
     expect(unrestricted.feasible).toBe(true);
-    // The old R32-failing top was narrower than the minimum useful plate.
-    expect(roofSquareFits(unrestricted.floors.at(-1)!.polygons,10)).toBe(true);
-    const prefix = unrestricted.gfaM2;
+    expect(roofSquareFits(unrestricted.floors.at(-1)!.polygons,10)).toBe(false);
+    expect(roofSquareFits(unrestricted.floors.at(-2)!.polygons,10)).toBe(true);
+    const prefix = unrestricted.gfaM2-unrestricted.floors.at(-1)!.areaM2;
     const legal = scheme(computeSite(i),'B');
     expect(legal.feasible).toBe(true);
     expect(legal.gfaM2).toBeGreaterThanOrEqual(prefix*0.99);
@@ -603,7 +603,7 @@ describe('fourth review', () => {
     expect(multiArea(ways.envelopes!.lowrise.tiers.at(-1)!.polygons)).toBeCloseTo(multiArea(a.envelopes!.lowrise.tiers.at(-1)!.polygons),1);
   });
   it('12 splitting an 8 m road retains its conditional 10 m tower preview', () => {
-    const i = input([[0,0],[22.1,0],[29,55.3],[-6.9,55.3]],connectedSouth(8,-5.5));
+    const i = input(rect(22.1,55.3),connectedSouth(8,-5.5));
     const a = computeSite(i), b = computeSite({...i,roads:connectedSouth(8,-5.5,[[-200,-5.5],[11.05,-5.5],[300,-5.5]])});
     expect(a.towerScenario?.feasible).toBe(true);
     expect(b.towerScenario?.feasible).toBe(true);
@@ -618,7 +618,7 @@ describe('fourth review', () => {
       road(12,-6,'junction',[[300,-6],[300,-200]]),
     ];
     roads[0].name=roads[1].name='South Road';
-    const r=computeSite(input([[0,0],[22.1,0],[29,55.3],[-6.9,55.3]],roads));
+    const r=computeSite(input(rect(22.1,55.3),roads));
     expect(check(r,'R24').status).toBe('fail');
     expect(r.towerScenario).toMatchObject({roadId:'south-a',widthM:10,feasible:true});
   });
@@ -629,7 +629,7 @@ describe('fourth review', () => {
   it('14 grouped report areas reconcile to the headline for a flag lot', async () => {
     const { groupFloors, roundedGroupAreas } = await import('../ui/report/model');
     const { n0 } = await import('../ui/format');
-    const plot: XY[] = [[7.3,0],[15.3,0],[15.3,12],[25.1,12],[25.1,60.5],[0,60.5],[0,12],[7.3,12]];
+    const plot: XY[] = [[7.3,0],[15.3,0],[15.3,12],[22.6,12],[22.6,60.5],[0,60.5],[0,12],[7.3,12]];
     const b = scheme(computeSite(input(plot,[road(8,-4.2)])),'B');
     expect(b.floors.length).toBeGreaterThan(0);
     expect(n0(roundedGroupAreas(groupFloors(b.floors),b.gfaM2).reduce((s,v)=>s+v,0))).toBe(n0(Math.round(b.gfaM2)));
@@ -642,7 +642,7 @@ describe('fourth review', () => {
       const {createElement}=await import('react');
       const {renderToStaticMarkup}=await import('react-dom/server');
       const {Scheme}=await import('../ui/report/Report');
-      const html=renderToStaticMarkup(createElement(Scheme,{d:b,area:25.1*48.5+8*12,farCap:8,shown:true}));
+      const html=renderToStaticMarkup(createElement(Scheme,{d:b,area:22.6*48.5+8*12,farCap:8,shown:true}));
       const headline=html.match(/data-testid="report-gfa">([\d,]+)<\/span>/)![1];
       const body=html.match(/data-testid="report-floors-B".*?<tbody>(.*?)<\/tbody>/s)![1];
       const rows=[...body.matchAll(/<td class="r">([\d,]+)<\/td><\/tr>/g)].map(m=>Number(m[1].replaceAll(',','')));

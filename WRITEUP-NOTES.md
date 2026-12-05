@@ -51,3 +51,17 @@
 - With R19 off on the default plot, the bounded A search returns only a rejected lobby-only 122 m² attempt rather than retaining the valid 9,547 m² baseline; this is not an increase in usable capacity.
 - With R20 off on the default plot, A reaches 10,539 m² and is flagged high-rise/extra-large internally but omits R23/R24 checks; the mixed regime is a counterfactual, not a legal scheme. No calculation changes made for this documentation pass.
 - With both R3 and R26 off, the nominal FAR cap remains 10 (the R3 fallback). R27 off removes the mapped-water setback mask, including water itself on partially overlapping plots. These switches must not be interpreted as legal exemptions.
+
+## Whole-floor simplification (5 Dec 2026)
+
+An identical synthetic harness was run on the archived `e2ecfbe` tree and `5db12ef` (HEAD before the simplification). The reported angles 28.6° and 36° were reproduced with 0.5 and 0.63 radians; exact degree rotations were also tested. GFA is gross, rounded to m².
+
+| Finding | e2ecfbe | 5db12ef | Classification |
+|---|---|---|---|
+| 65 × 24 m U; 26 × 14.4 m recess, 12 m road; office/hotel A at 0 → 0.63 rad | Office 3,793 → 3,793; hotel 4,487 → 4,487; all fit | Both 1,289 fitting → 644 failing parking, no fitting alternative | Introduced by screen |
+| Same U, office A at 0.5 rad | 3,793 fitting; three ~707 m² main-use plates | 2,352 fitting; three 318.33 m² plates; equivalent orthogonal plate 318.32 m², 267.03 m² after removing wing, rejected by screen | Introduced by screen |
+| 65 × 85 m U; 26 × 51 m recess, connected 20 m road, office B at 0 → 0.63 rad | 33,592 → 33,592, both fit | 11,536 → 20,694, both fit (office area 6,874 → 13,627) | Introduced by screen |
+| 50 × 45 m L; inside corner (27.5, 18), 6 m road, condo at 0.63 rad | A 7,390, third floor 1,028.85 m²; no geometry screen/cache | A 6,160; third floor 811.36 → 789.06 m² on copied-geometry recheck | Introduced by screen/cache |
+
+- Removed the 12 m clear-diameter/300 m² per-component screen and its cache; restored the pre-rule massing, including the original main-use/tower area assumption. Only reject an entire candidate floor if any connected part has 2 × net area / full perimeter < 3 m. A 6 × 6 m square reaches 3 m; the guard is deliberately well below ordinary modelled building plates, but rejects both the sub-1 m upper floors and ~2.8 m lower strips of the 7 × 600 m plot. This is not a room/corridor layout check. Narrower wings and appendages within otherwise accepted floors are not checked.
+- Rotation property matrix: rectangle 50 × 45 m (20 m connected road), the L and both U fixtures above, all three building types, seven angles (0°, 17°, 28.6°, 36°, 45°, plus 0.5 and 0.63 radians). Identical scheme/failure verdicts, GFA, main-use area and footprint within 1% or 1 m², whichever is greater. No exceptions needed on this matrix. Small pre-existing bounded-search differences remain: shallow U condo C 3,221 → 3,207 m², hotel C 2,706 → 2,696 m². These are search limits, not compliance failures; no extra search tuning undertaken. [Rotation tests](src/engine/rotation.test.ts).

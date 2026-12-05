@@ -29,7 +29,18 @@ Concept A is a mid-rise; B is a tower on a podium. If B fails, the bounded searc
 
 C leaves about 429 m² more open land than A. A direct trial of a 10 m road (centreline fixed) gives B 19,594 m², FAR 8.00, 278 units, 20 storeys, 63 m top; R24 passes but R23/R25 need boundary verification. This is not a permit finding.
 
-On the same example with all rules on, office A fits 7,643 m² (5 storeys) and C fits 4,358 m² (4 storeys). For a hotel, the larger A and B fail the room-size gate (R8b); the reduced C fits 6,165 m², 64 rooms and 4 storeys, with 101 parking spaces provided / 52 required. It keeps A's footprint and removes two storeys. The tower attempts remain visible as rejected concepts.
+On the same example with all rules on:
+
+| Type / scheme | Gross GFA | FAR | Rooms | Storeys | Parking provided / required | Open land | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Office A | 7,643 m² | 3.12 | — | 5 | 101 / 74 | 845 m² | No failed checks |
+| Office C | 4,358 m² | 1.78 | — | 4 | 69 / 37 | 1,326 m² | No failed checks |
+| Office B | 19,594 m² | 8.00 | — | 20 | 230 / 208 | 1,016 m² | Fails R24, R8a |
+| Hotel A | 9,109 m² | 3.72 | 129 | 6 | 101 / 76 | 845 m² | Fails R8b |
+| Hotel C (reduced A) | 6,165 m² | 2.52 | 64 | 4 | 101 / 52 | 845 m² | No failed checks |
+| Hotel B | 19,594 m² | 8.00 | 303 | 20 | 183 / 164 | 1,016 m² | Fails R24, R8b |
+
+Hotel C keeps A’s footprint and removes two storeys to stay within the 80-room use-size limit (R8b). The tower attempts remain visible as rejected concepts.
 
 ### Road-facing sides
 
@@ -46,7 +57,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit e8187d3, all 547 unit tests in 49 files pass; all 67 browser tests in 10 files passed on this machine on 5 Dec 2026.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. All 560 unit tests in 49 files pass. At commit e8187d3, all 67 browser tests in 10 files passed on this machine on 5 Dec 2026.
 
 ## Sources and implementation
 
@@ -60,9 +71,9 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 - Concept-stage only, not legal advice or a surveyed boundary. No cadastre. Verify the official zone map, widths, public-road status and onward access. Other zones and unmapped plots are unsupported; zone shares of at least 1% in another zone or total mapped coverage below 99% are refused.
 - Plot area 100–50,000 m², at most 200 corners; no self-crossings. Public roads through the plot are refused; overlap with mapped uncovered water warns, and ≥99% water overlap refuses the plot. Unregistered OSM service lanes are assumed private. Road right-of-way overlaps are warned about, and covered waterways are flagged, not set back from.
-- Open-land planting, floor heights, daylight depth, room/unit mix and parking efficiency are assumptions. Every usable floor plate (including lobby and parking) must contain a clear 12 m diameter in plan and have at least 300 m² gross area; these are design assumptions, not law. Underground floors are not designed. Parking follows area/count formulas; actual bays, aisles, driveways, fire stairs and detailed fire-lane layout are not modelled. R25 screens access width including narrow necks.
+- Open-land planting, floor heights, daylight depth, room/unit mix and parking efficiency are assumptions. A candidate floor is rejected whole if any connected part has mean width (2 × net area / full perimeter, including holes) below 3 m. This is a degeneracy guard, not law: even a 6 × 6 m square (36 m²) reaches 3 m, far smaller than ordinary 300 m² main-use plates. Narrower wings and appendages within a floor are not checked or carved away; detailed layouts may yield less usable area. The earlier 300 m² main-use/tower massing assumption remains, not a universal per-component minimum. Underground floors are not designed. Parking follows area/count formulas; actual bays, aisles, driveways, fire stairs and detailed fire-lane layout are not modelled. R25 screens access width including narrow necks.
 - Special-area ordinances, airport height surfaces and EIA determination are not checked. The commonly cited EIA threshold is unverified and only a warning. R31 checks unit size, not bedroom layout.
-- Massing is a bounded search, not proof of global maximum or monotonic floor area as road widths change. Rule switches and bonuses are scenarios, not exemptions or approvals.
+- Massing is a bounded search, not proof of global maximum, exact rotation-invariant capacity or monotonic floor area as road widths change. Regression plots (rectangle, L, shallow and deep U; every building type; 0°, 17°, 28.6°, 36°, 45° and the original 0.5/0.63 rad rotations) have identical scheme verdicts and areas within 1% (minimum 1 m² tolerance). Even before the removed plate screen, the shallow U garden alternatives varied by about 14 m² for condo and 10 m² for hotel with orientation; this is a search limit, not a wrong pass. Rule switches and bonuses are scenarios, not exemptions or approvals.
 - Seven-decimal drawing-coordinate rounding can split a nearly collinear cleaned side after an unrelated corner edit; its saved manual choice can be lost. Check and reselect the frontage after such an edit. Choices are not transferred onto newly split sides.
 - Sun/shadow is approximate: footprint prisms, estimated neighbour heights and a 250 m neighbour search, not a certified daylight analysis.
 
