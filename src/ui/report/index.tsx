@@ -2,6 +2,7 @@
 // The sheet itself is loaded on first use, so it adds nothing to the first screen.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { pauseSunPlayback } from '../sun/bridge';
 import { LoadBoundary } from '../LoadBoundary';
 
 const Report = lazy(() => import('./Report'));
@@ -23,7 +24,7 @@ export function ShareStudyButton({ disabled, showMassing }: { disabled?: boolean
   }, [open, close]);
   return (
     <>
-      <button ref={btn} className="btn !px-2 sm:!px-3" onClick={() => setOpen(true)} disabled={disabled} aria-haspopup="dialog" data-testid="share-study">
+      <button ref={btn} className="btn !px-2 sm:!px-3" onClick={() => { pauseSunPlayback(); setOpen(true); }} disabled={disabled} aria-haspopup="dialog" data-testid="share-study">
         Share study
       </button>
       {open &&

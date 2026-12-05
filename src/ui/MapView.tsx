@@ -39,6 +39,7 @@ export type DrawMode = 'idle' | 'draw' | 'edit';
 export const mapCtl = {
   startDraw: () => {},
   startEdit: () => {},
+  finishEdit: () => {},
   clear: () => {},
   cancelDraw: () => {},
   fitPlot: (_p: LngLat[], _animate?: boolean) => {},
@@ -441,6 +442,9 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
             },
           }),
           new TerraDrawSelectMode({
+            // Delete removes the entire selected feature, not a corner.
+            // Leave plot removal to Clear; right-click corner removal still works.
+            keyEvents: null,
             flags: plotEditFlags(validation),
             styles: {
               selectedPolygonColor: PLOT_COLOUR,
@@ -518,10 +522,16 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         draw.setMode('static');
       }
       if (plot) pushPlotToDraw(plot);
+      useApp.getState().setDrawMessage(null);
+      mapCtl.setMode('idle');
+    };
+    mapCtl.finishEdit = () => {
+      draw?.setMode('static');
       mapCtl.setMode('idle');
     };
     mapCtl.startEdit = () => {
       if (!draw) return;
+      if (mapCtl.mode === 'edit') return mapCtl.finishEdit();
       releaseFit();
       map.stop();
       const f = draw.getSnapshot().find((x) => x.geometry.type === 'Polygon');
@@ -529,6 +539,16 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (f) draw.selectFeature(f.id!);
       mapCtl.setMode('edit');
     };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.getElementById('root')?.inert || mapCtl.mode === 'idle') return;
+      // Escape inside a form control belongs to that control, not to the drawing.
+      if (e.target instanceof Element && e.target.closest('input, textarea, select')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (mapCtl.mode === 'draw') mapCtl.cancelDraw();
+      else mapCtl.finishEdit();
+    };
+    window.addEventListener('keydown', onEscape, true);
     mapCtl.clear = () => {
       if (draw) {
         draw.clear();
@@ -679,6 +699,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       else manualView = null;
       releaseFit();
       if (qualityFrame) cancelAnimationFrame(qualityFrame);
+      window.removeEventListener('keydown', onEscape, true);
       layout.disconnect();
       unsub();
       unsubSun();

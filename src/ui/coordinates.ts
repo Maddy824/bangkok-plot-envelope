@@ -7,8 +7,9 @@ export function parseCoordinates(text: string): LngLat[] | null {
     const parts = row.trim().split(/[,\s]+/);
     if (parts.length !== 2) return null;
     const [x, y] = parts.map(Number);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 180 || Math.abs(y) > 90) return null;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 180 || Math.abs(y) > 180) return null;
     points.push([x, y]);
   }
-  return points;
+  if (points.every(([x, y]) => Math.abs(x) <= 90 && Math.abs(y) > 90)) return points.map(([x, y]) => [y, x]);
+  return points.every(([, y]) => Math.abs(y) <= 90) ? points : null;
 }

@@ -331,4 +331,46 @@ summary:focus-visible { outline-offset: 3px; }
 @media (max-width: 899px) {
   .study-summary { padding: 3px 10px; }
   .summary-scheme { padding-block: 2px; }
+  .btn, .seg button, .scheme-checkbox, .sun-numbers-button { min-height: 40px; }
+  /* Shadows at the edges show that the row scrolls; they fade out at either end. */
+  .mobile-map-tools {
+    scrollbar-width: thin;
+    background:
+      linear-gradient(to right, var(--c-surface) 40%, transparent) left / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--c-surface) 40%, transparent) right / 40px 100% no-repeat local,
+      linear-gradient(to right, rgb(20 32 41 / .24), transparent) left / 16px 100% no-repeat scroll,
+      linear-gradient(to left, rgb(20 32 41 / .24), transparent) right / 16px 100% no-repeat scroll,
+      var(--c-surface);
+  }
+  .tabs { padding-inline: 4px; justify-content: space-between; }
+  .tabs button { padding: 0 6px; }
+  .tabs button[aria-current='true']::after { left: 6px; right: 6px; }
+  #sun-mobile-details:not(:empty) ~ * { visibility: hidden; }
+  .mobile-map-tools > * { flex-shrink: 0; }
+  .map-caption > div {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+  .map-caption > div > span { flex: none; }
+  .summary-schemes {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(175px, 1fr);
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .summary-scheme {
+    min-height: 40px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 4px;
+    align-content: center;
+  }
+  .summary-scheme > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  .summary-scheme > :last-child { grid-row: 1; grid-column: 2; }
+  .maplibregl-ctrl-group button { min-height: 40px; min-width: 40px; }
+  #sun-details input[type='date'], #sun-details input[type='time'] { min-height: 40px; }
 }

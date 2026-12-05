@@ -130,9 +130,11 @@ test('sun study on a phone leaves the map visible', async ({ page }) => {
   const mapBox = (await page.getByTestId('map').boundingBox())!;
   const sunBox = (await page.getByTestId('sun-panel').boundingBox())!;
   const toolsBox = (await page.getByTestId('map-tools').boundingBox())!;
-  expect(mapBox.height).toBeGreaterThan(180);
+  expect(mapBox.height).toBeGreaterThanOrEqual(260);
   expect(sunBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
   expect(toolsBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
+  expect(sunBox.y).toBeGreaterThanOrEqual(toolsBox.y);
+  expect(sunBox.y + sunBox.height).toBeLessThanOrEqual(toolsBox.y + toolsBox.height);
   await page.getByTestId('sun-details-toggle').click();
   await setMoment(page, 'dec', '09:00');
   const detailBox = (await page.locator('#sun-details').boundingBox())!;

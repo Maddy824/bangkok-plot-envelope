@@ -163,7 +163,7 @@ test('coordinates frame the plot; delayed result and overlay resize do not overr
   });
   await open(page);
   await page.getByText('Enter plot coordinates instead').click();
-  await page.getByRole('textbox', { name: 'Longitude, latitude (one corner per line)' }).fill(EXAMPLE_PLOT.map(p => p.join(', ')).join('\n'));
+  await page.getByRole('textbox', { name: 'Longitude, latitude or latitude, longitude (one corner per line)' }).fill(EXAMPLE_PLOT.map(p => p.join(', ')).join('\n'));
   await page.getByRole('button', { name: 'Use coordinates' }).click();
   await expect(summary(page)).toContainText('Preparing');
   await expect(page.getByTestId('summary-cap')).toHaveCount(0);

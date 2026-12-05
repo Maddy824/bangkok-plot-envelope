@@ -106,11 +106,15 @@ export function SunControl({ showMassing, compact }: { showMassing: boolean; com
   }, []);
   useEffect(() => useSun.getState().setSchemeShown(showMassing), [showMassing]);
   useEffect(() => {
-    const f = requestAnimationFrame(() => document.querySelector<HTMLElement>(on ? '[data-testid="sun-slider"]' : '[data-testid="sun-toggle"]')?.focus({ preventScroll: true }));
+    const f = requestAnimationFrame(() => {
+      const control = document.querySelector<HTMLElement>(on ? '[data-testid="sun-slider"]' : '[data-testid="sun-toggle"]');
+      control?.focus({ preventScroll: !compact });
+      if (compact && on) control?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
     return () => cancelAnimationFrame(f);
-  }, [on]);
+  }, [on, compact]);
   if (!plot) return null;
-  const place = compact ? 'relative flex-none px-2 py-1' : 'absolute right-3 top-[62px]';
+  const place = compact ? 'relative flex-none' : 'absolute right-3 top-[62px]';
   if (!on)
     return (
       <div className={`pointer-events-none ${place} flex justify-end`}>
@@ -140,6 +144,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
     if (!s.playing) return;
     const t = window.setInterval(() => {
       const st = useSun.getState();
+      if (!st.playing) return;
       if (st.minutes >= TIME_MAX) return st.setPlaying(false);
       st.setMinutes(st.minutes + PLAY_STEP_MIN);
     }, PLAY_TICK_MS);
@@ -152,24 +157,25 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
   const bands = n ? floorBands(n.floors) : [];
   const casterWord = !s.schemeShown || n?.caster === 'envelope' ? 'the allowed volume' : `scheme ${design}`;
   const at = fmtHM(s.minutes);
+  const legend = compact ? document.getElementById('map-legend') : null;
 
   return (
     <section
       aria-label="Sun and shadow study"
       data-testid="sun-panel"
-      className={`pointer-events-auto ${compact ? 'relative flex-none z-20 border-t border-[var(--c-line)]' : `${place} z-10 w-[288px] max-h-[calc(100%-120px)] overflow-y-auto rounded-lg border border-[var(--c-line-strong)] shadow-[0_2px_10px_rgba(20,32,41,.16)]`} bg-[var(--c-surface)] text-[13px]`}
+      className={`pointer-events-auto ${compact ? 'flex flex-none items-center gap-2' : `${place} z-10 w-[288px] max-h-[calc(100%-120px)] overflow-y-auto rounded-lg border border-[var(--c-line-strong)] shadow-[0_2px_10px_rgba(20,32,41,.16)]`} bg-[var(--c-surface)] text-[13px]`}
     >
-      {compact && <div className="flex items-center gap-2 px-2 py-1">
+      {compact && <div className="flex w-[320px] max-w-[calc(100vw-16px)] flex-none items-center gap-2">
         <button className="btn !px-2" aria-label="Sun and shadow details" aria-expanded={details} aria-controls="sun-mobile-details" data-testid="sun-details-toggle" onClick={() => setDetails(!details)}><SunGlyph /> Sun {details ? '▾' : '▴'}</button>
-        <input type="range" min={TIME_MIN} max={TIME_MAX} step={STEP_MIN} value={s.minutes} onChange={e => s.setMinutes(Number(e.target.value))} aria-label="Time of day, Bangkok" aria-valuetext={at} className="min-w-0 flex-1" data-testid="sun-slider" />
+        <input type="range" min={TIME_MIN} max={TIME_MAX} step={STEP_MIN} value={s.minutes} onChange={e => s.setMinutes(Number(e.target.value))} aria-label="Time of day, Bangkok" aria-valuetext={at} className="h-10 min-w-0 flex-1" data-testid="sun-slider" />
         <span className="num">{at}</span>
         <button className="btn !px-2" aria-label="Turn the sun study off" onClick={() => s.setOn(false)} data-testid="sun-off">×</button>
       </div>}
       <span role="status" className="sr-only">{s.playing ? 'Sun study playing' : current ? `Shade results updated for ${at} Bangkok time.` : s.error ? 'Sun study unavailable' : 'Updating shade results…'}</span>
-      {compact && !details && <p className="px-2 pb-1 text-[11px] leading-tight text-[var(--c-ink-2)]">{tooLow ? 'Sun too low for shadows. Choose a different time.' : 'Magenta: scheme / volume shadow · Slate: neighbour shadow'}</p>}
-      {s.error && <p role="status" className="px-2 py-1 text-xs text-[var(--c-fail)]">Shadows did not finish. Turn the sun study off and on again to retry.</p>}
+      {legend && createPortal(<span>{tooLow ? 'Sun too low for shadows. Choose a different time.' : 'Magenta: scheme / volume shadow · Slate: neighbour shadow'}</span>, legend)}
+      {s.error && <p role="status" className={`px-2 py-1 text-xs text-[var(--c-fail)] ${compact ? 'max-w-[260px]' : ''}`}>Sun analysis did not finish. Turn the sun study off and on again to retry.</p>}
       <SunDetails compact={compact} open={details}>
-      <div className="flex items-center gap-2 border-b border-[var(--c-line)] px-3 py-2">
+      <div className={`flex items-center gap-2 border-b border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-2 ${compact ? 'sticky top-0 z-10' : ''}`}>
         <SunGlyph />
         <div className="min-w-0 flex-1 leading-tight">
           <h2 className="cond text-[15px] font-semibold">Sun and shadow</h2>
@@ -177,6 +183,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
             {sun.altitudeDeg > 0 ? `Azimuth ${Math.round(sun.azimuthDeg)}°, altitude ${Math.round(sun.altitudeDeg)}°` : 'Sun below the horizon'}
           </p>
         </div>
+        {compact && <button className="btn" onClick={() => { setDetails(false); document.querySelector<HTMLElement>('[data-testid="sun-details-toggle"]')?.focus(); }}>Close sun details</button>}
         {!compact && <button className="-mr-1 rounded p-1 text-[var(--c-muted)] hover:bg-[var(--c-ground)]" aria-label="Turn the sun study off" onClick={() => s.setOn(false)} data-testid="sun-off">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
             <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -232,10 +239,14 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
             onChange={(e) => {
               setTimeText(e.target.value);
               const m = parseHM(e.target.value);
-              if (m != null) s.setMinutes(m);
+              if (m != null) {
+                s.setMinutes(m);
+                setTimeText(fmtHM(useSun.getState().minutes));
+              }
             }}
+            onBlur={() => setTimeText(fmtHM(useSun.getState().minutes))}
             aria-label="Time, Bangkok (UTC+7)"
-            className="num h-8 w-[86px] rounded-md border border-[var(--c-line-strong)] bg-[var(--c-raise)] px-1.5 text-[13px]"
+            className="num h-8 w-[124px] flex-none rounded-md border border-[var(--c-line-strong)] bg-[var(--c-raise)] px-1.5 text-[13px]"
             data-testid="sun-time"
           />
         </div>
@@ -272,7 +283,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
       </div>
 
       <div className="border-t border-[var(--c-line)]">
-        <button className="flex w-full items-center justify-between px-3 py-2 text-left text-[12.5px] font-medium hover:bg-[var(--c-ground)]" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="sun-numbers-toggle">
+        <button className="sun-numbers-button flex w-full items-center justify-between px-3 py-2 text-left text-[12.5px] font-medium hover:bg-[var(--c-ground)]" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="sun-numbers-toggle">
           <span>Shade at {at} on {fmtDate(s.dateISO)}</span>
           <span className="num text-[11.5px] font-normal text-[var(--c-muted)]">{s.error ? 'Unavailable' : current ? (open ? 'Hide' : 'Show') : 'Updating…'}</span>
         </button>

@@ -57,7 +57,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. All 543 unit tests in 48 files pass. At commit e8187d3, all 67 browser tests in 10 files passed on this machine on 5 Dec 2026.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. All 549 unit tests in 50 files and all 84 browser tests in 11 files passed on this machine on 5 Dec 2026.
 
 ## Sources and implementation
 

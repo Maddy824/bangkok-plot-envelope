@@ -89,7 +89,13 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   useLayoutEffect(() => {
     const el = page1.current;
     if (!el) return;
-    const measure = () => setFit(printScale(el.offsetHeight, PRINTABLE_PX));
+    // Rescaling changes text wrapping, which changes the height again. Shrink as needed but grow
+    // only on a real change, so the sheet settles instead of re-laying out every frame.
+    const measure = () => setFit((prev) => {
+      const next = printScale(el.offsetHeight, PRINTABLE_PX);
+      // The shrink tolerance is in pixels so it stays inside the print margin at any height.
+      return (prev - next) * el.offsetHeight > 4 || next > prev + 0.02 ? next : prev;
+    });
     window.addEventListener('beforeprint', measure);
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -182,7 +188,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                 {ok && result?.issues.filter(i=>i.code==='frontage-manual' || i.code==='frontage-conflict').map(i=><p className="rp-head-sub" key={i.code+i.message} data-testid={i.code==='frontage-manual'?'report-frontage':'report-frontage-conflict'}>{i.message}</p>)}
                 <p className="rp-link">
                   <span>Live link:</span>{' '}
-                  <a href={href} data-testid="report-link">
+                  <a href={href} data-testid="report-link" onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { if (window.location.href === href) e.preventDefault(); onClose(); } }}>
                     Plot Envelope · reopen this plot and settings
                   </a>
                 </p>
