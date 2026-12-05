@@ -5,7 +5,6 @@ import { Clipper, EndType, JoinType, type Paths64 } from 'clipper2-ts';
 import type { Ring, XY } from './types';
 import { ASSUMPTIONS } from './rules';
 import { SCALE, intersect, difference, multiToPaths, pathsToMulti, toPath } from './clip';
-import { ringArea } from './polygon';
 
 export const MASSING = {
   /** Assumption: no point of a habitable plate more than this from a facade (daylight), i.e. ≤ 24 m double-aspect depth. */
@@ -21,27 +20,6 @@ export const MASSING = {
 } as const;
 
 export const pathsArea = (p: Paths64): number => Clipper.areaPaths(p) / (SCALE * SCALE);
-
-/** Mean width of a connected floor part (holes reduce area and add perimeter).
- * Unlike an axis-aligned bounding box, 2A/P is invariant to rotation.
- * This is only a degeneracy check, not a minimum local clear width. */
-export function meanPlateWidthM(poly: Ring[]): number {
-  let area = 0, perimeter = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const r = poly[i];
-    area += (i === 0 ? 1 : -1) * Math.abs(ringArea(r));
-    for (let j = 0; j < r.length; j++) {
-      const a = r[j], b = r[(j + 1) % r.length];
-      perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
-    }
-  }
-  return perimeter > 0 ? 2 * Math.max(0, area) / perimeter : 0;
-}
-
-/** Reject the entire candidate floor if any connected part is degenerate.
- * Never carve, reshape or remove just part of an accepted floor. */
-export const wholePlateOK = (polygons: Ring[][]): boolean =>
-  polygons.every(poly => meanPlateWidthM(poly) >= ASSUMPTIONS.minPlateMeanWidthM);
 
 /** Offset by d metres (negative = inward). Round joins measure true distance; mitred joins keep corners square. */
 export function offsetPaths(p: Paths64, d: number, round = false): Paths64 {

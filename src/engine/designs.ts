@@ -10,7 +10,7 @@ import { candidateAngles, roofSquareFits } from './rect';
 import { distToSegment, polylineCrossesInterior } from './polygon';
 import { SCALE, FIT_SCALE, multiToPaths, multiArea, toPath, pathAtScale } from './clip';
 import { Clipper, EndType, FillRule, JoinType, type Paths64 } from 'clipper2-ts';
-import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea, wholePlateOK } from './massing';
+import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
 import { openLandMin } from './totals';
 import { pieceAt, planeHeight, type Governance } from './heightPlane';
 import { connectingRoad } from './roadNetwork';
@@ -206,13 +206,10 @@ const applyMask = (m: Mask, region: Paths): Paths => {
   return p;
 };
 
-function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor | null {
+function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor {
   const polygons = pathsToMulti(p);
-  if (!wholePlateOK(polygons)) return null;
   return { index, use, zBottom, zTop, polygons, areaM2: multiArea(polygons) };
 }
-
-const widthStop = `A whole floor part has mean width (2 × area / perimeter) below ${ASSUMPTIONS.minPlateMeanWidthM} m; the candidate floor is excluded (assumption).`;
 
 const ROOF_FITS = new WeakMap<Floor, boolean>();
 function roofFits(f: Floor): boolean {
@@ -377,7 +374,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   ];
   const [gMax, gRule, gText] = lim.reduce((a, b) => (b[0] < a[0] - 1e-9 ? b : a));
   const ms = masks(ctx, R0, MASSING.barDepthsM, true);
-  type Cand = { m: Mask; g0: number; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number; widthStopped?: boolean };
+  type Cand = { m: Mask; g0: number; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number };
   const cands: Cand[] = ms.flatMap(m => {
     const g0 = pathsArea(applyMask(m,R0));
     // When a coverage cap requires trimming, either end can retain more
@@ -397,7 +394,6 @@ function designACore(ctx: DesignContext, small: boolean): Design {
       const h = i === 0 ? ASSUMPTIONS.groundFloorM : typ;
       const p = i === 0 ? g : inter(g, R(z + h));
       const f = toFloor(i, i === 0 ? 'lobby' : resUse, z, z + h, p);
-      if (!f) { c.widthStopped = true; break; }
       if (i > 0 && f.areaM2 < MASSING.minPlateM2) { c.dropped = N - i; break; }
       if (i === 0 && f.areaM2 <= 0) break;
       floors.push(f);
@@ -417,15 +413,14 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     const deck = floors[n - 1].zTop;
     const d = finish('A', name, floors, ctx, '');
     let binding: Binding;
-    if (c.widthStopped) binding = { ruleId: 'ASSUMPTION', label: 'Degenerate floor plate', detail: widthStop };
-    else if (d.farAreaM2 >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
+    if (d.farAreaM2 >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
     else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys${small ? '; more storeys would require the taller-building road setback (R14)' : '; additional storeys limited by the modelled height range'}.` };
     else if (c.dropped && ctx.gov.pieces.length) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
     else if (c.dropped) binding = { ruleId: 'ASSUMPTION', label: 'Massing limit', detail: `Above roof deck ${fmt(deck, 1)} m a plate would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped; height plane not checked.` };
     else if (small && n === N) binding = { ruleId: 'R14', label: 'Small-building road setback', detail: `At ${n} storey(s) and top ${fmt(d.heightM, 1)} m, the relaxed setback applies. Another storey would exceed 2 storeys or 8 m and require the taller-building road setback (R14).` };
     else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
     else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
-    const plateNote = c.widthStopped ? 'next whole floor rejected by the mean-width guard (assumption)' : c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : ctx.gov.pieces.length ? 'plates limited by the setbacks and height plane' : 'plates limited by the setbacks and modelled massing limits';
+    const plateNote = c.trimmed ? `plates trimmed to a ${fmt(gMax)} m² footprint by ${gText} (${gRule})` : ctx.gov.pieces.length ? 'plates limited by the setbacks and height plane' : 'plates limited by the setbacks and modelled massing limits';
     d.summary = `${n} storeys, ${c.m.label}; roof deck ${fmt(deck, 1)} m (${deck < RULES.R19.params.highRiseM ? 'below' : 'at or above'} the 23 m high-rise line, R19${hrOn ? '' : '; R19 off'}); top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m incl. parapet, ${planeSummary(d)}; ${plateNote}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.`;
     d.binding = binding;
     d.variant = c.m.label;
@@ -433,11 +428,8 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     return d;
   };
   if (!done.length || !done[0].floors!.length) {
-    const widthStopped = done.some(c=>c.widthStopped);
-    const d = finish('A', name, [], ctx, widthStopped ? `No fit: ${widthStop}` : 'No fit: no plate fits inside the low-rise setbacks and height plane.');
-    d.binding = widthStopped
-      ? { ruleId: 'ASSUMPTION', label: 'Degenerate floor plate', detail: widthStop }
-      : { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate of ${fmt(MASSING.minPlateM2)} m² fits.` };
+    const d = finish('A', name, [], ctx, 'No fit: no plate fits inside the low-rise setbacks and height plane.');
+    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate of ${fmt(MASSING.minPlateM2)} m² fits.` };
     d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = ms.length;
@@ -551,7 +543,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
         const plate=multiToPaths(last.polygons);
         for (const axis of axes) for (const end of [true,false]) {
           const f=toFloor(last.index,last.use,last.zBottom,last.zTop,trimToArea(ctx.ring,plate,axis,rem,end));
-          if (!f || f.areaM2<MASSING.minPlateM2) continue;
+          if (f.areaM2<MASSING.minPlateM2) continue;
           const fit=tryStack(seed,[...lower,f],false);
           if (fit) return fit;
         }
@@ -577,7 +569,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
         const floors:Floor[]=[];
         for (const f of seed.floors) {
           const next = toFloor(f.index,f.use,f.zBottom,f.zTop,f.index===0?cut:inter(cut,plates[f.index]));
-          if (!next || next.areaM2<(f.index ? MASSING.minPlateM2 : 1)) break;
+          if (next.areaM2<(f.index ? MASSING.minPlateM2 : 1)) break;
           floors.push(next);
         }
         const fit=prefixes(seed,floors,true,true);
@@ -611,7 +603,7 @@ export function designC(ctx: DesignContext, a: Design): Design | null {
         for (const f of a.floors.slice(0,count)) {
           const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
           const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
-          if (!next || next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
+          if (next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
           floors.push(next);
         }
         if (floors.length < 2) continue;
@@ -687,8 +679,6 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const detail = `No podium fits: the available ${fmt(podA)} m² ground plate is below the assumed ${fmt(MASSING.minPlateM2)} m² minimum plate.`;
     return none(detail, { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail });
   }
-  const groundFloor = toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0);
-  if (!groundFloor) return none(widthStop, { ruleId: 'ASSUMPTION', label: 'Degenerate floor plate', detail: widthStop });
   // Gross area is limited independently of the zoning FAR (parking may be exempt there).
   // Use the actual ground footprint, not coverage at the theoretical zoning cap.
   const osr = ctx.totals.osrPct / 100;
@@ -704,7 +694,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
-  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none' | 'roof' | 'width'; capRule?: string; nextA?: number; nextZ?: number };
+  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none' | 'roof'; capRule?: string; nextA?: number; nextZ?: number };
   const built = new Map<Cand, Design>(); // each checked variant is built once
   const build = (c: Cand) => () => {
     const hit = built.get(c);
@@ -715,8 +705,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const deck = fl[fl.length - 1].zTop;
     const d = finish('B', name, fl, ctx, '');
     let b: Binding;
-    if (c.stop === 'width') b = { ruleId: 'ASSUMPTION', label: 'Degenerate floor plate', detail: widthStop };
-    else if (c.stop === 'cap') b = c.capRule === 'R5'
+    if (c.stop === 'cap') b = c.capRule === 'R5'
       ? { ruleId: 'R5', label: 'Open space ratio (OSR)', detail: `The actual ${fmt(d.openLandM2)} m² of open land limits gross floor area to ${fmt(osrCap)} m² (R4–R5).` }
       : c.capRule === 'R26'
         ? { ruleId: 'R26', label: 'Building-law FAR cap', detail: `Gross floor area is limited to ${fmt(buildingCap)} m² (FAR ${RULES.R26.params.far}:1, including parking).` }
@@ -761,13 +750,13 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
       if (p === upper) break;
     }
     visited.add(p);
-    const pods: Floor[] = [{ ...groundFloor }];
+    const pods: Floor[] = [toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0)];
     let z: number = ASSUMPTIONS.groundFloorM;
     let top = pod0;
     for (let i = 1; i < p; i++) {
       const pl = inter(pod0, R(z + ASSUMPTIONS.parkingFloorM));
       const f = toFloor(i, 'parking', z, z + ASSUMPTIONS.parkingFloorM, pl);
-      if (!f || f.areaM2 < MASSING.minPlateM2 || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
+      if (f.areaM2 < MASSING.minPlateM2 || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
           farArea(pods, ctx.opts) + (ruleEnabled(ctx.opts, 'R13') ? f.areaM2 : 0) > cap + 1e-6) break;
       pods.push(f);
       top = pl;
@@ -814,7 +803,6 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         if (a < MASSING.minPlateM2) { c.nextZ = zt; c.nextA = a; if (floors.length === pods.length) c.stop = 'none'; break; }
         if (a > rem) pl = trimToArea(ctx.ring, pl, c.m.trimDir, rem, true);
         const f = toFloor(floors.length, resUse, zz, zt, pl);
-        if (!f) { c.stop = 'width'; break; }
         floors.push(f);
         gfa += f.areaM2;
         zz = zt;

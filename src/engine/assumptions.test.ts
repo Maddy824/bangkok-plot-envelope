@@ -22,7 +22,7 @@ describe('assumptions list', () => {
 
   it('lists every core assumption, each complete', () => {
     const ids = wide.assumptions!.map((a) => a.id);
-    for (const id of ['road-width:sukhumvit', 'right-of-way', 'parking-in-gfa', 'unit-mix', 'floor-heights', 'whole-floor-width', 'daylight-depth', 'walls-with-openings', 'plan-2013', 'eia', 'special-areas']) expect(ids).toContain(id);
+    for (const id of ['road-width:sukhumvit', 'right-of-way', 'parking-in-gfa', 'unit-mix', 'floor-heights', 'daylight-depth', 'walls-with-openings', 'plan-2013', 'eia', 'special-areas']) expect(ids).toContain(id);
     for (const a of wide.assumptions!) {
       expect(a.label.length, a.id).toBeGreaterThan(3);
       expect(a.value.length, a.id).toBeGreaterThan(5);

@@ -122,3 +122,5 @@ A running list of things an AI is likely to get wrong in this domain, and mistak
 - Sat 05 Dec 06:23 IST: Twelfth review: four regressions red-to-green, shared per-component and narrow-wing geometry screen with inclusive 2 mm width tolerance, transverse cap cuts, transform properties and recomputed parking; default condo/hotel and office A/B unchanged, office C corrected for narrow legs; 553 tests and build pass, suite 57.20 → 33.37 s.
 
 - Sat 05 Dec 06:54 IST: Archived pre-rule engine comparison reproduced all four screen-introduced defects; restored pre-rule plates and added only the 3 m mean-width whole-floor gate. All 84 rotation/type/shape combinations and needle checks pass; defaults verified, limits disclosed, 560 tests and build pass.
+
+- Sat 05 Dec 07:22 IST: Two successive floor-screening rules passed their own tests and each was found by review to refuse real buildings, so the rule was removed.

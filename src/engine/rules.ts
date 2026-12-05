@@ -148,8 +148,6 @@ export const ASSUMPTIONS = {
   towerDepthM: [20, 24] as const,
   towerMaxLengthM: 60,
   minTowerPlateM2: 300,
-  /** Degenerate whole-floor guard, not a room or corridor width requirement. */
-  minPlateMeanWidthM: 3,
   netToGross: 0.75,
   avgUnitM2: 35, // superseded by unitMix (kept for reference)
   /** Default residential unit mix (assumption, typical Bangkok mid-market condo). Parking follows it (R29). */
