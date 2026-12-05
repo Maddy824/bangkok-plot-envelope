@@ -42,6 +42,7 @@ export const mapCtl = {
   finishEdit: () => {},
   clear: () => {},
   cancelDraw: () => {},
+  setView: (_view: 'top' | '3d') => {},
   fitPlot: (_p: LngLat[], _animate?: boolean) => {},
   mode: 'idle' as DrawMode,
   listeners: new Set<(m: DrawMode) => void>(),
@@ -168,6 +169,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     let lastFitWidth = 0;
     let lastFitHeight = 0;
     let animateFit = false;
+    let fitTop = false;
     const cameraPose = () => [map.getCenter().lng, map.getCenter().lat, map.getZoom(), map.getPitch(), map.getBearing(), map.getRoll()].join(',');
     let lastPose = cameraPose();
     const releaseFit = () => {
@@ -477,17 +479,17 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       // While a corner is dragged the shape is sent at most once per frame (the worker channel keeps
       // only the latest while it is busy); when the drag ends the final shape goes out at once.
       let raf = 0;
-      const commit = () => {
+      const commit = (edit = true) => {
         if (raf) cancelAnimationFrame(raf);
         raf = 0;
         const plot = readPlot();
         if (!plot || sameDrawnPlot(useApp.getState().plot, plot)) return;
         lastFromDraw = JSON.stringify(plot);
-        useApp.getState().setPlot(plot, { now: true });
+        useApp.getState().setPlot(plot, { now: true, edit });
       };
       draw.on('change', () => {
         if (draw!.getMode() !== 'select') return;
-        if (!raf) raf = requestAnimationFrame(commit);
+        if (!raf) raf = requestAnimationFrame(() => commit());
       });
       draw.on('finish', (id, ctx) => {
         if (draw!.getMode() === 'select' && ctx?.action !== 'draw') {
@@ -496,7 +498,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           // Keep exactly one plot.
           const others = draw!.getSnapshot().filter((f) => f.id !== id).map((f) => f.id!);
           if (others.length) draw!.removeFeatures(others);
-          commit();
+          commit(false);
           draw!.setMode('select');
           draw!.selectFeature(id);
           mapCtl.setMode('edit');
@@ -581,8 +583,8 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           perfEnd('fit-layout-resize', start);
         }
         const ready = s.inputVersion === s.resultVersion && !!s.result;
-        const camera = plotCamera(ownedPlot, ready ? envelopeHeight(s.result) : 0,
-          { width, height }, map.getBearing(), map.getVerticalFieldOfView(), window.innerWidth < 900, map.getMaxZoom());
+        const camera = plotCamera(ownedPlot, ready && !fitTop ? envelopeHeight(s.result) : 0,
+          { width, height }, map.getBearing(), map.getVerticalFieldOfView(), window.innerWidth < 900, map.getMaxZoom(), fitTop ? 0 : undefined);
         if (!camera) return;
         lastFitWidth = width;
         lastFitHeight = height;
@@ -592,18 +594,32 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         perfEnd('fit-plot', start);
       });
     };
-    const beginFit = (p: LngLat[] | null) => {
+    const beginFit = (p: LngLat[] | null, top = false, animate = true) => {
       releaseFit();
       if (p && loaded && map.isMoving()) map.stop();
       ownedPlot = p;
+      fitTop = top;
       framedResult = false;
       lastFitWidth = lastFitHeight = 0;
-      requestFit(true);
+      requestFit(animate);
     };
+    let turningTo: { pitch: number; bearing: number } | null = null;
     mapCtl.fitPlot = (p, animate = true) => {
       if (p !== useApp.getState().plot) return;
-      ownedPlot = p;
-      requestFit(animate);
+      // Framing during a view turn finishes the turn rather than freezing it halfway.
+      if (turningTo && map.isMoving()) { map.stop(); map.jumpTo(turningTo); }
+      turningTo = null;
+      beginFit(p, map.getPitch() === 0, animate);
+    };
+    mapCtl.setView = (view) => {
+      releaseFit();
+      map.stop();
+      turningTo = { pitch: view === 'top' ? 0 : START.pitch, bearing: view === 'top' ? 0 : START.bearing };
+      map.easeTo({
+        ...turningTo,
+        roll: 0,
+        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450,
+      });
     };
 
     const ensureOverlay = async () => {
@@ -676,7 +692,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (s.site !== prev.site) updateFilters();
       if (s.plot !== prev.plot) {
         // Corner edits follow the user's view; finishing a newly drawn plot is a placement.
-        const cornerEdit = mapCtl.mode === 'edit' && JSON.stringify(s.plot) === lastFromDraw;
+        const cornerEdit = s.plotPlacement === prev.plotPlacement && mapCtl.mode === 'edit' && JSON.stringify(s.plot) === lastFromDraw;
         if (cornerEdit) releaseFit();
         else beginFit(s.plot);
         pushPlotToDraw(s.plot);

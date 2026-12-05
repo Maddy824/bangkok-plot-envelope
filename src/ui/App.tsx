@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp, type DesignId } from '../store';
 import { loadSiteData } from '../data/load';
-import { encodeHash, restoreHash } from './hash';
+import { encodeHash, historyChange, restoreHash } from './hash';
+import { useSun } from './sun/inputs';
+import { typeDef } from './assumptions/TypePicker';
 import { MapView, mapCtl, useDrawMode } from './MapView';
 import { Issues, RulesSection, SchemesSection, SiteSection, StatusChip, VolumeSection, Welcome } from './sections';
 import { EXAMPLE_PLOT, heightPlaneCaption } from './format';
@@ -36,21 +38,68 @@ function useIsMobile() {
 
 export function App() {
   const mobile = useIsMobile();
-  const [showMassing, setShowMassing] = useState(true);
+  const showMassing = useApp(s => s.showMassing);
+  const setShowMassing = useApp(s => s.setShowMassing);
   const [part, setPart] = useState<PartId>('site');
   const panelRef = useRef<HTMLDivElement>(null);
   const panelHeaderRef = useRef<HTMLDivElement>(null);
   const plot = useApp((s) => s.plot);
 
-  // Boot: restore the hash, load site data.
+  // Restore whole entries, and write only user-facing inputs. Placement/type changes
+  // create entries; all continuous edits (including sun playback) amend that entry.
   useEffect(() => {
+    let restoring = false;
+    let lastHash: string | undefined;
+    const sync = (push = false) => {
+      if (restoring) return;
+      const a = useApp.getState();
+      const sun = useSun.getState();
+      const hash = encodeHash({ ...a, sun: a.plot && sun.on ? { dateISO: sun.dateISO, minutes: sun.minutes } : null });
+      if (hash === window.location.hash) return;
+      history[push ? 'pushState' : 'replaceState'](null, '', hash);
+      lastHash = window.location.hash;
+    };
     const restore = () => {
-      const { saved, problem } = restoreHash(window.location.hash);
+      if (lastHash === window.location.hash) return;
+      lastHash = window.location.hash;
+      restoring = true;
+      const { saved: { sun, ...saved }, problem } = restoreHash(lastHash);
       useApp.getState().hydrate(saved);
       useApp.getState().setDrawMessage(problem);
+      const { preset, dateISO, minutes } = useSun.getInitialState();
+      useSun.setState({ ...(saved.plot ? {} : { preset, dateISO, minutes }), on: !!sun, playing: false, schemeShown: saved.showMassing, ...(sun ? { ...sun, preset: 'custom' as const, error: null, wantNow: '', wantDay: '' } : {}) });
+      restoring = false;
       setPart('site');
     };
     restore();
+    const unsubApp = useApp.subscribe((s, p) => {
+      if (restoring) return;
+      const change = historyChange(s, p);
+      if (change) {
+        if (!s.plot && p.plot) {
+          restoring = true;
+          useSun.getState().setOn(false);
+          restoring = false;
+        }
+        sync(change === 'push');
+      }
+    });
+    // Browsers limit how often the address may change, so playback updates are spaced out. Manual
+    // changes and pausing write at once, so a copied link always matches the screen.
+    let sunWrite = 0;
+    let sunTimer: number | undefined;
+    const writeSun = () => { sunWrite = performance.now(); sync(); };
+    const unsubSun = useSun.subscribe((s, p) => {
+      const changed = s.on !== p.on || (s.on && (s.dateISO !== p.dateISO || s.minutes !== p.minutes));
+      if (!changed && s.playing === p.playing) return;
+      window.clearTimeout(sunTimer);
+      const wait = s.playing ? 400 - (performance.now() - sunWrite) : 0;
+      if (wait <= 0) writeSun();
+      else sunTimer = window.setTimeout(writeSun, wait);
+    });
+    // A different entry can carry an identical address, so popstate always restores.
+    const onPop = () => { lastHash = undefined; restore(); };
+    window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', restore);
     let alive = true;
     loadSiteData().then((d) => {
@@ -60,30 +109,13 @@ export function App() {
     });
     return () => {
       alive = false;
+      unsubApp();
+      unsubSun();
+      window.removeEventListener('popstate', onPop);
+      window.clearTimeout(sunTimer);
       window.removeEventListener('hashchange', restore);
     };
   }, []);
-
-  // Keep the hash in step with the inputs.
-  useEffect(
-    () =>
-      useApp.subscribe((s, p) => {
-        if (
-          s.plot !== p.plot ||
-          s.buildingType !== p.buildingType ||
-          s.widthOverrides !== p.widthOverrides ||
-          s.frontageOverride !== p.frontageOverride ||
-          s.disabledRules !== p.disabledRules ||
-          s.farBonusPct !== p.farBonusPct ||
-          s.design !== p.design ||
-          s.regime !== p.regime ||
-          s.unitMix !== p.unitMix
-        ) {
-          history.replaceState(null, '', encodeHash(s));
-        }
-      }),
-    [],
-  );
 
   // A new plot starts the panel at the top.
   useEffect(() => {
@@ -157,10 +189,11 @@ export function App() {
   );
 
   const panelBody = !plot ? (
-    <><DataNotice showLoading={false} /><Welcome /></>
+    <><DataNotice showLoading={false} /><RetainedSettings /><Welcome /></>
   ) : mobile ? (
     <>
       <DataNotice />
+      <RetainedSettings />
       <Issues />
       <ResultNotice />
       {sections[part]}
@@ -168,6 +201,7 @@ export function App() {
   ) : (
     <>
       <DataNotice />
+      <RetainedSettings />
       <Issues />
       <ResultNotice />
       {PARTS.map((s) => (
@@ -196,11 +230,11 @@ export function App() {
       <TopBar plotSet={!!plot} showMassing={showMassing} />
       {mobile ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="relative flex h-[calc(50%_-_24px)] min-h-0 flex-none flex-col">{map}</div>
+          <div className="relative flex h-[calc(50%_-_24px)] min-h-0 min-w-0 flex-none flex-col">{map}</div>
           <div id="panel" tabIndex={-1} aria-label="Study panel" className="relative flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
             <div id="sun-mobile-details" className="absolute inset-0 z-30 overflow-y-auto bg-[var(--c-surface)] empty:hidden" />
             {plot && <div className="flex-none"><StudySummary onOpen={openScheme} />{tabs}</div>}
-            <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto">
+            <div ref={panelRef} data-testid="study-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
               {panelBody}
             </div>
           </div>
@@ -223,6 +257,25 @@ export function App() {
       )}
     </div>
   );
+}
+
+function RetainedSettings() {
+  const plotSet = useApp(s => !!s.plot);
+  const type = useApp(s => s.buildingType);
+  const rules = useApp(s => s.disabledRules);
+  const bonus = useApp(s => s.farBonusPct);
+  const mix = useApp(s => s.unitMix);
+  const settings = [
+    type !== 'condo' && typeDef(type)?.label.en,
+    rules.length > 0 && `Rules off: ${rules.join(', ')}`,
+    bonus > 0 && `FAR bonus +${bonus}%`,
+    mix && 'Custom unit mix',
+  ].filter(Boolean);
+  if (!settings.length) return null;
+  return <div data-testid="retained-settings" className="flex items-center justify-between gap-3 border-b border-[var(--c-line)] bg-[var(--c-surface)] px-5 py-2 text-[12.5px] leading-snug md:px-7">
+    <p className="min-w-0 break-words text-[var(--c-ink-2)]">{plotSet ? 'Study settings:' : 'Settings kept for the next plot:'} {settings.join(' · ')}</p>
+    <button className="btn shrink-0" onClick={() => useApp.getState().resetSettings()}>Reset settings</button>
+  </div>;
 }
 
 function Disclaimer() {
@@ -305,7 +358,7 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
   return (
     <>
       {/* On phones the tools sit at the bottom of the map, clear of the scheme label and the zoom controls. */}
-      <div data-testid="map-tools" className={compact ? "mobile-map-tools flex flex-none items-center gap-2 overflow-x-auto border-t border-[var(--c-line)] bg-[var(--c-surface)] px-2 py-0.5" : "pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2"}>
+      <div data-testid="map-tools" className={compact ? "mobile-map-tools flex flex-none items-center gap-2 overflow-x-auto border-t border-[var(--c-line)] bg-[var(--c-surface)] px-2 py-0.5" : "pointer-events-none absolute inset-3 flex flex-wrap content-start items-start justify-between gap-2"}>
         <div className={`pointer-events-auto flex items-center gap-1.5 ${compact ? 'flex-none' : 'flex-wrap rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`} role="group" aria-label="Plot drawing">
           <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data?.roads || !data?.zones || !ready}>
             {mode === 'draw' ? 'Cancel' : plot ? 'Redraw' : 'Draw plot'}
@@ -323,6 +376,11 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
           )}
         </div>
         {compact && <OptionalSun showMassing={showMassing} compact />}
+        <div className={`pointer-events-auto flex flex-none items-center gap-1.5 ${compact ? '' : 'absolute bottom-[104px] left-0 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`} role="group" aria-label="Map view">
+          <button className="btn" disabled={!ready || !plot} onClick={() => plot && mapCtl.fitPlot(plot)}>Frame plot</button>
+          <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('top')}>Top view</button>
+          <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('3d')}>3D view</button>
+        </div>
         {plot && (
           <div className={`pointer-events-auto flex items-center gap-2 ${compact ? 'flex-none' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`}>
             <div className="seg" role="group" aria-label="Volume shown">
@@ -340,7 +398,7 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
           </div>
         )}
       </div>
-      {compact && mode === 'draw' && <p role="status" className="bg-[var(--c-surface)] px-3 py-1 text-xs">{hint}</p>}
+      {compact && mode === 'draw' && <p role="status" className="pointer-events-none absolute left-2 right-14 top-2 z-10 rounded-md bg-[var(--c-ink)]/85 px-3 py-1 text-xs text-white">{hint}</p>}
       {!compact && (
         <p className="pointer-events-none absolute bottom-10 left-3 flex max-w-[calc(100%-80px)] gap-3 rounded-md bg-[var(--c-ink)]/85 px-2.5 py-1.5 text-[12px] text-white" aria-live="polite">
           <span>{hint}</span>
@@ -401,9 +459,10 @@ function MapCaption({ showMassing }: { showMassing: boolean }) {
 
 function OptionalSun({ compact, showMassing }: { compact: boolean; showMassing: boolean }) {
   const [loaded, setLoaded] = useState(false);
+  const on = useSun(s => s.on);
   const ok = useApp(s => !!s.result?.ok);
   const placement = compact ? 'flex-none' : 'absolute right-3 top-[62px]';
   if (!ok) return null;
-  if (!loaded) return <div className={placement}><button className="btn" data-testid="sun-toggle" aria-expanded={false} onClick={() => setLoaded(true)}>Sun and shadow</button></div>;
+  if (!loaded && !on) return <div className={placement}><button className="btn" data-testid="sun-toggle" aria-expanded={false} onClick={() => { setLoaded(true); useSun.getState().setOn(true); }}>Sun and shadow</button></div>;
   return <LoadBoundary fallback={<p role="status" className={`${placement} max-w-xs bg-[var(--c-surface)] p-2 text-sm`}>Sun study could not load. Reload the page to retry.</p>}><Suspense fallback={<div role="status" className={placement}>Loading sun study…</div>}><SunControl compact={compact} showMassing={showMassing} /></Suspense></LoadBoundary>;
 }

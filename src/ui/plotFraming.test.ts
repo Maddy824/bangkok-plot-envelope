@@ -19,6 +19,12 @@ describe('plot framing', () => {
     expect(tall.zoom).toBeLessThan(low.zoom);
     expect(plotCamera(EXAMPLE_PLOT, 0, size, -20, 36.87, false, 17)!.zoom).toBeLessThanOrEqual(17);
   });
+  it('can explicitly frame a north-up plan without tilting it', () => {
+    const camera = plotCamera(EXAMPLE_PLOT, 0, { width: 390, height: 275 }, 0, 36.87, true, 22, 0)!;
+    expect(camera.pitch).toBe(0);
+    expect(camera.bearing).toBe(0);
+    expect(camera.center.lng).toBeCloseTo(100.57087, 5);
+  });
   it('does not fit an empty or degenerate canvas/outline', () => {
     expect(plotCamera([], 0, { width: 768, height: 710 }, 0, 36.87, false, 22)).toBeUndefined();
     expect(plotCamera(EXAMPLE_PLOT, 0, { width: 0, height: 0 }, 0, 36.87, false, 22)).toBeUndefined();

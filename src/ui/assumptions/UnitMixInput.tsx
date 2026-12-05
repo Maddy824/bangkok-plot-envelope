@@ -2,7 +2,7 @@ import { selectableConcept } from '../schemeOptions';
 // Unit mix (residential types that count units from a mix): rows of name, size and share, presets, a live
 // share total, and the units and parking each scheme gets from it. Each valid edit is applied at once;
 // an invalid one is refused with a reason and the last valid mix stays in use.
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Design, UnitMixEntry } from '../../engine/types';
 import { RULES } from '../../engine/rules';
 import { useApp } from '../../store';
@@ -40,6 +40,13 @@ function MixEditor({ noun }: { noun: string }) {
   const preset = presetIdOf(stored);
   const total = shareTotal(mix);
   const note = shareNote(mix);
+
+  // A reset to the default mix also drops half-typed values and their message.
+  const wasCustom = useRef(stored !== null);
+  useEffect(() => {
+    if (stored === null && wasCustom.current) { setDrafts({}); setErr(null); }
+    wasCustom.current = stored !== null;
+  }, [stored]);
 
   const key = (i: number, f: MixField) => `${i}:${f}`;
   const apply = (next: UnitMixEntry[]) => setUnitMix(presetIdOf(next) === 'default' ? null : next);

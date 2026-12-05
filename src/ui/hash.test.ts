@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { encodeHash, readHash, restoreHash } from './hash';
+import { encodeHash, readHash, restoreHash, historyChange } from './hash';
 import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState } from '../store';
 
@@ -165,7 +165,39 @@ it('history navigation replaces the whole study, including omitted options', () 
   expect(next.problem).toBeNull();
   expect({ ...previous, ...next.saved }).toEqual({
     plot: readHash('#' + GOOD).saved.plot, buildingType: 'office', widthOverrides: {},
-    frontageOverride: {}, disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null,
+    frontageOverride: {}, disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null, showMassing: true, sun: null,
   });
   expect(restoreHash('').saved.plot).toBeNull();
+});
+
+describe('view settings in shared links', () => {
+  const base = restoreHash('#' + GOOD).saved;
+  it('round-trips hidden massing and an open sun study', () => {
+    const sun = { dateISO: '2026-06-21', minutes: 817 };
+    expect(restoreHash(encodeHash({ ...base, showMassing: false, sun })).saved).toEqual({ ...base, showMassing: false, sun });
+    expect(readHash(encodeHash({ ...base, showMassing: false, sun })).problem).toBeNull();
+  });
+  it('old links restore the default view', () => {
+    expect(base).toMatchObject({ showMassing: true, sun: null });
+  });
+  it.each(['scheme=maybe', 'sun=2026-02-30:540', 'sun=2026-06-21:389', 'sun=2026-06-21:1111', 'sun=2026-06-21:540.5', 'sun=2026-06-21:', 'sun=2026-06-21:540&sun=2026-06-21:600'])('reports and ignores invalid view setting %s', setting => {
+    const r = restoreHash('#' + GOOD + '&' + setting);
+    expect(r.problem).toMatch(/link/i);
+    expect(r.saved).toMatchObject({ showMassing: true, sun: null });
+  });
+});
+
+it('only plot placements and building type changes warrant a new history entry', () => {
+  const base = { ...restoreHash('#' + GOOD).saved, plotPlacement: 1 } as unknown as AppState;
+  const moved = base.plot!.map(([x, y]) => [x + .001, y] as [number, number]);
+  expect(historyChange({ ...base, plot: moved }, base)).toBe('replace');
+  expect(historyChange({ ...base, plot: moved, plotPlacement: 2 }, base)).toBe('push');
+  expect(historyChange({ ...base, plot: null, plotPlacement: 2 }, base)).toBe('push');
+  expect(historyChange({ ...base, buildingType: 'office' }, base)).toBe('push');
+  for (const change of [
+    { widthOverrides: { road: 12 } }, { frontageOverride: { 0: null } },
+    { farBonusPct: 10 }, { disabledRules: ['R13'] }, { unitMix: [{ label: 'Studio', sizeM2: 30, sharePct: 100 }] },
+    { design: 'B' as const }, { regime: 'highrise' as const }, { showMassing: false },
+  ]) expect(historyChange({ ...base, ...change }, base)).toBe('replace');
+  expect(historyChange({ ...base, coordinateDraft: 'draft', inputVersion: 3 }, base)).toBeNull();
 });
