@@ -57,7 +57,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. If the graphics context is lost after loading, the study numbers stay available and the map requires a reload even if the graphics context returns. Browser tests use system Chrome. All 593 unit tests and the production build pass (5 Dec 2026). All 96 browser tests passed on one Mac with system Chrome.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. If the graphics context is lost after loading, the study numbers stay available and the map requires a reload even if the graphics context returns. Browser tests use system Chrome. All 612 unit tests and the production build pass (5 Dec 2026). All 101 browser tests passed on one Mac with system Chrome.
 
 ## Sources and implementation
 
@@ -84,15 +84,15 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 ## Performance
 
-Latest live production measurements, 5 Dec 2026, 13:10–13:12 IST, commit f0a2cf5. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
+Latest live production measurements, 5 Dec 2026, 20:38–20:41 IST, commit 31ee855. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
 
 | Run | GPU | First map (ms) | First envelope (ms) | Orbit p95 (ms) | Huge plot: longest observed long task (ms) | Huge plot frames (~1.8 s) |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | Apple M4 Max | 1,289 | 418 | 16.8 | 53 | 70 |
-| 2 | Apple M4 Max | 1,849 | 438 | 16.7 | 56 | 67 |
-| 3 | Apple M4 Max | 1,320 | 402 | 16.7 | none recorded | 69 |
-| 1 | SwiftShader | 2,285 | 648 | 33.4 | 55 | 53 |
-| 2 | SwiftShader | 2,234 | 601 | 33.4 | 50 | 56 |
-| 3 | SwiftShader | 3,250 | 627 | 33.4 | 50 | 51 |
+| 1 | Apple M4 Max | 1,760 | 331 | 16.7 | 0 | 70 |
+| 2 | Apple M4 Max | 1,195 | 334 | 16.7 | 0 | 71 |
+| 3 | Apple M4 Max | 1,160 | 339 | 16.7 | 0 | 71 |
+| 1 | SwiftShader | 2,078 | 483 | 33.4 | 0 | 55 |
+| 2 | SwiftShader | 2,605 | 486 | 33.4 | 50 | 51 |
+| 3 | SwiftShader | 2,310 | 475 | 50 | 50 | 51 |
 
-SwiftShader orbit averaged 35.7, 36.3 and 33.8 fps respectively; real GPU hit the 60 Hz display cap. Software-rendered orbit timing varies between sessions: an [earlier run](docs/perf-live-swiftshader-repeat.json) of an older build also gave p95 33.4–33.5 ms, and another gave about 50 ms. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a longest task of 50–56 ms in five of six runs, all below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
+SwiftShader orbit averaged 34.0, 30.4 and 30.3 fps respectively; real GPU hit the 60 Hz display cap. Software-rendered orbit timing varies between sessions: an [earlier run](docs/perf-live-swiftshader-repeat.json) of an older build also gave p95 33.4–33.5 ms, and another gave about 50 ms. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a longest task of at most 50 ms, all below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
