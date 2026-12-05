@@ -12,6 +12,7 @@ export interface DetailSolid {
   height: number;
   use: FloorUse;
   finish: Finish;
+  tone?: number;
 }
 export interface DetailLine {
   path: XYZ[];
@@ -73,7 +74,15 @@ function clearOfRing(p: XY, ring: Ring, radius: number): boolean {
 const TREE_RADIUS = 1.8;
 const TREE_CLEARANCE = 2.1;
 
-function planting(ground: Ring[][]): XY[] {
+// Stable seeded variation, independent of the number of candidates rejected by the mask.
+function variation(x: number, y: number, channel: number): number {
+  let n = Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(channel + 1, 83492791);
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+interface Tree { center: XY; radius: number; height: number; tone: number; angle: number }
+function planting(ground: Ring[][]): Tree[] {
   if (!ground.length) return [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [outer] of ground) for (const [x, y] of outer) {
@@ -82,13 +91,16 @@ function planting(ground: Ring[][]): XY[] {
   }
   // Stable grid, bounded even for very long/narrow or extremely large plots.
   const step = Math.max(6.5, (x1 - x0) / 20, (y1 - y0) / 20);
-  const trees: XY[] = [];
-  for (let y = y0 + step / 2; y < y1; y += step) {
-    for (let x = x0 + step / 2; x < x1; x += step) {
-      const p: XY = [x, y];
-      if (ground.some(poly => inside(p, poly[0]) && !poly.slice(1).some(r => inside(p, r))
-        && poly.every(r => clearOfRing(p, r, TREE_CLEARANCE)))) {
-        trees.push(p);
+  const trees: Tree[] = [];
+  const clear = (p: XY) => ground.some(poly => inside(p, poly[0]) && !poly.slice(1).some(r => inside(p, r))
+    && poly.every(r => clearOfRing(p, r, TREE_CLEARANCE)));
+  for (let j = 0, y = y0 + step / 2; y < y1; y += step, j++) {
+    for (let i = 0, x = x0 + step / 2; x < x1; x += step, i++) {
+      const p: XY = [x + (variation(i,j,0)-.5)*1.6, y + (variation(i,j,1)-.5)*1.6];
+      const center: XY = clear(p) ? p : [x,y];
+      if (clear(center)) {
+        trees.push({ center, radius: TREE_RADIUS * (.76 + .24*variation(i,j,2)),
+          height: 3.3 + .9*variation(i,j,3), tone: .12 + .68*variation(i,j,4), angle: variation(i,j,5)*Math.PI });
         if (trees.length === DETAIL_LIMITS.trees) return trees;
       }
     }
@@ -213,13 +225,19 @@ export function buildSchemeDetail(design: Design, plot: Ring, origin: LngLat, ro
   }
   if (!degraded) {
     out.ground = openGround(plot, design, origin, roads, mappedRoads, mappedWaterways);
-    out.trees = planting(out.ground);
-    for (const [x, y] of out.trees) {
-      const round = (r: number): Ring => Array.from({ length: 8 }, (_, i) => [x + r*Math.cos(i*Math.PI/4), y + r*Math.sin(i*Math.PI/4)]);
-      out.solids.push({ polygon: lift([round(.16)], .025), height: 2.0, use: 'lobby', finish: 'trunk' });
-      out.solids.push({ polygon: lift([round(TREE_RADIUS*.78)], 1.6), height: .65, use: 'amenity', finish: 'canopy' });
-      out.solids.push({ polygon: lift([round(TREE_RADIUS)], 2.25), height: 1.3, use: 'amenity', finish: 'canopy' });
-      out.solids.push({ polygon: lift([round(TREE_RADIUS*.65)], 3.55), height: .65, use: 'amenity', finish: 'canopy' });
+    const trees = planting(out.ground);
+    out.trees = trees.map(t => t.center);
+    for (const {center: [x,y], radius, height, tone, angle} of trees) {
+      const round = (r: number): Ring => Array.from({ length: 16 }, (_, i) => [
+        x + r*Math.cos(angle+i*Math.PI/8), y + r*Math.sin(angle+i*Math.PI/8),
+      ]);
+      out.solids.push({ polygon: lift([round(.13)], .025), height: height*.45, use: 'lobby', finish: 'trunk' });
+      // Rounded, tapered crown silhouette; every slice stays inside the original clearance disk.
+      const crown = [[.37,.48,.58], [.48,.59,.88], [.59,.73,1], [.73,.85,.88], [.85,.95,.60], [.95,1,.28]];
+      for (const [from,to,r] of crown) out.solids.push({
+        polygon: lift([round(radius*r)], height*from), height: height*(to-from),
+        use: 'amenity', finish: 'canopy', tone: Math.min(1, tone + (from-.6)*.25),
+      });
     }
   }
   return out;

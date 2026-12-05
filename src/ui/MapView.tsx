@@ -57,7 +57,9 @@ export const mapCtl = {
 
 const PLOT_COLOUR = '#d0156b';
 // The responsive layout can remount the map. Keep a user-controlled view for
-// the same plot, but never carry it over to a newly placed plot.
+// the same plot, but never carry it over to a newly placed plot. Automatic
+// frames keep their orientation, while their zoom is recalculated for the new canvas.
+let autoView: { plot: LngLat[]; top: boolean; bearing: number } | null = null;
 let manualView: { plot: LngLat[]; camera: { center: LngLat; zoom: number; pitch: number; bearing: number; roll: number } } | null = null;
 
 /** Current drawing mode, for the toolbar and the first-screen call to action. */
@@ -176,16 +178,21 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
     let qualityFrame = 0;
     let plotFit = false;
     let ownedPlot: LngLat[] | null = null;
+    let automaticFit = false;
     let frameRequest = 0;
     let framedResult = false;
     let lastFitWidth = 0;
     let lastFitHeight = 0;
     let animateFit = false;
     let fitTop = false;
+    let fitBearing = map.getBearing();
+    let lastFitVolumeHeight = 0;
+    let turningTo: { pitch: number; bearing: number } | null = null;
     const cameraPose = () => [map.getCenter().lng, map.getCenter().lat, map.getZoom(), map.getPitch(), map.getBearing(), map.getRoll()].join(',');
     let lastPose = cameraPose();
     const releaseFit = () => {
       ownedPlot = null;
+      automaticFit = false;
       if (frameRequest) cancelAnimationFrame(frameRequest);
       frameRequest = 0;
       animateFit = false;
@@ -219,18 +226,19 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
     };
     map.on('movestart', (e) => {
       plotFit = (e as typeof e & { plotFit?: boolean }).plotFit === true;
-      if (!plotFit && e.originalEvent) releaseFit();
+      if (!plotFit && e.originalEvent) { turningTo = null; releaseFit(); }
       resetQuality();
       perfMark('map-move-start', { plotFit });
     });
     map.on('move', e => {
-      if (e.originalEvent) releaseFit();
+      if (e.originalEvent) { turningTo = null; releaseFit(); }
     });
     map.on('moveend', () => {
       // A resize emits movement events too, but does not change the camera pose.
       const pose = cameraPose();
       if (!plotFit && lastPose !== pose) releaseFit();
       lastPose = pose;
+      if (turningTo && map.getPitch() === turningTo.pitch && map.getBearing() === turningTo.bearing) turningTo = null;
       perfMark('map-move-end', { plotFit });
       if (!plotFit) detailQuality.finish();
       plotFit = false;
@@ -458,10 +466,12 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
           source: 'ctx-buildings-src',
           paint: {
             'fill-extrusion-color': effectiveDetail() ? detailedContext : plainContext,
+            'fill-extrusion-color-transition': { duration: 0 },
+            'fill-extrusion-opacity-transition': { duration: 0 },
             'fill-extrusion-height': ['get', 'h'],
             'fill-extrusion-base': ['get', 'min_h'],
             'fill-extrusion-opacity': contextOpacity(appliedQuality),
-            'fill-extrusion-vertical-gradient': true,
+            'fill-extrusion-vertical-gradient': false,
           },
         });
       }
@@ -647,42 +657,57 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
           perfEnd('fit-layout-resize', start);
         }
         const ready = s.inputVersion === s.resultVersion && !!s.result;
-        const camera = plotCamera(ownedPlot, ready && !fitTop ? envelopeHeight(s.result) : 0,
-          { width, height }, map.getBearing(), map.getVerticalFieldOfView(), window.innerWidth < 900, map.getMaxZoom(), fitTop ? 0 : undefined);
+        const volumeHeight = ready ? envelopeHeight(s.result, s.regime, s.showMassing ? s.design : undefined) : 0;
+        const camera = plotCamera(ownedPlot, volumeHeight,
+          { width, height }, fitBearing, map.getVerticalFieldOfView(), window.innerWidth < 900, map.getMaxZoom(), fitTop ? 0 : undefined,
+          useSun.getState().on ? 314 : 0); // 288 px panel + right margin + breathing room
         if (!camera) return;
         lastFitWidth = width;
         lastFitHeight = height;
         framedResult ||= ready;
+        lastFitVolumeHeight = volumeHeight;
         const start = perfStart();
-        map.easeTo({ ...camera, duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 450 : 0 }, { plotFit: true });
+        map.easeTo({ ...camera, duration: animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 280 : 0 }, { plotFit: true });
         perfEnd('fit-plot', start);
       });
     };
-    const beginFit = (p: LngLat[] | null, top = false, animate = true) => {
+    const beginFit = (p: LngLat[] | null, top = false, animate = true, bearing = map.getBearing()) => {
       releaseFit();
       if (p && loaded && map.isMoving()) map.stop();
       ownedPlot = p;
+      automaticFit = !!p;
       fitTop = top;
+      fitBearing = bearing;
       framedResult = false;
       lastFitWidth = lastFitHeight = 0;
       requestFit(animate);
     };
-    let turningTo: { pitch: number; bearing: number } | null = null;
     mapCtl.fitPlot = (p, animate = true) => {
       if (p !== useApp.getState().plot) return;
-      // Framing during a view turn finishes the turn rather than freezing it halfway.
-      if (turningTo && map.isMoving()) { map.stop(); map.jumpTo(turningTo); }
+      // Framing during a view turn completes the intended orientation.
+      const target = turningTo && map.isMoving() ? turningTo : null;
+      const top = ownedPlot ? fitTop : (target?.pitch ?? map.getPitch()) === 0;
+      const bearing = ownedPlot ? fitBearing : target?.bearing ?? map.getBearing();
       turningTo = null;
-      beginFit(p, map.getPitch() === 0, animate);
+      beginFit(p, top, animate, bearing);
+      automaticFit = false;
     };
     mapCtl.setView = (view) => {
+      const autoPlot = ownedPlot;
+      const target = { pitch: view === 'top' ? 0 : START.pitch, bearing: view === 'top' ? 0 : START.bearing };
+      if (autoPlot) {
+        beginFit(autoPlot, view === 'top', true, target.bearing);
+        automaticFit = false;
+        turningTo = null;
+        return;
+      }
       releaseFit();
       map.stop();
-      turningTo = { pitch: view === 'top' ? 0 : START.pitch, bearing: view === 'top' ? 0 : START.bearing };
+      turningTo = target;
       map.easeTo({
-        ...turningTo,
+        ...target,
         roll: 0,
-        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450,
+        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280,
       });
     };
 
@@ -719,7 +744,7 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
 
     const layout = new ResizeObserver(() => {
       const c = map.getContainer();
-      if (ownedPlot && (c.clientWidth !== lastFitWidth || c.clientHeight !== lastFitHeight)) requestFit();
+      if (automaticFit && ownedPlot && (c.clientWidth !== lastFitWidth || c.clientHeight !== lastFitHeight)) requestFit();
     });
     layout.observe(el.current);
 
@@ -752,7 +777,10 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
       void ensureOverlay();
     });
 
-    if (!restoredView) beginFit(initialPlot);
+    if (!restoredView) {
+      const saved = autoView?.plot === initialPlot ? autoView : null;
+      beginFit(initialPlot, saved?.top ?? false, true, saved?.bearing ?? map.getBearing());
+    }
     const unsub = useApp.subscribe((s, prev) => {
       if (s.data !== prev.data) addDataLayers();
       if (s.site !== prev.site) updateFilters();
@@ -762,24 +790,43 @@ export function MapView({ showMassing, detailChoice, onDetailChange }: { showMas
         if (cornerEdit) releaseFit();
         else beginFit(s.plot);
         pushPlotToDraw(s.plot);
+      } else if (s.inputVersion !== prev.inputVersion && s.data === prev.data) {
+        // A rule/assumption edit takes precedence over any pending automatic frame.
+        releaseFit();
+        if (plotFit) map.stop();
+      } else if (ownedPlot) {
+        const selection = s.result === prev.result && (s.regime !== prev.regime || s.design !== prev.design || s.showMassing !== prev.showMassing);
+        if (selection) automaticFit = false;
+        if ((selection || (automaticFit && !framedResult)) && s.result && s.resultVersion === s.inputVersion) {
+          const height = envelopeHeight(s.result, s.regime, s.showMassing ? s.design : undefined);
+          if (!framedResult || Math.abs(height - lastFitVolumeHeight) > .1) requestFit(true);
+        }
       }
-      if (ownedPlot && !framedResult && s.result && s.resultVersion === s.inputVersion) requestFit(true);
       if (s.plot !== prev.plot || s.result !== prev.result || s.hoverSide !== prev.hoverSide) updateFrontage();
       if (s.data !== prev.data || s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule || s.mapQuality !== prev.mapQuality) refresh();
     });
 
     // Sun study: redraw when its shadows arrive or it is switched off.
     const unsubSun = subscribeShadows(refresh);
-    const unsubSunOn = useSun.subscribe((s, p) => { if (s.on !== p.on) refresh(); });
+    const unsubSunOn = useSun.subscribe((s, p) => {
+      if (s.on !== p.on) {
+        refresh();
+        if (automaticFit && ownedPlot && window.innerWidth >= 900) requestFit(true);
+      }
+    });
 
     return () => {
       disposed = true;
       const plot = useApp.getState().plot;
-      if (loaded && plot && !ownedPlot) manualView = { plot, camera: {
-        center: [map.getCenter().lng, map.getCenter().lat], zoom: map.getZoom(), pitch: map.getPitch(),
-        bearing: map.getBearing(), roll: map.getRoll(),
-      } };
-      else manualView = null;
+      // A mount that is torn down before load must not erase the saved view.
+      if (loaded) {
+        const target = turningTo && map.isMoving() ? turningTo : null;
+        manualView = plot && !automaticFit ? { plot, camera: {
+          center: [map.getCenter().lng, map.getCenter().lat], zoom: map.getZoom(),
+          pitch: target?.pitch ?? map.getPitch(), bearing: target?.bearing ?? map.getBearing(), roll: map.getRoll(),
+        } } : null;
+        autoView = automaticFit && ownedPlot === plot && plot ? { plot, top: fitTop, bearing: fitBearing } : null;
+      }
       releaseFit();
       if (qualityFrame) cancelAnimationFrame(qualityFrame);
       window.removeEventListener('keydown', onEscape, true);

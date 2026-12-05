@@ -200,7 +200,7 @@ export function App() {
       <RetainedSettings />
       <Issues />
       <ResultNotice />
-      {sections[part]}
+      <div key={part} className="panel-part-enter">{sections[part]}</div>
     </>
   ) : (
     <>
@@ -222,7 +222,7 @@ export function App() {
         {!mobile && <OptionalSun showMassing={showMassing} compact={false} />}
       </div>
       {mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} detailed={detailed} setDetailed={setDetailChoice} compact />}
-      <MapCaption showMassing={showMassing} detailed={detailed} />
+      <MapCaption showMassing={showMassing} detailed={detailed} compact={mobile} />
     </div>
   );
 
@@ -234,7 +234,7 @@ export function App() {
       <TopBar plotSet={!!plot} showMassing={showMassing} />
       {mobile ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="relative flex h-[calc(50%_-_24px)] min-h-0 min-w-0 flex-none flex-col">{map}</div>
+          <div className="relative flex h-[calc(50%_-_18px)] min-h-0 min-w-0 flex-none flex-col">{map}</div>
           <div id="panel" tabIndex={-1} aria-label="Study panel" className="relative flex min-h-0 flex-1 flex-col border-t border-[var(--c-line-strong)] bg-[var(--c-bg)]" data-testid="panel">
             <div id="sun-mobile-details" className="absolute inset-0 z-30 overflow-y-auto bg-[var(--c-surface)] empty:hidden" />
             {plot && <div className="flex-none"><StudySummary onOpen={openScheme} />{tabs}</div>}
@@ -359,10 +359,16 @@ function MapTools({ showMassing, setShowMassing, detailed, setDetailed, compact 
             ? 'Zone ย.10 is outlined with a dashed line.'
             : 'Loading buildings, roads and zones…';
   if (unavailable && !plot) return null;
+  const detailToggle = (
+    <label className="scheme-checkbox flex items-center gap-1.5 px-1.5 text-[13px] text-[var(--c-ink-2)] whitespace-nowrap">
+      <input data-testid="detailed-look" aria-describedby={plot ? "map-illustrative-note" : undefined} type="checkbox" checked={detailed} onChange={e => setDetailed(e.target.checked)} className="h-4 w-4 accent-[var(--c-accent)]" />
+      Detailed look
+    </label>
+  );
   return (
     <>
       {/* On phones the tools sit at the bottom of the map, clear of the scheme label and the zoom controls. */}
-      <div data-testid="map-tools" className={compact ? "mobile-map-tools flex flex-none items-center gap-2 overflow-x-auto border-t border-[var(--c-line)] bg-[var(--c-surface)] px-2 py-0.5" : "pointer-events-none absolute inset-3 flex flex-wrap content-start items-start justify-between gap-2"}>
+      <div data-testid="map-tools" role={compact ? "region" : undefined} aria-label={compact ? "Map tools, scroll horizontally for more" : undefined} tabIndex={compact ? 0 : undefined} className={compact ? "mobile-map-tools flex flex-none items-center gap-2 overflow-x-auto border-t border-[var(--c-line)] bg-[var(--c-surface)] px-2 py-0.5" : "pointer-events-none absolute inset-3 flex flex-wrap content-start items-start justify-between gap-2"}>
         <div className={`pointer-events-auto flex items-center gap-1.5 ${compact ? 'flex-none' : 'flex-wrap rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`} role="group" aria-label="Plot drawing">
           <button className="btn" aria-pressed={mode === 'draw'} onClick={() => (mode === 'draw' ? mapCtl.cancelDraw() : mapCtl.startDraw())} disabled={!data?.roads || !data?.zones || !ready}>
             {mode === 'draw' ? 'Cancel' : plot ? 'Redraw' : 'Draw plot'}
@@ -379,15 +385,13 @@ function MapTools({ showMassing, setShowMassing, detailed, setDetailed, compact 
             </button>
           )}
         </div>
+        {compact && detailToggle}
         {compact && <OptionalSun showMassing={showMassing} compact />}
         <div className={`pointer-events-auto flex flex-none items-center gap-1.5 ${compact ? '' : 'absolute bottom-[104px] left-0 rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`} role="group" aria-label="Map view">
           <button className="btn" disabled={!ready || !plot} onClick={() => plot && mapCtl.fitPlot(plot)}>Frame plot</button>
           <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('top')}>Top view</button>
           <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('3d')}>3D view</button>
-          <label className="scheme-checkbox flex items-center gap-1.5 px-1.5 text-[13px] text-[var(--c-ink-2)] whitespace-nowrap">
-            <input data-testid="detailed-look" aria-describedby={plot ? "map-illustrative-note" : undefined} type="checkbox" checked={detailed} onChange={e => setDetailed(e.target.checked)} className="h-4 w-4 accent-[var(--c-accent)]" />
-            Detailed look
-          </label>
+          {!compact && detailToggle}
         </div>
         {plot && (
           <div className={`pointer-events-auto flex items-center gap-2 ${compact ? 'flex-none' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`}>
@@ -454,17 +458,25 @@ function ResultNotice() {
   </div>;
 }
 
-function MapCaption({ showMassing, detailed }: { showMassing: boolean; detailed: boolean }) {
+function MapCaption({ showMassing, detailed, compact }: { showMassing: boolean; detailed: boolean; compact: boolean }) {
   const design = useApp(s => s.result?.designs.find(d => d.id === s.design));
   const hasPlot = useApp(s => !!s.plot);
   const regime = useApp(s => s.regime);
   const quality = useApp(s => s.mapQuality);
   const schemeVisible = showMassing && design && selectableConcept(design) && schemeEnvelope(design) === regime;
+  const legendTrack = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (legendTrack.current) legendTrack.current.scrollLeft = 0;
+  }, [design?.id, regime, showMassing]);
+  const note = hasPlot && <span id="map-illustrative-note" data-testid="map-illustrative-note">{detailed ? (schemeVisible ? ILLUSTRATIVE_NOTE : 'Detailed map') : (schemeVisible ? 'Plain massing' : 'Plain map')}</span>;
   return <div className="map-caption flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
-    {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) === regime ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
+    {hasPlot && schemeVisible ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m ({compact ? 'R19' : '23 m line, R19'}) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({compact ? heightPlaneCaption(design, 'map').replace('height plane, ', '') : heightPlaneCaption(design, 'map')})</div> : null}
     {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) !== regime && <div data-testid="scheme-envelope-notice">Scheme {design.id} is hidden while comparing the other volume. Select its {schemeEnvelope(design) === 'lowrise' ? 'low-rise' : 'high-rise / extra-large'} envelope to see it.</div>}
-    <div id="map-legend" className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Use colours: scheme</span><span id="map-illustrative-note" data-testid="map-illustrative-note">{detailed ? (schemeVisible ? ILLUSTRATIVE_NOTE : 'Detailed map') : (schemeVisible ? 'Plain massing' : 'Plain map')}</span></>}
-      {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
+    {compact && note}
+    <div ref={legendTrack} className="map-caption-track" tabIndex={compact ? 0 : undefined} role={compact ? "region" : undefined} aria-label={compact ? "Map legend, scroll horizontally" : undefined}>
+      <div id="map-legend" className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Use colours: scheme</span>{!compact && note}</>}
+        {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
+    </div>
   </div>;
 }
 
@@ -472,7 +484,7 @@ function OptionalSun({ compact, showMassing }: { compact: boolean; showMassing: 
   const [loaded, setLoaded] = useState(false);
   const on = useSun(s => s.on);
   const ok = useApp(s => !!s.result?.ok);
-  const placement = compact ? 'flex-none' : 'absolute right-3 top-[62px]';
+  const placement = compact ? 'flex-none' : 'map-sun-placement absolute right-3';
   if (!ok) return null;
   if (!loaded && !on) return <div className={placement}><button className="btn" data-testid="sun-toggle" aria-expanded={false} onClick={() => { setLoaded(true); useSun.getState().setOn(true); }}>Sun and shadow</button></div>;
   return <LoadBoundary fallback={<p role="status" className={`${placement} max-w-xs bg-[var(--c-surface)] p-2 text-sm`}>Sun study could not load. Reload the page to retry.</p>}><Suspense fallback={<div role="status" className={placement}>Loading sun study…</div>}><SunControl compact={compact} showMassing={showMassing} /></Suspense></LoadBoundary>;

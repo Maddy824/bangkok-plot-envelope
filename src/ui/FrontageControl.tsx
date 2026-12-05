@@ -78,7 +78,7 @@ export default function FrontageControl() {
         const unsupported = current && id != null && !auto[side.index]?.frontageSpans?.some(span => span.roadId === id);
         const conflict = current && frontageConflict(auto[side.index],id);
         const label = `Side ${side.index+1} · ${side.lengthM.toFixed(1)} m · ${side.direction}`;
-        return <div key={side.index} data-testid={`frontage-side-${side.index}`} className="grid min-w-0 items-center gap-x-2 gap-y-1 py-1.5 focus-within:bg-[var(--c-ground)] hover:bg-[var(--c-ground)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]"
+        return <div key={side.index} data-testid={`frontage-side-${side.index}`} className="grid min-w-0 items-center gap-x-2 gap-y-1 py-1.5 focus-within:bg-[var(--c-ground)] hover:bg-[var(--c-ground)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:py-0.5"
           onMouseEnter={()=>{setHovered(side.index);setPointerLast(true);}} onMouseLeave={()=>setHovered(null)} onFocus={()=>{setFocused(side.index);setPointerLast(false);}} onBlur={()=>setFocused(null)}>
           <label htmlFor={`frontage-${side.index}`} className="text-[12px] font-medium">{label}</label>
           <select id={`frontage-${side.index}`} aria-label={label} aria-invalid={unsupported || undefined} aria-describedby={unsupported || conflict ? `frontage-problem-${side.index}` : undefined} disabled={!current} className="min-w-0 w-full rounded-md border border-[var(--c-line-strong)] bg-[var(--c-surface)] px-1.5 py-1 text-[12px]"

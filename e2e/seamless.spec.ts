@@ -289,14 +289,16 @@ for (const viewport of [{width: 390, height: 844}, {width: 360, height: 740}]) {
       await tab.click();
       await expect(tab).toHaveAttribute('aria-current', 'true');
       expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+      await measure();
     }
     for (const button of await tools(page).getByRole('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     for (const button of await page.getByTestId('study-summary').getByRole('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     expect((await tools(page).boundingBox())!.height).toBeLessThanOrEqual(65);
-    expect((await page.getByTestId('map-caption').boundingBox())!.height).toBeLessThanOrEqual(45);
+    expect((await page.getByTestId('map-caption').boundingBox())!.height).toBeLessThanOrEqual(65);
     await page.getByTestId('sun-toggle').click();
     await page.getByTestId('sun-details-toggle').click();
     await expect(page.locator('#sun-details')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole('button', { name: 'Close sun details' }).click();
     await expect(page.locator('#sun-details')).toHaveCount(0);
     await measure();

@@ -8,6 +8,7 @@ import { deriveSite, buildInput, roadRows } from '../data/derive';
 import { nearWaterways } from '../data/site';
 import { distToRing } from '../engine/polygon';
 import { buildLayers } from './layers';
+import { envelopeHeight } from './plotFraming';
 import { EXAMPLE_PLOT } from './format';
 import { buildSchemeDetail, DETAIL_LIMITS, type DetailLine, type DetailSolid } from './schemeDetail';
 import * as schemeDetail from './schemeDetail';
@@ -117,6 +118,38 @@ describe('illustrative scheme geometry', () => {
     expect(build([floor(0,'lobby',[[rect(0,0,35,36)]])],land).trees).toEqual([]);
   });
 
+  it('varies the rounded crowns and centres deterministically within the original clearance disks', () => {
+    const land = rect(0,0,60,60);
+    const d = build([floor(0,'lobby',[[rect(22,22,16,16)]])],land);
+    expect(d.trees.length).toBeGreaterThan(3);
+    const crowns = d.solids.filter(s => s.finish === 'canopy');
+    // Six bounded sections of every crown, each circular ring sharing its tree centre.
+    expect(crowns).toHaveLength(d.trees.length*6);
+    const sizes: number[] = [], heights: number[] = [], tones: number[] = [];
+    d.trees.forEach(([x,y], i) => {
+      const slices = crowns.slice(i*6,(i+1)*6);
+      const all = slices.flatMap(s => s.polygon[0]);
+      const radius = Math.max(...all.map(([a,b]) => Math.hypot(a-x,b-y)));
+      sizes.push(radius);
+      heights.push(slices.at(-1)!.polygon[0][0][2]+slices.at(-1)!.height);
+      tones.push(slices[2].tone!);
+      expect(radius).toBeLessThanOrEqual(1.8+1e-9);
+      expect(heights.at(-1)).toBeLessThanOrEqual(4.2+1e-9);
+      expect(slices.every(s => s.polygon[0].length === 16)).toBe(true);
+      for (const p of d.trees.slice(i+1)) expect(Math.hypot(p[0]-x,p[1]-y)).toBeGreaterThan(3.6);
+      for (const [a,b] of all) {
+        expect(a).toBeGreaterThan(0); expect(a).toBeLessThan(60);
+        expect(b).toBeGreaterThan(0); expect(b).toBeLessThan(60);
+        expect(a < 22 || a > 38 || b < 22 || b > 38).toBe(true);
+      }
+    });
+    expect(new Set(sizes.map(r => r.toFixed(2))).size).toBeGreaterThan(3);
+    expect(new Set(heights.map(h => h.toFixed(2))).size).toBeGreaterThan(3);
+    expect(new Set(tones.map(t => t.toFixed(2))).size).toBeGreaterThan(3);
+    expect(d.trees.some(([x,y]) => Math.abs((x-3.25)/6.5-Math.round((x-3.25)/6.5)) > .01 &&
+      Math.abs((y-3.25)/6.5-Math.round((y-3.25)/6.5)) > .01)).toBe(true);
+  });
+
   it('bounds fine geometry for tall, huge and heavily segmented schemes', () => {
     const tall = build(Array.from({length:70},(_,i)=>floor(i,'residential')));
     expect(tall.degraded).toBe(true);
@@ -194,6 +227,42 @@ describe('detailed rendering of computed schemes', () => {
       expect(buildLayers({ ...state, detailed:true }).map(l => l.id)).toContain('scheme-detail-solids');
       expect(spy).toHaveBeenCalledOnce();
     } finally { spy.mockRestore(); }
+  });
+
+  it('fits the selected actual volume instead of the taller hidden comparison', () => {
+    expect(envelopeHeight(result,'lowrise','A')).toBeCloseTo(24, 3);
+    expect(envelopeHeight(result,'highrise','A')).toBeGreaterThan(100);
+    expect(envelopeHeight(result,'lowrise')).toBeLessThan(24);
+    expect(envelopeHeight(null,'lowrise')).toBe(0);
+  });
+
+  it('keeps quiet gold detail and strong rule highlights, reusing scheme geometry', () => {
+    const state = { result, regime:'lowrise' as const, design:'A' as const, hoverRule:null, showMassing:true, detailed:true, roads:input.roads, mappedRoads:data.roads, mappedWaterways:data.waterways, onHoverRule:() => {} };
+    const face = result.envelopes!.lowrise.faces.find(f => f.ruleId)!;
+    const quiet = buildLayers(state);
+    const plain = buildLayers({...state, detailed:false});
+    const hover = buildLayers({...state, hoverRule:face.ruleId});
+    const layerData = (ls: ReturnType<typeof buildLayers>, id: string) => ls.find(l=>l.id===id)!.props.data;
+    const colour = (ls: ReturnType<typeof buildLayers>, id: string, accessor: string) => {
+      const get = (ls.find(l => l.id===id)!.props as unknown as Record<string, unknown>)[accessor] as (f: typeof face) => number[];
+      return get(face);
+    };
+    expect(colour(quiet,'envelope-faces','getFillColor')[3]).toBeLessThan(colour(plain,'envelope-faces','getFillColor')[3]);
+    expect(colour(quiet,'envelope-edges','getColor')[3]).toBeLessThan(colour(plain,'envelope-edges','getColor')[3]);
+    const background = [238, 241, 240];
+    const edge = colour(quiet, 'envelope-edges', 'getColor');
+    const composed = background.map((v, i) => v + (edge[i] - v) * edge[3] / 255);
+    const luminance = (rgb: number[]) => rgb.map(v => v / 255)
+      .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    expect((luminance(background) + .05) / (luminance(composed) + .05)).toBeGreaterThanOrEqual(3);
+    const width = quiet.find(l => l.id === 'envelope-edges')!.props as unknown as { getWidth: (f: typeof face) => number };
+    expect(width.getWidth(face)).toBeGreaterThanOrEqual(1);
+    expect(colour(hover,'envelope-faces','getFillColor')[3]).toBeGreaterThanOrEqual(100);
+    expect(colour(hover,'envelope-edges','getColor')).toEqual([178,16,92,255]);
+    expect(layerData(hover,'scheme-detail-solids')).toBe(layerData(quiet,'scheme-detail-solids'));
+    expect(layerData(buildLayers(state),'scheme-detail-solids')).toBe(layerData(quiet,'scheme-detail-solids'));
+    expect(layerData(buildLayers({...state,detailed:false}),'massing')).toBe(layerData(plain,'massing'));
   });
 
   it('keeps roof edges below the displayed cap without altering the reported scheme', () => {

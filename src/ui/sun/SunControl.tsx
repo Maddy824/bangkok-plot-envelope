@@ -112,7 +112,7 @@ export function SunControl({ showMassing, compact }: { showMassing: boolean; com
     return () => cancelAnimationFrame(f);
   }, [on, compact]);
   if (!plot) return null;
-  const place = compact ? 'relative flex-none' : 'absolute right-3 top-[62px]';
+  const place = compact ? 'relative flex-none' : 'map-sun-placement absolute right-3';
   if (!on)
     return (
       <div className={`pointer-events-none ${place} flex justify-end`}>
@@ -161,7 +161,7 @@ function SunPanel({ compact, place }: { compact?: boolean; place: string }) {
     <section
       aria-label="Sun and shadow study"
       data-testid="sun-panel"
-      className={`pointer-events-auto ${compact ? 'flex flex-none items-center gap-2' : `${place} z-10 w-[288px] max-h-[calc(100%-120px)] overflow-y-auto rounded-lg border border-[var(--c-line-strong)] shadow-[0_2px_10px_rgba(20,32,41,.16)]`} bg-[var(--c-surface)] text-[13px]`}
+      className={`pointer-events-auto ${compact ? 'flex flex-none items-center gap-2' : `${place} z-10 w-[288px] max-h-[calc(100%_-_var(--map-sun-top)_-_174px)] overflow-y-auto rounded-lg border border-[var(--c-line-strong)] shadow-[0_2px_10px_rgba(20,32,41,.16)]`} bg-[var(--c-surface)] text-[13px]`}
     >
       {compact && <div className="flex w-[320px] max-w-[calc(100vw-16px)] flex-none items-center gap-2">
         <button className="btn !px-2" aria-label="Sun and shadow details" aria-expanded={details} aria-controls="sun-mobile-details" data-testid="sun-details-toggle" onClick={() => setDetails(!details)}><SunGlyph /> Sun {details ? '▾' : '▴'}</button>

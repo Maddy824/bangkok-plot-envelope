@@ -662,21 +662,23 @@ export function RulesSection() {
                     data-testid="rule-row"
                     onMouseEnter={() => setHoverRule(r.id)}
                     onMouseLeave={() => setHoverRule(null)}
-                    className={`grid grid-cols-[22px_1fr] gap-x-2 py-2.5 pl-1 ${!r.applies ? 'text-[var(--c-muted)]' : ''}`}
+                    className={`grid grid-cols-[40px_1fr] gap-x-2 py-2.5 pl-1 ${!r.applies ? 'text-[var(--c-muted)]' : ''}`}
                     style={hoverRule === r.id ? { background: 'var(--c-volume-soft)' } : undefined}
                   >
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      data-testid={`rule-toggle-${r.id}`}
-                      aria-label={`Apply ${r.title}`}
-                      checked={!disabled.includes(r.id)}
-                      disabled={r.id === 'R30' || r.id === 'R28'}
-                      onChange={() => toggleRule(r.id)}
-                      onFocus={() => setHoverRule(r.id)}
-                      onBlur={() => setHoverRule(null)}
-                      className="mt-[3px] h-4 w-4 accent-[var(--c-accent)]"
-                    />
+                    <label className="rule-switch flex h-10 w-10 cursor-pointer items-center justify-center rounded-md">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        data-testid={`rule-toggle-${r.id}`}
+                        aria-label={`Apply ${r.title}`}
+                        checked={!disabled.includes(r.id)}
+                        disabled={r.id === 'R30' || r.id === 'R28'}
+                        onChange={() => toggleRule(r.id)}
+                        onFocus={() => setHoverRule(r.id)}
+                        onBlur={() => setHoverRule(null)}
+                        className="h-4 w-4 accent-[var(--c-accent)]"
+                      />
+                    </label>
                     <div className="min-w-0">
                       <div className="flex items-baseline justify-between gap-3">
                         <span className={`text-[13.5px] font-medium ${disabled.includes(r.id) ? 'line-through decoration-[var(--c-muted)]' : ''}`}>{r.title}</span>

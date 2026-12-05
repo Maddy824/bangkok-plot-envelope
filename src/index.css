@@ -61,6 +61,8 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-variant-numeric: tabular-nums;
 }
 
 .num {
@@ -71,14 +73,17 @@ body {
   letter-spacing: -0.005em;
 }
 
-:focus-visible {
+:focus-visible:not(.maplibregl-ctrl-attrib-button) {
   outline: 2px solid var(--c-accent);
   outline-offset: 2px;
   border-radius: 3px;
 }
 
-button {
+button:not(.maplibregl-ctrl-attrib-button) {
   cursor: pointer;
+  min-height: 40px;
+  min-width: 40px;
+  transition: background-color 140ms, border-color 140ms, color 140ms, box-shadow 140ms, transform 80ms;
 }
 button:disabled {
   cursor: default;
@@ -89,7 +94,8 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
+  height: 40px;
+  min-width: 40px;
   padding: 0 12px;
   border-radius: 6px;
   font-size: 13px;
@@ -98,7 +104,7 @@ button:disabled {
   color: var(--c-ink);
   background: var(--c-raise);
   border: 1px solid var(--c-line-strong);
-  transition: background-color 120ms, border-color 120ms, transform 80ms;
+  transition: background-color 140ms, border-color 140ms, color 140ms, box-shadow 140ms, transform 80ms;
 }
 .btn:hover:not(:disabled) {
   background: var(--c-ground);
@@ -150,7 +156,7 @@ button:disabled {
   border: 1px solid var(--c-line);
 }
 .seg button {
-  height: 28px;
+  height: 40px;
   padding: 0 12px;
   border-radius: 5px;
   font-size: 13px;
@@ -185,15 +191,6 @@ button:disabled {
 }
 .tabs button[aria-current='true'] {
   color: var(--c-ink);
-}
-.tabs button[aria-current='true']::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
-  height: 2px;
-  background: var(--c-accent);
 }
 
 /* Data tables */
@@ -257,7 +254,7 @@ input[type='range'] {
   accent-color: var(--c-accent);
 }
 
-.maplibregl-ctrl-attrib {
+.maplibregl-ctrl-attrib:not(.maplibregl-compact) {
   font-size: 10.5px;
   background: rgba(251, 252, 251, 0.88) !important;
 }
@@ -290,7 +287,43 @@ input[type='range'] {
   outline: 3px solid var(--c-accent);
   outline-offset: -3px;
 }
-summary:focus-visible { outline-offset: 3px; }
+summary:not(.maplibregl-ctrl-attrib-button):focus-visible { outline-offset: 3px; }
+summary:not(.maplibregl-ctrl-attrib-button), .scheme-checkbox, select, input:not([type='checkbox']):not([type='radio']):not([type='hidden']) { min-height: 40px; }
+.rule-switch:hover { background-color: var(--c-ground); }
+.rule-switch:focus-within { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+.scheme-checkbox { border-radius: 5px; cursor: pointer; transition: background-color 140ms; }
+.scheme-checkbox:hover { background-color: var(--c-ground); }
+.scheme-checkbox:focus-within { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+button:active:not(:disabled):not(.maplibregl-ctrl-attrib-button) { transform: translateY(1px); }
+button.link { display: inline-flex; align-items: center; }
+summary.link { line-height: 40px; }
+h1, h2, h3 { text-wrap: balance; }
+.card { transition: border-color 140ms, box-shadow 140ms, background-color 140ms; }
+.maplibregl-ctrl-group button { min-height: 40px; min-width: 40px; }
+.map-sun-placement { --map-sun-top: 76px; top: var(--map-sun-top); }
+@media (min-width: 900px) and (max-width: 1190px) {
+  .map-sun-placement { --map-sun-top: 132px; }
+}
+.panel-part-enter { animation: part-enter 140ms ease-out both; }
+@keyframes part-enter {
+  from { opacity: .65; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tabs button::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  background: var(--c-accent);
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 140ms, opacity 140ms;
+}
+.tabs button[aria-current='true']::after { transform: scaleX(1); opacity: 1; }
+.seg button:hover:not(:disabled):not([aria-pressed='true']) { background: var(--c-surface); }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto !important; }
 }
@@ -328,6 +361,7 @@ summary:focus-visible { outline-offset: 3px; }
 @media (min-width: 900px) {
   .study-summary { padding: 5px 20px; font-size: 13px; }
   .summary-cap strong { font-size: 16px; }
+  button.summary-scheme { min-height: 32px; }
 }
 @media (max-width: 899px) {
   .study-summary { padding: 3px 10px; }
@@ -335,7 +369,10 @@ summary:focus-visible { outline-offset: 3px; }
   .btn, .seg button, .scheme-checkbox, .sun-numbers-button { min-height: 40px; }
   /* Shadows at the edges show that the row scrolls; they fade out at either end. */
   .mobile-map-tools {
+    /* Keep the sun study's absolutely positioned status inside this scrollport. */
+    position: relative;
     scrollbar-width: thin;
+    scrollbar-color: var(--c-line-strong) transparent;
     background:
       linear-gradient(to right, var(--c-surface) 40%, transparent) left / 40px 100% no-repeat local,
       linear-gradient(to left, var(--c-surface) 40%, transparent) right / 40px 100% no-repeat local,
@@ -348,15 +385,22 @@ summary:focus-visible { outline-offset: 3px; }
   .tabs button[aria-current='true']::after { left: 6px; right: 6px; }
   #sun-mobile-details:not(:empty) ~ * { visibility: hidden; }
   .mobile-map-tools > * { flex-shrink: 0; }
-  .map-caption > div {
-    flex-wrap: nowrap;
+  .map-caption {
+    padding: 2px 8px;
+    line-height: 14px;
+  }
+  #map-illustrative-note { display: block; }
+  .map-caption-track {
     overflow-x: auto;
     white-space: nowrap;
-    scrollbar-width: none;
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-line-strong) transparent;
   }
-  .map-caption > div > span { flex: none; }
-  /* Keep the disclosure visible without a third row; the remaining map key scrolls. */
-  #map-illustrative-note { order: -1; }
+  .map-caption-track > div { width: max-content; }
+  #map-legend { flex-wrap: nowrap; }
+  #map-legend > span { flex: none; }
+  .map-caption-track:focus-visible, .mobile-map-tools:focus-visible { outline-offset: -2px; }
+
   .summary-schemes {
     display: grid;
     grid-auto-flow: column;

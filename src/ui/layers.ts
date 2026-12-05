@@ -21,6 +21,9 @@ const EDGE: RGBA = [176, 112, 0, 225];
 const EDGE_HI: RGBA = [178, 16, 92, 255];
 const PLOT_LINE: RGBA = [208, 21, 107, 255];
 const SETBACK_LINE: RGBA = [176, 112, 0, 230];
+const DETAIL_ENVELOPE: RGBA = [236, 172, 40, 17];
+const DETAIL_EDGE: RGBA = [158, 96, 0, 200];
+const DETAIL_SETBACK: RGBA = [176, 112, 0, 145];
 
 const GROUND_Z = 0.04;
 const FLOOR_GAP = 0.3;
@@ -117,6 +120,52 @@ export function studyLighting(sun: StudyLight | null): LightingEffect {
   } : { ambient });
 }
 
+const floorCache = new WeakMap<Design, FloorDatum[]>();
+function floorsFor(design: Design): FloorDatum[] {
+  let floors = floorCache.get(design);
+  if (!floors) {
+    floors = design.floors.flatMap(f => f.polygons.map(poly => ({
+      polygon: poly.map(ring => ring.map(([x,y]) => [x,y,f.zBottom + (f.index === 0 ? .02 : 0)] as [number,number,number])),
+      height: Math.max(.1, f.zTop - f.zBottom - FLOOR_GAP), use: f.use,
+    })));
+    floorCache.set(design, floors);
+  }
+  return floors;
+}
+
+type Position = [number, number, number];
+const plotCache = new WeakMap<Ring, { data: Ring[]; path: Position[] }>();
+const groundCache = new WeakMap<Ring[], number[][][]>();
+const envelopeCache = new WeakMap<Envelope, {
+  setbacks: Ring[];
+  setbackPaths: Map<Ring, Position[]>;
+  edges: Map<Face, Position[]>;
+  outlines: Map<string | null, Face[]>;
+}>();
+function envelopeGeometry(env: Envelope) {
+  let geometry = envelopeCache.get(env);
+  if (!geometry) {
+    const setbacks = env.tiers.flatMap(t => t.polygons.flatMap(poly => poly));
+    geometry = {
+      setbacks,
+      setbackPaths: new Map(setbacks.map(r => [r, closed(r, GROUND_Z + .01)])),
+      edges: new Map(env.faces.map(f => [f, [...f.points, f.points[0]]])),
+      outlines: new Map(),
+    };
+    envelopeCache.set(env, geometry);
+  }
+  return geometry;
+}
+function outlinesFor(env: Envelope, hi: string | null) {
+  const { outlines } = envelopeGeometry(env);
+  let faces = outlines.get(hi);
+  if (!faces) {
+    faces = env.faces.filter(f => f.kind === 'wall' || (hi !== null && f.ruleId === hi));
+    outlines.set(hi, faces);
+  }
+  return faces;
+}
+
 export function buildLayers(s: LayerState): Layer[] {
   const r = s.result;
   if (!r) return [];
@@ -127,12 +176,18 @@ export function buildLayers(s: LayerState): Layer[] {
   const layers: Layer[] = [];
 
   if (r.plotLocal.length >= 3) {
+    let plot = plotCache.get(r.plotLocal);
+    if (!plot) {
+      plot = { data: [r.plotLocal], path: closed(r.plotLocal, GROUND_Z) };
+      plotCache.set(r.plotLocal, plot);
+    }
+    const {data, path} = plot;
     layers.push(
       new PathLayer<Ring>({
         ...common,
         id: 'plot-outline',
-        data: [r.plotLocal],
-        getPath: (ring) => closed(ring, GROUND_Z) as never,
+        data,
+        getPath: () => path,
         getColor: PLOT_LINE,
         getWidth: 2.5,
         widthUnits: 'pixels',
@@ -142,35 +197,40 @@ export function buildLayers(s: LayerState): Layer[] {
   }
 
   const env = r.envelopes ? r.envelopes[s.regime] : null;
+  const design = r.designs.find((d) => d.id === s.design);
+  const detail = env && !env.empty && s.detailed && s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime
+    ? detailFor(r, design, s.roads, s.mappedRoads, s.mappedWaterways, env) : null;
+  const quiet = !!detail?.solids.length;
   if (env && !env.empty) {
-    const setbackRings: Ring[] = [];
-    for (const t of env.tiers) for (const poly of t.polygons) for (const ring of poly) setbackRings.push(ring);
+    const geometry = envelopeGeometry(env);
     layers.push(
       new PathLayer<Ring>({
         ...common,
         id: 'setback-lines',
-        data: setbackRings,
-        getPath: (ring) => closed(ring, GROUND_Z + 0.01) as never,
-        getColor: SETBACK_LINE,
-        getWidth: 1.5,
+        data: geometry.setbacks,
+        getPath: ring => geometry.setbackPaths.get(ring)!,
+        getColor: quiet ? DETAIL_SETBACK : SETBACK_LINE,
+        getWidth: quiet ? 1 : 1.5,
         widthUnits: 'pixels',
       }),
     );
   }
 
-  const design = r.designs.find((d) => d.id === s.design);
-  const detail = env && !env.empty && s.detailed && s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime
-    ? detailFor(r, design, s.roads, s.mappedRoads, s.mappedWaterways, env) : null;
   if (detail?.solids.length) {
     if (detail.ground.length) layers.unshift(new SolidPolygonLayer<Ring[]>({
       ...common, id: 'scheme-ground', data: detail.ground,
-      getPolygon: p => lifted(p, .025) as never, getFillColor: GROUND_COLOUR,
+      getPolygon: p => {
+        let positions = groundCache.get(p);
+        if (!positions) { positions = lifted(p, .025); groundCache.set(p, positions); }
+        return positions as never;
+      },
+      getFillColor: GROUND_COLOUR,
       extruded: false, material: false,
     }));
     layers.push(new SolidPolygonLayer<DetailSolid>({
       ...common, id: 'scheme-detail-solids', data: detail.solids, extruded: true,
       getPolygon: d => d.polygon as never, getElevation: d => d.height,
-      getFillColor: d => finishColour(d.use, d.finish),
+      getFillColor: d => finishColour(d.use, d.finish, d.tone),
       material: { ambient: .81, diffuse: .61, shininess: 8, specularColor: [18, 18, 18] },
     }));
     if (detail.lines.length) layers.push(new PathLayer<DetailLine>({
@@ -181,21 +241,11 @@ export function buildLayers(s: LayerState): Layer[] {
       capRounded: false,
     }));
   } else if (s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime) {
-    const floors: FloorDatum[] = [];
-    for (const f of design.floors) {
-      for (const poly of f.polygons) {
-        floors.push({
-          polygon: poly.map((ring) => ring.map(([x, y]) => [x, y, f.zBottom + (f.index === 0 ? 0.02 : 0)] as [number, number, number])),
-          height: Math.max(0.1, f.zTop - f.zBottom - FLOOR_GAP),
-          use: f.use,
-        });
-      }
-    }
     layers.push(
       new SolidPolygonLayer<FloorDatum>({
         ...common,
         id: 'massing',
-        data: floors,
+        data: floorsFor(design),
         extruded: true,
         getPolygon: (d) => d.polygon as never,
         getElevation: (d) => d.height,
@@ -207,7 +257,8 @@ export function buildLayers(s: LayerState): Layer[] {
 
   if (env && !env.empty && env.faces.length) {
     const hi = s.hoverRule;
-    const envelopeColour: RGBA = detail?.solids.length ? [236, 172, 40, 36] : ENVELOPE;
+    const geometry = envelopeGeometry(env);
+    const envelopeColour = quiet ? DETAIL_ENVELOPE : ENVELOPE;
     layers.push(
       new SolidPolygonLayer<Face>({
         ...common,
@@ -218,7 +269,7 @@ export function buildLayers(s: LayerState): Layer[] {
         pickable: true,
         getPolygon: (f) => f.points as never,
         getFillColor: (f) => (hi && f.ruleId === hi ? ENVELOPE_HI : envelopeColour),
-        updateTriggers: { getFillColor: [hi, !!detail?.solids.length] },
+        updateTriggers: { getFillColor: [hi, quiet] },
         // No culling: in interleaved mode the effective winding flips with the camera, so culling hid
         // different faces from different angles (checked in the browser). Faces are still oriented
         // outward by the engine (tested) in case a renderer needs it.
@@ -231,11 +282,11 @@ export function buildLayers(s: LayerState): Layer[] {
         // Outline walls only: their edges trace the true boundary of the solid. Roof and base faces
         // are triangulated, so outlining them draws misleading internal diagonals.
         // A hovered rule's faces are outlined too.
-        data: env.faces.filter((f) => f.kind === 'wall' || (hi !== null && f.ruleId === hi)),
-        getPath: (f) => [...f.points, f.points[0]] as never,
-        getColor: (f) => (hi && f.ruleId === hi ? EDGE_HI : EDGE),
+        data: outlinesFor(env, hi),
+        getPath: f => geometry.edges.get(f)!,
+        getColor: (f) => (hi && f.ruleId === hi ? EDGE_HI : quiet ? DETAIL_EDGE : EDGE),
         getWidth: (f) => (hi && f.ruleId === hi ? 2.5 : 1),
-        updateTriggers: { getColor: hi, getWidth: hi },
+        updateTriggers: { getColor: [hi, quiet], getWidth: [hi, quiet] },
         widthUnits: 'pixels',
         // Rounded joints: mitred joints on near-vertical quads extend into long spikes.
         jointRounded: true,

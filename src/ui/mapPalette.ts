@@ -19,23 +19,23 @@ const mix = (base: RGBA, tone: number[], fraction: number): RGBA => [
   ...base.slice(0, 3).map((v, i) => Math.round(v * (1 - fraction) + tone[i] * fraction)), 255,
 ] as RGBA;
 
-export function finishColour(use: FloorUse, finish: Finish): RGBA {
+export function finishColour(use: FloorUse, finish: Finish, tone = 0): RGBA {
   const c = USE_COLOURS[use];
   switch (finish) {
-    case 'glazing': return mix(c, [55, 82, 96], .34);
-    case 'ground': return mix(c, [35, 55, 65], .44);
-    case 'parking': return mix(c, [77, 85, 86], .52);
-    case 'slab': return mix(c, [246, 247, 243], .43);
-    case 'slab-edge': return mix(c, [108, 120, 124], .30);
+    case 'glazing': return mix(c, [37, 66, 79], .53);
+    case 'ground': return mix(c, [24, 42, 51], .60);
+    case 'parking': return mix(c, [60, 71, 76], .58);
+    case 'slab': return mix(c, [246, 247, 243], .68);
+    case 'slab-edge': return mix(c, [76, 93, 103], .46);
     case 'roof': return mix(c, [228, 230, 225], .60);
     case 'parapet': return mix(c, [240, 242, 238], .38);
     case 'trunk': return [119, 111, 95, 255];
-    case 'canopy': return [103, 133, 102, 255];
+    case 'canopy': return mix([92, 127, 91, 255], [161, 177, 122], tone);
   }
 }
-export const dividerColour = (use: FloorUse): RGBA => mix(USE_COLOURS[use], [53, 66, 75], .58);
+export const dividerColour = (use: FloorUse): RGBA => mix(USE_COLOURS[use], [34, 50, 61], .75);
 export const GROUND_COLOUR: RGBA = [203, 213, 198, 255];
 export const ILLUSTRATIVE_NOTE = 'Facade, trees and materials are illustrative, not part of the study.';
 
-export const plainContext: ExpressionSpecification = ['match', ['get', 'src'], 'estimate', '#e3e8e9', '#c7cfd3'];
-export const detailedContext: ExpressionSpecification = ['match', ['get', 'src'], 'estimate', '#e3e8e9', ['interpolate', ['linear'], ['get', 'h'], 0, '#c7cfd3', 45, '#bfc9cd', 120, '#aebbc2']];
+export const plainContext: ExpressionSpecification = ['match', ['get', 'src'], 'estimate', '#e3e8ea', ['interpolate', ['linear'], ['get', 'h'], 0, '#b9c3c7', 120, '#c4cdd1']];
+export const detailedContext: ExpressionSpecification = ['match', ['get', 'src'], 'estimate', '#e3e8ea', ['interpolate', ['linear'], ['get', 'h'], 0, '#b5c1c6', 45, '#bdc8cc', 120, '#c4cdd1']];

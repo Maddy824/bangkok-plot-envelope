@@ -38,7 +38,8 @@ async function matchesResult(page: Page) {
 async function framed(page: Page, plot: LngLat[]) {
   const result = (await page.evaluate(() => window.__app.getResult()))!;
   const frame = makeFrame(result.origin);
-  const roofPoints = Object.values(result.envelopes ?? {}).flatMap(e =>
+  // These cases show the low-rise volume; the hidden tower must not dictate the camera.
+  const roofPoints = (result.envelopes ? [result.envelopes.lowrise] : []).flatMap(e =>
     e.faces.flatMap(f => f.points.map(([x, y, z]) => {
       const c = MercatorCoordinate.fromLngLat(frame.toLngLat([x, y]));
       return [c.x, c.y, z];
@@ -61,7 +62,7 @@ async function framed(page: Page, plot: LngLat[]) {
         y: (1 - (mat[1]*x + mat[5]*y + mat[9]*z + mat[13])/d)*h/2 };
     });
     const top = innerWidth < 900 ? 12 : 75;
-    return !map.isMoving() && ratio > 0.23 && ratio < 0.58 &&
+    return !map.isMoving() && ratio > 0.45 && ratio < 0.78 &&
       [...px, ...volume].every(p => p.x > 10 && p.x < w-10 && p.y > top && p.y < h-15);
   }, { plot, roofPoints }), { timeout: 20_000 }).toBe(true);
 }
