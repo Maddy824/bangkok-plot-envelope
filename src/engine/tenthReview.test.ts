@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { computeSite, computeWidthSensitivity, ASSUMPTIONS, BUILDING_TYPES, RULES } from './index';
 import { recoverDesign, retainDesign, type DesignContext } from './designs';
@@ -10,6 +10,7 @@ import { buildEnvelope } from './envelope';
 import { resolveUnitMix } from './buildingType';
 import { multiArea, multiToPaths, pathsToMulti } from './clip';
 import { inter, MASSING, trimToArea } from './massing';
+import * as massing from './massing';
 import type { Design, Floor, SiteInput, SiteResult, XY } from './types';
 import { buildInput, deriveSite, roadRows } from '../data/derive';
 import type { SiteData } from '../data/load';
@@ -93,6 +94,7 @@ describe('tenth review', () => {
     const a = r.designs.find(d=>d.id==='A')!;
     const c = r.designs.find(d=>d.id==='C')!;
     expect(c).toMatchObject({feasible:true,units:64,isHighRise:false});
+    expect(Math.round(c.gfaM2)).toBe(6165);
     expect(c.floors.length).toBeLessThan(a.floors.length);
     expect(c.gfaM2).toBeLessThan(a.gfaM2);
     expect(c.summary).toMatch(/Trimmed scheme A.*6 to 4 storeys.*R8b/);
@@ -234,6 +236,8 @@ describe('tenth review', () => {
 
   it('default condo and example envelope numbers do not change', () => {
     const r = computeSite(example('condo'));
+    const office=computeSite(example('office'),false);
+    expect(office.designs.filter(d=>d.feasible).map(d=>[d.id,Math.round(d.gfaM2)])).toEqual([['A',7643],['C',4358]]);
     expect([Math.round(r.envelopes!.lowrise.volumeM3),Math.round(r.envelopes!.highrise.volumeM3)]).toEqual([47565,94447]);
     expect(r.designs.map(d=>[d.id,Math.round(d.gfaM2),d.units,d.floors.length,d.parkingProvided,d.parkingRequired,Math.round(d.openLandM2)])).toEqual([
       ['A',9547,134,7,89,80,1021],['B',19594,277,20,183,164,1016],['C',5786,75,6,61,49,1450],
@@ -255,3 +259,27 @@ describe('tenth review', () => {
   });
 });
 
+
+describe('eleventh review', () => {
+  it('does not clip a two-storey seed that cannot provide the ten minimum hotel spaces', () => {
+    const i=rectangle('hotel',40,40,8);
+    const r=computeSite(i,false);
+    const ctx=checkContext(i,r);
+    const x=Math.min(...ctx.ring.map(p=>p[0]))+7, y=Math.min(...ctx.ring.map(p=>p[1]))+7;
+    const polygons=[[[[x,y],[x+20,y],[x+20,y+20],[x,y+20]] as XY[]]];
+    const areaM2=multiArea(polygons);
+    const floors:Floor[]=[
+      {index:0,use:'lobby',zBottom:0,zTop:4.5,polygons,areaM2},
+      {index:1,use:ctx.def.floorUse,zBottom:4.5,zTop:7.7,polygons,areaM2},
+    ];
+    const seed=retainDesign({...r.designs[0],id:'A',floors},ctx);
+    expect(seed.parkingProvided).toBe(8);
+    expect(seed.parkingRequired).toBe(10);
+    expect(seed.feasible).toBe(false);
+    const trim=vi.spyOn(massing,'trimToArea');
+    try {
+      expect(recoverDesign(ctx,[seed,seed])).toBeNull();
+      expect(trim).not.toHaveBeenCalled();
+    } finally { trim.mockRestore(); }
+  });
+});

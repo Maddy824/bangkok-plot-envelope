@@ -116,3 +116,5 @@ A running list of things an AI is likely to get wrong in this domain, and mistak
 - Sat 05 Dec 04:04 IST: Three rule-toggle defects reproduced red-to-green; independent R25 clearance failures, R22 checks and retained-tower width sensitivity fixed; 4,760 single/pair scenarios audited, five all-on hashes unchanged, 526 tests and build pass, engine budgets met.
 
 - Sat 05 Dec 05:00 IST: Tenth review: four findings reproduced before fixes; added bounded smaller-stack/block recovery, checked parking sensitivity, counterfactual frontage label and nominal FAR clarification; 168 plot/type cases plus threshold tests, 543 unit tests and build pass, unchanged condo baseline and engine budgets met; updated browser specs, execution blocked by loopback permission.
+
+- Sat 05 Dec 05:31 IST: Eleventh review: red-to-green width/area and no-fit regressions, universal disclosed 12 m / 300 m² plate screen, deduplicated/pruned recovery; 182-vertex fixture 40 → 0 trims, 12.84 → 2.95 ms median, defaults unchanged, 547 tests and build pass (57.28 s versus 59.35 s baseline).

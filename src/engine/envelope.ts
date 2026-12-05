@@ -167,7 +167,7 @@ export function planeExtrema(gov: Governance, footprint: Ring[][]): { min: numbe
 
 export function displayCapHighrise(ctx: EnvContext, F0: Ring[][]): number {
   const floorM = ctx.floorM ?? ASSUMPTIONS.residentialFloorM;
-  const nF = Math.max(1, Math.ceil(ctx.gfaCap / ASSUMPTIONS.minTowerPlateM2));
+  const nF = Math.max(1, Math.ceil(ctx.gfaCap / ASSUMPTIONS.minPlateM2));
   const farH = ASSUMPTIONS.groundFloorM + (nF - 1) * floorM + ASSUMPTIONS.parapetM;
   const planeMax = ctx.gov.pieces.length ? Math.max(0, planeExtrema(ctx.gov, F0).max) : Infinity;
   return Math.min(ASSUMPTIONS.displayCapM, farH, planeMax);

@@ -213,11 +213,11 @@ describe('rule toggles',()=>{
     expect(rulesToPrint(result,false).map(r=>r.id)).toEqual(['R19','R20']);
     expect(result.rules.every(r=>!r.enabled && /not checked/i.test(r.value))).toBe(true);
   });
-  it('preserves complete all-on baseline results apart from the corrected parking advice',()=>{
-    // Hashes from the original all-on runs, removing only the separately
-    // tested parking sensitivity assumption whose wording now reflects its checks.
+  it('preserves complete all-on baseline results apart from the corrected parking advice and new plate assumption',()=>{
+    // Original all-on hashes, excluding the separately tested parking advice
+    // and the new universal usable-plate assumption.
     const hash=(r:SiteResult)=>createHash('sha256').update(JSON.stringify({
-      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa'),
+      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa' && a.id!=='usable-plate'),
     })).digest('hex');
     expect(hash(computeSite(example))).toBe('e61fec7b0cbd849cca12a6bde4c4b8239d216ada57f08a8de324be35c6b66c1e');
     expect(fixtures.map(p=>hash(run(p)))).toEqual([

@@ -14,7 +14,7 @@ export const MASSING = {
   /** Assumption: plate depths tried for bars (double-aspect). */
   barDepthsM: [24, 20] as const,
   /** Assumption: the smallest plate worth building (lift core, stairs, units around it). */
-  minPlateM2: ASSUMPTIONS.minTowerPlateM2,
+  minPlateM2: ASSUMPTIONS.minPlateM2,
   /** Orientations searched (plot-edge directions, see candidateAngles). */
   maxAngles: 3,
 } as const;
