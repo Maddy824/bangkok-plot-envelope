@@ -3,7 +3,7 @@
 import type { AssumptionItem, Design, Envelope, SiteInput, Totals, UnitMixEntry } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
-import { MASSING } from './massing';
+import { MASSING, PLATE_WIDTH_TOLERANCE_M } from './massing';
 import { multiArea } from './clip';
 import { hasUsableMassing } from './designStatus';
 import { roadSetbackStretches } from './setbacks';
@@ -192,8 +192,8 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
   out.push({
     id: 'usable-plate',
     label: 'Minimum usable floor plate',
-    value: `${ASSUMPTIONS.minPlateWidthM} m minimum width (space for a clear diameter in plan); ${MASSING.minPlateM2} m² minimum gross area on every floor, including lobby and parking`,
-    basis: 'Design assumption; not law. Allows two 5 m room/unit depths and a 2 m corridor, with area for circulation and core.',
+    value: `${ASSUMPTIONS.minPlateWidthM} m minimum width (clear diameter in plan, ${PLATE_WIDTH_TOLERANCE_M * 1000} mm geometry tolerance); ${MASSING.minPlateM2} m² minimum gross area per connected part of every floor, including lobby and parking`,
+    basis: 'Design assumption; not law. Allows two 5 m room/unit depths and a 2 m corridor, with area for circulation and core. Narrow dead-end wings and undersized detached parts are excluded before counting area, units and parking.',
     ifWrong: 'A narrower single-loaded layout or a smaller core could make some rejected plates viable; detailed room, core and parking layouts are not modelled.',
     ruleIds: ['R14', 'R21', 'R23'],
     severity: 'medium',

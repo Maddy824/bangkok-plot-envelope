@@ -10,7 +10,7 @@ import { candidateAngles, roofSquareFits } from './rect';
 import { distToSegment, polylineCrossesInterior } from './polygon';
 import { SCALE, FIT_SCALE, multiToPaths, multiArea, toPath, pathAtScale } from './clip';
 import { Clipper, EndType, FillRule, JoinType, type Paths64 } from 'clipper2-ts';
-import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea } from './massing';
+import { MASSING, daylightOK, extent, frameOf, inter, minus, offsetPaths, opening, pathsArea, pathsToMulti, strip, trimToArea, usablePlate } from './massing';
 import { openLandMin } from './totals';
 import { pieceAt, planeHeight, type Governance } from './heightPlane';
 import { connectingRoad } from './roadNetwork';
@@ -41,7 +41,17 @@ export interface DesignContext {
   gov: Governance;
 }
 
-const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+// Checks are formatted for every checked candidate. Reuse the same locale
+// formatters rather than constructing one for each measured value.
+const NUMBER_FORMATS = new Map<number,Intl.NumberFormat>();
+function fmt(x:number,d=0):string {
+  let format=NUMBER_FORMATS.get(d);
+  if (!format) {
+    format=new Intl.NumberFormat('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+    NUMBER_FORMATS.set(d,format);
+  }
+  return format.format(x);
+}
 
 /** Use the check itself, including the shared numeric tolerance, rather than guessing
  * from the rounded top height. R18 can be the governing height-plane check. */
@@ -99,8 +109,20 @@ const spacesOn = (f: Floor) => (f.use === 'parking' ? Math.floor(f.areaM2 / ASSU
 function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignContext, summary: string): Design {
   // A stack cannot continue above an unusable supporting plate. Recheck
   // retained geometry as well as newly generated candidates.
-  const invalid = floors.findIndex(f => !usablePlate(f,ctx));
-  if (invalid >= 0) floors = floors.slice(0, invalid);
+  for (let i=0;i<floors.length;i++) {
+    const f=floors[i];
+    const polygons=usablePlate(f.polygons);
+    if (!polygons.length) { floors=floors.slice(0,i); break; }
+    if (polygons!==f.polygons) {
+      floors=[...floors];
+      floors[i]={...f,polygons,areaM2:multiArea(polygons)};
+      // A retained upper floor cannot extend over a removed wing below.
+      for (let j=i+1;j<floors.length;j++) {
+        const upper=floors[j];
+        floors[j]=toFloor(upper.index,upper.use,upper.zBottom,upper.zTop,inter(multiToPaths(floors[j-1].polygons),multiToPaths(upper.polygons)));
+      }
+    }
+  }
   const gfa = floors.reduce((s, f) => s + f.areaM2, 0);
   const footprint = floors.length ? floors[0].areaM2 : 0;
   const top = floors[floors.length - 1];
@@ -210,61 +232,66 @@ const applyMask = (m: Mask, region: Paths): Paths => {
   return p;
 };
 
-function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor {
-  const polygons = pathsToMulti(p);
-  return { index, use, zBottom, zTop, polygons, areaM2: multiArea(polygons) };
-}
-
-// A contiguous plate must contain a 12 m diameter clear zone in plan.
-// Inward offset handles rotation, concave boundaries and holes, unlike a
-// bounding box. Cache on polygons (floor copies share the same geometry).
-const PLATE_USABLE = new WeakMap<Floor['polygons'], boolean>();
-const WIDTH_CLIPS = new WeakMap<DesignContext, Map<string, boolean>>();
-function usablePlate(f: Floor, ctx: DesignContext): boolean {
-  if (f.areaM2 < MASSING.minPlateM2) return false;
-  let ok = PLATE_USABLE.get(f.polygons);
-  if (ok === undefined) {
-    const radius = ASSUMPTIONS.minPlateWidthM / 2;
-    // Most plates have a clear centre. A cheap exact circle witness avoids
-    // offsetting every repeated rectangular or convex plate in the hot path.
-    const wide: Floor['polygons'] = [];
-    ok=false;
-    for (const poly of f.polygons) {
-      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-      for (const [x,y] of poly[0]) { x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); }
-      if (x1-x0<2*radius || y1-y0<2*radius) continue;
-      const witness=(centre:XY)=>pointInPoly(centre,poly) && poly.every(r=>r.every((p,i)=>distToSegment(centre,p,r[(i+1)%r.length])>=radius));
-      if (witness([(x0+x1)/2,(y0+y1)/2])) { ok=true; break; }
-      // A courtyard's box centre is in the void. Probe midpoints of
-      // longer facade edges, offset toward the interior, before clipping.
-      const r=poly[0];
-      const d=radius+0.01;
-      for (let i=0;i<r.length;i++) {
-        const a=r[i],b=r[(i+1)%r.length], dx=b[0]-a[0],dy=b[1]-a[1], L=Math.hypot(dx,dy);
-        if (L>=2*radius && witness([(a[0]+b[0])/2-d*dy/L,(a[1]+b[1])/2+d*dx/L])) { ok=true; break; }
-      }
-      if (ok) break;
-      wide.push(poly);
-    }
-    if (!ok && wide.length) {
-      let memo=WIDTH_CLIPS.get(ctx);
-      if (!memo) { memo=new Map(); WIDTH_CLIPS.set(ctx,memo); }
-      const key=JSON.stringify(wide);
-      const cached=memo.get(key);
-      ok=cached ?? pathsArea(offsetPaths(multiToPaths(wide),-radius,true))>0;
-      if (cached===undefined) memo.set(key,ok);
-    }
-    PLATE_USABLE.set(f.polygons, ok);
+// Repeated floors and overlapping search masks often produce byte-for-byte
+// identical mm geometry. Share the screened immutable plate and its area,
+// with a bounded cache across site edits (not a cache of any rule verdict).
+interface PlateGeometry { polygons: Floor['polygons']; areaM2: number; unchanged: boolean }
+const FLOOR_GEOMETRY = new Map<string, PlateGeometry>();
+const FLOOR_GEOMETRY_LIMIT = 4096;
+const FLOOR_UNCHANGED = new WeakSet<Floor>();
+const PATH_KEYS = new WeakMap<Paths,string>();
+function pathsKey(p:Paths):string {
+  let key=PATH_KEYS.get(p);
+  if (key===undefined) {
+    key=p.map(path=>path.map(q=>`${q.x},${q.y}`).join(';')).join('|');
+    PATH_KEYS.set(p,key);
   }
-  return ok;
+  return key;
+}
+function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor {
+  const key=pathsKey(p);
+  let geometry=FLOOR_GEOMETRY.get(key);
+  if (!geometry) {
+    const input=pathsToMulti(p);
+    const polygons=usablePlate(input);
+    geometry={
+      polygons, areaM2:multiArea(polygons),
+      unchanged:polygons===input && input.reduce((n,poly)=>n+poly.length,0)===p.length,
+    };
+    if (FLOOR_GEOMETRY.size>=FLOOR_GEOMETRY_LIMIT) FLOOR_GEOMETRY.delete(FLOOR_GEOMETRY.keys().next().value!);
+    FLOOR_GEOMETRY.set(key,geometry);
+  }
+  const f:Floor={index,use,zBottom,zTop,polygons:geometry.polygons,areaM2:geometry.areaM2};
+  if (geometry.unchanged) FLOOR_UNCHANGED.add(f);
+  return f;
 }
 
-const ROOF_FITS = new WeakMap<Floor, boolean>();
+// Preserve the original mm paths when the screen retained the whole plate.
+function retainedPaths(f: Floor, p: Paths): Paths {
+  return FLOOR_UNCHANGED.has(f)?p:multiToPaths(f.polygons);
+}
+
+// Keep the established cut where it works. An orthogonal cut (and, on
+// asymmetric outlines, the opposite ends) can retain a usable top plate.
+function trimFloor(ctx: DesignContext, f: Floor, p: Paths, dir: XY, maxArea: number): Floor {
+  if (f.areaM2<=maxArea) return f;
+  let best=toFloor(f.index,f.use,f.zBottom,f.zTop,trimToArea(ctx.ring,p,dir,maxArea,true));
+  if (best.areaM2>=maxArea-Math.max(1,maxArea*0.002)) return best;
+  const across: XY=[-dir[1],dir[0]];
+  for (const [axis,end] of [[across,true],[dir,false],[across,false]] as const) {
+    const next=toFloor(f.index,f.use,f.zBottom,f.zTop,trimToArea(ctx.ring,p,axis,maxArea,end));
+    if (next.areaM2>best.areaM2) best=next;
+    if (best.areaM2>=maxArea-Math.max(1,maxArea*0.002)) break;
+  }
+  return best;
+}
+
+const ROOF_FITS = new WeakMap<Floor['polygons'], boolean>();
 function roofFits(f: Floor): boolean {
-  let fits = ROOF_FITS.get(f);
+  let fits = ROOF_FITS.get(f.polygons);
   if (fits === undefined) {
     fits = roofSquareFits(f.polygons,RULES.R32.params.roofSideM);
-    ROOF_FITS.set(f,fits);
+    ROOF_FITS.set(f.polygons,fits);
   }
   return fits;
 }
@@ -339,22 +366,39 @@ function masks(ctx: DesignContext, R0: Paths, depths: readonly number[], habitab
 const CLIP_SAFETY_M = 3 / SCALE;
 
 // One memo per envelope model (i.e. per computeSite call), shared by every design run on it.
-const REGION_MEMO = new WeakMap<EnvModel, Map<number, Paths>>();
+interface RegionMemo { levels: Map<number, Paths>; shapes: Map<string, Paths> }
+const REGION_MEMO = new WeakMap<EnvModel, RegionMemo>();
 const regionCache = (model: EnvModel, tallBuilding = true) => {
   let memo = REGION_MEMO.get(model);
-  if (!memo) { memo = new Map<number, Paths>(); REGION_MEMO.set(model, memo); }
+  if (!memo) { memo = {levels:new Map(),shapes:new Map()}; REGION_MEMO.set(model, memo); }
   return (z: number): Paths => {
     const k = Math.round(z * 1000) * 2 + Number(tallBuilding);
-    let r = memo.get(k);
+    let r = memo.levels.get(k);
     if (!r) {
       // Reserve a small construction margin for mm clipping and subsequent
       // mask intersections. The legal envelope and check tolerance stay exact.
       r = offsetPaths(multiToPaths(model.regionAt(z, z + ASSUMPTIONS.parapetM, tallBuilding)), -CLIP_SAFETY_M);
-      memo.set(k, r);
+      // Many adjacent storeys occupy exactly the same setback-tier shape.
+      const key=pathsKey(r);
+      const existing=memo.shapes.get(key);
+      if (existing) r=existing;
+      else memo.shapes.set(key,r);
+      memo.levels.set(k, r);
     }
     return r;
   };
 };
+
+// Reuse intersections of the same mask and unchanged envelope shape
+// across repeated storeys. Weak keys limit this to live study geometry.
+const FLOOR_INTERSECTIONS = new WeakMap<Paths,WeakMap<Paths,Paths>>();
+function intersectFloor(base:Paths,region:Paths):Paths {
+  let memo=FLOOR_INTERSECTIONS.get(base);
+  if (!memo) { memo=new WeakMap(); FLOOR_INTERSECTIONS.set(base,memo); }
+  let p=memo.get(region);
+  if (!p) { p=inter(base,region); memo.set(region,p); }
+  return p;
+}
 
 /** Pick the physical massing independently of R24, then check its actual total floor area against R24. */
 const massingOK = (d: Design) => d.floors.length > 0 && !d.checks.some((c) => c.status === 'fail' && c.ruleId !== 'R24');
@@ -404,7 +448,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   }
   const R = regionCache(ctx.low, !small);
   const R0 = ASSUMPTIONS.groundFloorM < hrLimit - 1e-9 ? R(ASSUMPTIONS.groundFloorM) : [];
-  if (!R0.length || !usablePlate(toFloor(0,'lobby',0,ASSUMPTIONS.groundFloorM,R0),ctx)) {
+  if (!R0.length || !toFloor(0,'lobby',0,ASSUMPTIONS.groundFloorM,R0).polygons.length) {
     const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : R0.length
       ? `The ground region cannot accommodate a ${ASSUMPTIONS.minPlateWidthM} m wide, ${MASSING.minPlateM2} m² usable plate.`
       : 'No floor fits inside the low-rise setbacks and height plane.';
@@ -438,20 +482,25 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   const done: Cand[] = [];
   for (const c of cands) {
     if (N * Math.min(c.g0, gMax) <= best + 1e-6 || done.length >= 10) continue;
-    const g = trimToArea(ctx.ring, c.ground, c.m.trimDir, gMax, true);
+    const raw = toFloor(0,'lobby',0,ASSUMPTIONS.groundFloorM,c.ground);
+    if (!raw.polygons.length) continue;
+    const ground = retainedPaths(raw,c.ground);
+    let g = trimToArea(ctx.ring, ground, c.m.trimDir, gMax, true);
     const floors: Floor[] = [];
     let z = 0;
     for (let i = 0; i < N; i++) {
       const h = i === 0 ? ASSUMPTIONS.groundFloorM : typ;
-      const p = i === 0 ? g : inter(g, R(z + h));
-      const f = toFloor(i, i === 0 ? 'lobby' : resUse, z, z + h, p);
-      if (!usablePlate(f,ctx)) { c.dropped = N - i; c.droppedWidth = f.areaM2 >= MASSING.minPlateM2; break; }
+      const p = i === 0 ? g : intersectFloor(g, R(z + h));
+      const f = i===0 && g===ground ? raw : toFloor(i, i === 0 ? 'lobby' : resUse, z, z + h, p);
+      if (!f.polygons.length) { c.dropped = N - i; c.droppedWidth = pathsArea(p) >= MASSING.minPlateM2; break; }
+      const retained=f===raw?ground:retainedPaths(f,p);
+      if (retained!==p) g=retained;
       floors.push(f);
       z += h;
     }
     c.floors = floors;
     c.gfa = floors.reduce((s, f) => s + f.areaM2, 0);
-    c.trimmed = c.g0 > gMax + 1;
+    c.trimmed = raw.areaM2 > gMax + 1;
     if (useArea(floors,ctx)>0 && (ctx.def.units.kind==='none' || unitsOf(floors,ctx).total>0)) best = Math.max(best, c.gfa);
     done.push(c);
   }
@@ -637,7 +686,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
         const plate=multiToPaths(last.polygons);
         for (const axis of axes) for (const end of [true,false]) {
           const f=toFloor(last.index,last.use,last.zBottom,last.zTop,trimToArea(ctx.ring,plate,axis,rem,end));
-          if (!usablePlate(f,ctx)) continue;
+          if (!f.polygons.length) continue;
           const fit=tryStack(seed,[...lower,f],false);
           if (fit) return fit;
         }
@@ -660,11 +709,14 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
     for (const target of [...targets].sort((a,b)=>b-a)) {
       if (target>=footprint || !canTrim(seed.floors,target)) continue;
       for (const axis of axes) for (const fromLow of [true,false]) {
-        const cut = trimToArea(ctx.ring,base,axis,target,fromLow);
+        let cut = trimToArea(ctx.ring,base,axis,target,fromLow);
         const floors:Floor[]=[];
         for (const f of seed.floors) {
-          const next = toFloor(f.index,f.use,f.zBottom,f.zTop,f.index===0?cut:inter(cut,plates[f.index]));
-          if (!usablePlate(next,ctx)) break;
+          const p=f.index===0?cut:inter(cut,plates[f.index]);
+          const next = toFloor(f.index,f.use,f.zBottom,f.zTop,p);
+          if (!next.polygons.length) break;
+          const retained=retainedPaths(next,p);
+          if (retained!==p) cut=retained;
           floors.push(next);
         }
         const fit=prefixes(seed,floors,true,true);
@@ -697,12 +749,14 @@ export function designC(ctx: DesignContext, a: Design): Design | null {
         const key = `${axis===dir}:${fromLow}`;
         let stack=cuts.get(key);
         if (!stack) {
-          const keep = trimToArea(ctx.ring,ground,axis,a.footprintM2 * fraction,fromLow);
+          let keep = trimToArea(ctx.ring,ground,axis,a.footprintM2 * fraction,fromLow);
           stack=[];
           for (const f of a.floors) {
             const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
             const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
-            if (!usablePlate(next,ctx)) break;
+            if (!next.polygons.length) break;
+            const retained=retainedPaths(next,p);
+            if (retained!==p) keep=retained;
             stack.push(next);
           }
           cuts.set(key,stack);
@@ -778,12 +832,14 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const R = regionCache(ctx.high);
   const back = inwardNormal(ctx);
   const g0 = R(ASSUMPTIONS.groundFloorM);
-  const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
-  const podA = pathsArea(pod0);
-  const groundFloor = toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0);
-  if (!usablePlate(groundFloor,ctx)) {
-    if (r23On && podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
-    const detail = `No podium fits: the available ${fmt(podA)} m² ground plate does not meet the assumed ${ASSUMPTIONS.minPlateWidthM} m width and ${fmt(MASSING.minPlateM2)} m² minimum area.`;
+  const rawGround=toFloor(0,'lobby',0,ASSUMPTIONS.groundFloorM,g0);
+  const groundFloor=trimFloor(ctx,rawGround,retainedPaths(rawGround,g0),back,coverage);
+  const pod0=groundFloor===rawGround?retainedPaths(groundFloor,g0):multiToPaths(groundFloor.polygons);
+  const podA=groundFloor.areaM2;
+  if (!groundFloor.polygons.length) {
+    const available=Math.min(pathsArea(g0),coverage);
+    if (r23On && available < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(available)} m² at ground level.` });
+    const detail = `No podium fits: the available ${fmt(available)} m² ground plate does not meet the assumed ${ASSUMPTIONS.minPlateWidthM} m width and ${fmt(MASSING.minPlateM2)} m² minimum area.`;
     return none(detail, { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail });
   }
   // Gross area is limited independently of the zoning FAR (parking may be exempt there).
@@ -801,7 +857,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     const per = Math.floor(podA / ASSUMPTIONS.parkingM2PerSpace);
     if (need > ground && per > 0) pStart = Math.min(ASSUMPTIONS.maxPodiumFloors, 1 + Math.ceil((need - ground) / per));
   }
-  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none' | 'roof'; capRule?: string; nextA?: number; nextZ?: number };
+  type Cand = { m: Mask; a1: number; floors?: Floor[]; gfa?: number; stop?: 'cap' | 'plane' | 'none' | 'roof'; capRule?: string; nextA?: number; nextZ?: number; trimFailed?: boolean };
   const built = new Map<Cand, Design>(); // each checked variant is built once
   const build = (c: Cand) => () => {
     const hit = built.get(c);
@@ -824,6 +880,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
       : { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail: `Above the ${pods}-storey podium no tower plate meets the assumed ${ASSUMPTIONS.minPlateWidthM} m width / ${fmt(MASSING.minPlateM2)} m² area minimum within the available envelope.` };
     else if (!ctx.gov.pieces.length) b = { ruleId: 'ASSUMPTION', label: 'Massing height limit', detail: `Above ${fmt(deck, 1)} m roof deck, no further plate fits within the modelled massing limits; height plane not checked.` };
     else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², ${(c.nextA ?? 0) >= MASSING.minPlateM2 ? `below the ${ASSUMPTIONS.minPlateWidthM} m minimum usable width` : `below the ${fmt(MASSING.minPlateM2)} m² minimum plate`} (assumption).` };
+    if (c.trimFailed && c.stop==='cap') b.detail = `The remaining area under ${b.label} cannot accommodate another usable plate in the tried cut directions.`;
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
     B_HINTS.set(d, { mask: c.m, pods });
@@ -859,14 +916,15 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     visited.add(p);
     const pods: Floor[] = [groundFloor];
     let z: number = ASSUMPTIONS.groundFloorM;
-    let top = pod0;
+    let top = pod0, podBase=pod0;
     for (let i = 1; i < p; i++) {
-      const pl = inter(pod0, R(z + ASSUMPTIONS.parkingFloorM));
+      const pl = intersectFloor(podBase, R(z + ASSUMPTIONS.parkingFloorM));
       const f = toFloor(i, 'parking', z, z + ASSUMPTIONS.parkingFloorM, pl);
-      if (!usablePlate(f,ctx) || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
+      if (!f.polygons.length || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
           farArea(pods, ctx.opts) + (ruleEnabled(ctx.opts, 'R13') ? f.areaM2 : 0) > cap + 1e-6) break;
       pods.push(f);
-      top = pl;
+      top = retainedPaths(f,pl);
+      if (top!==pl) podBase=top;
       z += ASSUMPTIONS.parkingFloorM;
     }
     const zPod = z;
@@ -895,7 +953,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     }
     const done: Cand[] = [];
     for (const c of shortlist) {
-      const base = applyMask(c.m, top);
+      let base = applyMask(c.m, top);
       const floors = pods.map((f) => ({ ...f }));
       let gfa = P; // floor area counted against the FAR cap
       let zz = zPod;
@@ -905,12 +963,16 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         const rem = countedCap - gfa;
         if (rem < MASSING.minPlateM2) { c.stop = 'cap'; c.capRule = capRule; break; }
         if (zt > ctx.high.cap + 1e-9) { c.nextZ = zt; c.nextA = 0; break; }
-        let pl = inter(base, R(zt));
-        let a = pathsArea(pl);
-        if (a < MASSING.minPlateM2) { c.nextZ = zt; c.nextA = a; if (floors.length === pods.length) c.stop = 'none'; break; }
-        if (a > rem) pl = trimToArea(ctx.ring, pl, c.m.trimDir, rem, true);
-        const f = toFloor(floors.length, resUse, zz, zt, pl);
-        if (!usablePlate(f,ctx)) { c.nextZ = zt; c.nextA = f.areaM2; if (floors.length === pods.length) c.stop = 'none'; break; }
+        const pl = intersectFloor(base, R(zt));
+        let f = toFloor(floors.length, resUse, zz, zt, pl);
+        if (!f.polygons.length) { c.nextZ = zt; c.nextA = pathsArea(pl); if (floors.length === pods.length) c.stop = 'none'; break; }
+        const retained=retainedPaths(f,pl);
+        if (retained!==pl) base=retained;
+        if (f.areaM2>rem) {
+          f=trimFloor(ctx,f,retained,c.m.trimDir,rem);
+          if (!f.polygons.length) { c.stop='cap'; c.capRule=capRule; c.trimFailed=true; break; }
+          base=multiToPaths(f.polygons);
+        }
         floors.push(f);
         gfa += f.areaM2;
         zz = zt;

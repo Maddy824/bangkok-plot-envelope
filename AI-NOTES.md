@@ -118,3 +118,5 @@ A running list of things an AI is likely to get wrong in this domain, and mistak
 - Sat 05 Dec 05:00 IST: Tenth review: four findings reproduced before fixes; added bounded smaller-stack/block recovery, checked parking sensitivity, counterfactual frontage label and nominal FAR clarification; 168 plot/type cases plus threshold tests, 543 unit tests and build pass, unchanged condo baseline and engine budgets met; updated browser specs, execution blocked by loopback permission.
 
 - Sat 05 Dec 05:31 IST: Eleventh review: red-to-green width/area and no-fit regressions, universal disclosed 12 m / 300 m² plate screen, deduplicated/pruned recovery; 182-vertex fixture 40 → 0 trims, 12.84 → 2.95 ms median, defaults unchanged, 547 tests and build pass (57.28 s versus 59.35 s baseline).
+
+- Sat 05 Dec 06:23 IST: Twelfth review: four regressions red-to-green, shared per-component and narrow-wing geometry screen with inclusive 2 mm width tolerance, transverse cap cuts, transform properties and recomputed parking; default condo/hotel and office A/B unchanged, office C corrected for narrow legs; 553 tests and build pass, suite 57.20 → 33.37 s.

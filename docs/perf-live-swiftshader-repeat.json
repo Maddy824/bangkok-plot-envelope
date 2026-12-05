@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-05T00:27:29.765Z",
+  "base": "https://maddy824.github.io/bangkok-plot-envelope/",
+  "gpu": "swiftshader",
+  "cpuThrottle": 4,
+  "chromeArgs": [
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader"
+  ],
+  "results": [
+    {
+      "run": 1,
+      "mapMs": 2841,
+      "envelopeMs": 734,
+      "orbitP95Ms": 33.4,
+      "orbitMeanMs": 28.7,
+      "orbitFps": 34.8,
+      "frames": 209,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 175,
+      "hugeLongestTaskMs": 0,
+      "hugeLongTasks": 0,
+      "hugeLongTaskTotalMs": 0,
+      "hugeWindowMs": 1822,
+      "hugeFrames": 56,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "run": 2,
+      "mapMs": 1902,
+      "envelopeMs": 677,
+      "orbitP95Ms": 33.5,
+      "orbitMeanMs": 32.4,
+      "orbitFps": 30.8,
+      "frames": 185,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 160,
+      "hugeLongestTaskMs": 0,
+      "hugeLongTasks": 0,
+      "hugeLongTaskTotalMs": 0,
+      "hugeWindowMs": 1806,
+      "hugeFrames": 55,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)"
+    },
+    {
+      "run": 3,
+      "mapMs": 2343,
+      "envelopeMs": 687,
+      "orbitP95Ms": 33.4,
+      "orbitMeanMs": 32.8,
+      "orbitFps": 30.5,
+      "frames": 183,
+      "plotAreaM2": 2449,
+      "hugeOk": true,
+      "hugeEnvelopeMs": 149,
+      "hugeLongestTaskMs": 0,
+      "hugeLongTasks": 0,
+      "hugeLongTaskTotalMs": 0,
+      "hugeWindowMs": 1802,
+      "hugeFrames": 57,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)"
+    }
+  ]
+}
