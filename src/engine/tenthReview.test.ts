@@ -237,7 +237,9 @@ describe('tenth review', () => {
   it('default condo and example envelope numbers do not change', () => {
     const r = computeSite(example('condo'));
     const office=computeSite(example('office'),false);
-    expect(office.designs.filter(d=>d.feasible).map(d=>[d.id,Math.round(d.gfaM2)])).toEqual([['A',7643],['C',4358]]);
+    // The old garden cut opened the courtyard into two ~11 m dead-end wings
+    // on the upper plates. The usable-geometry screen chooses a smaller C.
+    expect(office.designs.filter(d=>d.feasible).map(d=>[d.id,Math.round(d.gfaM2)])).toEqual([['A',7643],['C',4277]]);
     expect([Math.round(r.envelopes!.lowrise.volumeM3),Math.round(r.envelopes!.highrise.volumeM3)]).toEqual([47565,94447]);
     expect(r.designs.map(d=>[d.id,Math.round(d.gfaM2),d.units,d.floors.length,d.parkingProvided,d.parkingRequired,Math.round(d.openLandM2)])).toEqual([
       ['A',9547,134,7,89,80,1021],['B',19594,277,20,183,164,1016],['C',5786,75,6,61,49,1450],
