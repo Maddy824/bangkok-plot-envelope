@@ -110,16 +110,16 @@ function splitByShare(total: number, mix: UnitMixEntry[], net: number): number[]
 }
 
 /** Units (or rooms) on `grossM2` of the type's floors. */
-export function countUnits(def: BuildingTypeDef, grossM2: number, mix: UnitMixEntry[]): UnitCount {
+export function countUnits(def: BuildingTypeDef, grossM2: number, mix: UnitMixEntry[], largestPlateM2 = grossM2): UnitCount {
   const net = Math.max(0, grossM2 * def.netToGross);
   const u = def.units;
   if (u.kind === 'none') return { total: 0, bigUnits: 0, byEntry: [] };
   if (u.kind === 'fixed-size') {
-    const total = Math.floor(net / u.sizeM2 + 1e-9);
+    const total = u.sizeM2 > largestPlateM2 ? 0 : Math.floor(net / u.sizeM2 + 1e-9);
     return { total, bigUnits: u.sizeM2 >= RULES.R29.params.unitMinM2 ? total : 0, byEntry: [{ label: 'room', sizeM2: u.sizeM2, count: total }] };
   }
   const nominal = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(net / averageUnitM2(mix) + 1e-9));
-  const counts = splitByShare(nominal, mix, net);
+  const counts = splitByShare(nominal, mix, net).map((n, i) => mix[i].sizeM2 > largestPlateM2 ? 0 : n);
   const total = counts.reduce((s,n)=>s+n,0);
   const byEntry = mix.map((e, i) => ({ label: e.label, sizeM2: e.sizeM2, count: counts[i] }));
   return { total, bigUnits: byEntry.filter((e) => e.sizeM2 >= RULES.R29.params.unitMinM2).reduce((a, e) => a + e.count, 0), byEntry };

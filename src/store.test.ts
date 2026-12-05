@@ -99,3 +99,12 @@ it('distinguishes plot placements from corner edits and forgets drafts on geomet
   expect(state().plotPlacement).toBe(revision + 1);
   state().resetSettings();
 });
+
+it('does not transfer a choice to a second real side with the same rounded endpoints', () => {
+  const tiny: LngLat[] = [plot[0], [100.57000001,13.72999999], [100.57000002,13.73], ...plot.slice(1)];
+  state().setPlot(tiny);
+  expect(plotSides(tiny)).toHaveLength(6);
+  state().setFrontage(0, null);
+  state().setPlot([...tiny.slice(0,4), [100.572,13.731], tiny[5]]);
+  expect(state().frontageOverride).toEqual({0:null});
+});

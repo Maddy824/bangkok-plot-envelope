@@ -8,9 +8,10 @@ import type { Design, Envelope, Issue, LngLat, RoadInput, RuleEval, SiteInput, S
 import { ASSUMPTIONS, RULES, SOURCES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { buildingTypeOf, ownRuleIds, parkingRuleText, parkingText, resolveUnitMix, typeSpecificRuleIds, unknownTypeIssue, zoneUseGate } from './buildingType';
 import { makeFrame } from './geo';
+import { normalisePlot } from './normalisePlot';
 import { Clipper, JoinType, EndType } from 'clipper2-ts';
 import { SCALE, toPath, union, intersect } from './clip';
-import { cleanRing, ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
+import { ensureCCW, polylineCrossesInterior, roadOverlapEdges, ringArea, validateRing } from './polygon';
 import { detectFrontage, frontageConflict, frontageHints, straightRoadLine, type LocalRoad } from './frontage';
 import { buildPlanes, governing, planeRoad } from './heightPlane';
 import { buildEnvelope, type EnvContext } from './envelope';
@@ -94,36 +95,46 @@ function zoneIssue(input: SiteInput): Issue | null {
 }
 
 function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parents = new Map<string, SiteResult>(), retain = true): SiteResult {
-  const opts = input.options;
+  const originalInput = input;
   const raw = input.plot;
-  const origin = originOf(raw);
-  const frame = makeFrame(origin);
+  const rawOrigin = originOf(raw);
+  const rawFrame = makeFrame(rawOrigin);
   if (!raw.every(finitePt)) {
-    return fail(origin, [], [{ code: 'bad-coordinates', severity: 'error', message: 'Some plot corners have no valid coordinates. Redraw the plot.' }]);
+    return fail(rawOrigin, [], [{ code: 'bad-coordinates', severity: 'error', message: 'Some plot corners have no valid coordinates. Redraw the plot.' }]);
   }
-  const rawLocal = raw.map((p) => frame.toLocal(p));
+  const rawLocal = raw.map(rawFrame.toLocal);
   const def = buildingTypeOf(input.buildingType);
-  if (!def) return fail(origin, rawLocal, [unknownTypeIssue(input.buildingType)]);
+  if (!def) return fail(rawOrigin, rawLocal, [unknownTypeIssue(input.buildingType)]);
 
   const vIssues = validateRing(rawLocal);
-  if (vIssues.some((i) => i.severity === 'error')) return fail(origin, rawLocal, vIssues);
+  if (vIssues.some(i => i.severity === 'error')) return fail(rawOrigin, rawLocal, vIssues);
 
-  const cleaned = cleanRing(rawLocal);
-  const { ring, reversed } = ensureCCW(cleaned.ring);
-  const n0 = cleaned.ring.length;
-  const sourceEdge = reversed ? ring.map((_, k) => cleaned.sourceEdge[(n0 - k) % n0]) : cleaned.sourceEdge;
+  const cleaned = normalisePlot(raw);
+  const origin = originOf(cleaned.points);
+  const frame = makeFrame(origin);
+  const ring = cleaned.points.map(frame.toLocal);
+  const n = ring.length;
+  const legacyIndex = (i: number) => (i + cleaned.start) % n;
+  const canonicalIndex = (i: number) => Number.isInteger(i) && i >= 0 && i < n ? (i - cleaned.start + n) % n : i;
+  const restoreOrder = <T>(xs: T[]) => [...xs.slice(n-cleaned.start), ...xs.slice(0,n-cleaned.start)];
+  const restoreIssues = (items: Issue[]) => items.map(i => i.edgeIndices ? {...i,edgeIndices:i.edgeIndices.map(legacyIndex)} : i);
+  const sourceEdge = cleaned.reversed ? cleaned.sourceVertices.map((_,i) => cleaned.sourceVertices[(i+1)%n]) : cleaned.sourceVertices;
+  const opts = { ...input.options, blankWallEdges: input.options.blankWallEdges?.map(canonicalIndex) };
+  input = { ...input, options: opts, ...(input.frontageOverride ? {
+    frontageOverride: Object.fromEntries(Object.entries(input.frontageOverride).map(([k,v]) =>
+      [String(Number(k)) === k ? canonicalIndex(Number(k)) : k, v])),
+  } : {}) };
   const issues: Issue[] = [];
-  const v2 = validateRing(ring);
-  if (v2.some((i) => i.severity === 'error')) return fail(origin, ring, v2);
-  if (cleaned.merged > 0) issues.push({ code: 'short-edges-merged', severity: 'info', message: `${cleaned.merged} edge(s) shorter than ${ASSUMPTIONS.minEdgeM} m were merged into their neighbours.` });
 
   const zi = zoneIssue(input);
-  if (zi?.severity === 'error') return fail(origin, ring, [zi]);
+  if (zi?.severity === 'error') return fail(origin, restoreOrder(ring), [zi]);
   if (zi) issues.push(zi);
 
-  const water = analyseWaterways(ring, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
+  // Refusal predicates see the unsimplified land, in the study frame.
+  const drawnRing = ensureCCW(raw.map(frame.toLocal)).ring;
+  const water = analyseWaterways(drawnRing, input.waterways, (p) => frame.toLocal(p), ruleEnabled(opts, 'R27'));
   issues.push(...water.issues);
-  if (water.issues.some(i => i.severity === 'error')) return fail(origin, ring, issues);
+  if (water.issues.some(i => i.severity === 'error')) return fail(origin, restoreOrder(ring), restoreIssues(issues));
 
   // roads, width clamped (R34)
   const { minM, maxM } = RULES.R34.params;
@@ -136,7 +147,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     }
     return { id: r.id, widthM: w, line: straightRoadLine(r.centerline.filter(finitePt).map((p) => frame.toLocal(p))), privateLane: isPrivateLane(r) };
   });
-  const through = input.roads.filter((r, k) => allRoads[k].line.length >= 2 && polylineCrossesInterior(allRoads[k].line, ring));
+  const through = input.roads.filter((r, k) => allRoads[k].line.length >= 2 && polylineCrossesInterior(allRoads[k].line, drawnRing));
   const lanes = through.filter(isPrivateLane);
   const crossing = through.filter((r) => !isPrivateLane(r));
   const roads = allRoads.filter((_, k) => !lanes.includes(input.roads[k]));
@@ -148,8 +159,8 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     });
   }
   if (crossing.length) {
-    return fail(origin, ring, [
-      ...issues,
+    return fail(origin, restoreOrder(ring), [
+      ...restoreIssues(issues),
       { code: 'crosses-road', severity: 'error', message: `${crossing.map((r) => r.name || r.id).join(' and ')} runs through the middle of the plot. A public road cannot be built on; redraw the plot on one side of the road.` },
     ]);
   }
@@ -168,17 +179,17 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
       if (!Number.isInteger(index) || String(index) !== key || !edge || (id !== null && !edge.frontageSpans?.some(s => s.roadId === id))) {
         const name = input.roads.find(r => r.id === id)?.name || 'the selected road';
         issues.push({ code: 'frontage-override-refused', severity: 'error',
-          message: edge ? `Side ${index + 1}: ${name} has no measured adjoining public-road stretch within the width/2 + 3 m band and 20° tolerance. Choose Automatic or No road, or check the road width and plot boundary.` : 'A manual frontage choice refers to a side that does not exist. Reset the frontage choices.',
+          message: edge ? `Side ${legacyIndex(index) + 1}: ${name} has no measured adjoining public-road stretch within the width/2 + 3 m band and 20° tolerance. Choose Automatic or No road, or check the road width and plot boundary.` : 'A manual frontage choice refers to a side that does not exist. Reset the frontage choices.',
           ...(edge ? { edgeIndices: [index] } : {}) });
       } else if (frontageConflict(edge,id)) {
         frontageConflicts.push(index);
         issues.push({ code:'frontage-conflict', severity:'warning', edgeIndices:[index],
-          message:`Side ${index + 1}: the choice leaves out mapped frontage; the mapped road still limits this side. All adjoining stretches count for setbacks, height and road eligibility. Verify the road boundary and access on site.` });
+          message:`Side ${legacyIndex(index) + 1}: the choice leaves out mapped frontage; the mapped road still limits this side. All adjoining stretches count for setbacks, height and road eligibility. Verify the road boundary and access on site.` });
       }
     }
-    if (issues.some(i => i.code === 'frontage-override-refused')) return fail(origin, ring, issues);
+    if (issues.some(i => i.code === 'frontage-override-refused')) return fail(origin, restoreOrder(ring), restoreIssues(issues));
     if (Object.keys(input.frontageOverride).length) {
-      const summary = Object.entries(input.frontageOverride).map(([k,id]) => `Side ${Number(k)+1}: ${id === null ? 'no road' : input.roads.find(r=>r.id===id)?.name || id}`).join('; ');
+      const summary = Object.entries(input.frontageOverride).map(([k,id]) => `Side ${legacyIndex(Number(k))+1}: ${id === null ? 'no road' : input.roads.find(r=>r.id===id)?.name || id}`).join('; ');
       issues.push({ code: 'frontage-manual', severity: 'info', message: `Manual frontage assumption: ${summary}. Other sides are automatic. All mapped adjoining stretches still constrain R14, R17/R18 and R23 and count for road eligibility; confirm the actual road boundaries and access on site.` });
     }
   }
@@ -187,13 +198,13 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     issues.push({
       code: 'frontage-width-dependent',
       severity: 'warning',
-      message: `Edge ${h.edge + 1} runs along ${name} (centreline ${formatRoadWidth(Number(h.centerlineDistM.toFixed(3)))} m away) but is not counted as a frontage at its current width of ${formatRoadWidth(h.widthM)} m; at about ${formatWidthThreshold(h.widthNeededM, h.widthM)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
+      message: `Edge ${legacyIndex(h.edge) + 1} runs along ${name} (centreline ${formatRoadWidth(Number(h.centerlineDistM.toFixed(3)))} m away) but is not counted as a frontage at its current width of ${formatRoadWidth(h.widthM)} m; at about ${formatWidthThreshold(h.widthNeededM, h.widthM)} m or more it would be. The road setback (R14) and the high-rise frontage rule (R24) depend on this: check the road's width, or redraw the edge along the road.`,
       edgeIndices: [h.edge],
     });
   }
   if (!edgesRaw.some((e) => e.roadId)) {
-    return fail(origin, ring, [
-      ...issues,
+    return fail(origin, restoreOrder(ring), [
+      ...restoreIssues(issues),
       { code: 'no-frontage', severity: 'error', message: 'No plot edge faces a public road, so the road setback, height plane and high-rise frontage rules cannot be applied. Redraw the plot so an edge meets a public road, or check the road width if one is listed.' + (input.frontageOverride && Object.keys(input.frontageOverride).length ? ' Reset frontage choices to return to automatic detection.' : '') },
     ]);
   }
@@ -280,7 +291,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
       const key = [...disabledRules].sort().join(',');
       let parent = parents.get(key);
       if (!parent) {
-        parent = computeSiteInner({...input,options:{...opts,disabledRules}},false,parents,relaxed.length<=2);
+        parent = computeSiteInner({...originalInput,options:{...originalInput.options,disabledRules}},false,parents,relaxed.length<=2);
         parents.set(key,parent);
       }
       for (const candidate of parent.designs.filter(improvesFit)) {
@@ -313,7 +324,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
   // geometry clears the limits. Never upgrade a genuinely failed check.
   if (frontageConflicts.length) {
     const affected = new Set(['R14','R17','R18','R21','R22','R23','R24','R25','R8a','R8b']);
-    const sides = `${frontageConflicts.length === 1 ? 'side' : 'sides'} ${frontageConflicts.map(i=>i+1).join(', ')}`;
+    const sides = `${frontageConflicts.length === 1 ? 'side' : 'sides'} ${frontageConflicts.map(i=>legacyIndex(i)+1).join(', ')}`;
     for (const d of designs) for (const c of d.checks) {
       if (!affected.has(c.ruleId)) continue;
       if (c.ruleId === def.zoneUse.ruleId && !zoneUseGate(def, d, opts.stationDistanceM).needsRoad) continue;
@@ -322,7 +333,7 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     }
   }
   const assumptions = buildAssumptions({
-    input,
+    input: originalInput,
     def,
     A,
     totals,
@@ -361,18 +372,22 @@ function computeSiteInner(input: SiteInput, includeRoadScenario: boolean, parent
     }).sort((a,b)=>b.widthM-a.widthM || b.lengthM-a.lengthM || a.id.localeCompare(b.id));
     const road = candidates.length ? input.roads.find(r=>r.id===candidates[0].id) : undefined;
     if (road) {
-      const trial = computeSite({...input,roads:input.roads.map(r=>r.id===road.id?{...r,widthM:need}:r)},false);
+      const trial = computeSite({...originalInput,roads:input.roads.map(r=>r.id===road.id?{...r,widthM:need}:r)},false);
       const tower = trial.designs.find(d=>d.id==='B');
       if (tower) towerScenario = {roadId:road.id,roadName:road.name||road.id,widthM:need,gfaM2:tower.gfaM2,heightM:tower.heightM,units:tower.units,feasible:tower.feasible,checks:tower.checks};
     }
   }
-  for (const d of designs) discloseDisabledChecks(d,opts);
+  for (const d of designs) {
+    discloseDisabledChecks(d,opts);
+    const sizeNotice = d.checks.find(c => c.ruleId === 'ASSUMPTION' && c.label === 'Unit / room size');
+    if (sizeNotice) d.summary += ' ' + sizeNotice.actual;
+  }
   return {
     ok: true,
-    issues,
+    issues: restoreIssues(issues),
     origin,
-    plotLocal: ring,
-    edges: outEdges,
+    plotLocal: restoreOrder(ring),
+    edges: restoreOrder(outEdges).map((e,index) => ({...e,index})),
     rules: ruleEvals(input, def, edges, gov.widerRoadId, new Set(planes.filter(p=>p.frontage).map(planeRoad)).size > 1, gov.pieces.some((p) => p.ruleId === 'R17'), designs[1].gfaM2, low.envelope, high.envelope, water.near),
     totals,
     envelopes: { lowrise: low.envelope, highrise: high.envelope },

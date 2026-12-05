@@ -32,10 +32,10 @@ export function distToSegment(p: XY, a: XY, b: XY): number {
 }
 
 /**
- * Drop the closing vertex, duplicate and collinear vertices, and merge edges shorter
- * than ASSUMPTIONS.minEdgeM. `sourceEdge[k]` is the drawn edge index where cleaned edge k starts.
+ * Historical side numbering, only for decoding links written before conservative cleaning.
+ * Never use this geometry for site calculations.
  */
-export function cleanRing(input: Ring): { ring: Ring; sourceEdge: number[]; merged: number } {
+export function legacyCleanRing(input: Ring): { ring: Ring; sourceEdge: number[]; merged: number } {
   let pts = input.map((p, i) => ({ p, i }));
   if (pts.length > 1 && dist(pts[0].p, pts[pts.length - 1].p) < EPS) pts.pop();
   let merged = 0;
@@ -79,6 +79,26 @@ export function cleanRing(input: Ring): { ring: Ring; sourceEdge: number[]; merg
   return { ring: pts.map((x) => x.p), sourceEdge: pts.map((x) => x.i), merged };
 }
 
+/** Remove only redundant vertices; retain even very short real corners. */
+export function cleanRing(input: Ring): { ring: Ring; sourceEdge: number[] } {
+  const pts = input.map((p, i) => ({ p, i })).filter(({p}, i) =>
+    i === 0 || dist(p, input[i - 1]) !== 0);
+  if (pts.length > 1 && dist(pts[0].p, pts[pts.length - 1].p) === 0) pts.pop();
+  for (let k = 0; k < pts.length && pts.length > 3; k++) {
+    const prev = pts[(k - 1 + pts.length) % pts.length].p;
+    const cur = pts[k].p;
+    const next = pts[(k + 1) % pts.length].p;
+    // Only between the endpoints, not a reversal/spike. One micrometre
+    // permits geographic-coordinate arithmetic noise, not a land setback.
+    if (distToSegment(cur, prev, next) <= 1e-6 &&
+        (cur[0]-prev[0])*(cur[0]-next[0]) + (cur[1]-prev[1])*(cur[1]-next[1]) <= 0) {
+      pts.splice(k, 1);
+      k = -1;
+    }
+  }
+  return { ring: pts.map(x => x.p), sourceEdge: pts.map(x => x.i) };
+}
+
 function orient(a: XY, b: XY, c: XY): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 }
@@ -94,7 +114,7 @@ function properCross(a: XY, b: XY, c: XY, d: XY): boolean {
 
 /** Validate a ring (open, any orientation). Edge indices in issues refer to this ring. */
 export function validateRing(ring: Ring): Issue[] {
-  const r = ring.length > 1 && dist(ring[0], ring[ring.length - 1]) < EPS ? ring.slice(0, -1) : ring;
+  const r = ring.length > 1 && dist(ring[0], ring[ring.length - 1]) === 0 ? ring.slice(0, -1) : ring;
   const n = r.length;
   if (n < 3) {
     return [{ code: 'too-few-vertices', severity: 'error', message: 'A plot needs at least three corners. Keep drawing, then close the shape.' }];

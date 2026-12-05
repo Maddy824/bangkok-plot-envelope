@@ -1,3 +1,4 @@
+import { schemeEnvelope } from './engine/designStatus';
 // One store for the whole app. Inputs live here; the engine result is derived from them.
 // Input changes are coalesced: however many arrive in a frame (a vertex drag, typing a width), the
 // engine input is rebuilt once on the next animation frame with the latest inputs. computeSite runs
@@ -116,6 +117,7 @@ export const useApp = create<AppState>((set, get) => {
   // Coalescing: inputs are written at once (the panel reflects them immediately); the engine input is
   // rebuilt once per animation frame on whatever the inputs are by then and sent to the site worker.
   let frame = 0;
+  let restoringEnvelope = false;
   const flush = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -137,7 +139,14 @@ export const useApp = create<AppState>((set, get) => {
         // may resolve the user's selection. Width controls always show the latest input.
         const settled = v === current.inputVersion;
         const design = settled ? restoredDesign(result.designs, selected) : selected;
-        set({ ...value, siteFailed: false, roadRows: settled ? value.roadRows : value.roadRows.map(row => requestedWidth(row, current.widthOverrides)), result, design, ...(design !== selected ? {regime:result.designs.find(d=>d.id===design)?.isHighRise ? 'highrise' as const : 'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
+        const previousScheme = current.result?.designs.find(d => d.id === selected);
+        const nextScheme = result.designs.find(d => d.id === design);
+        // Follow the selected scheme's actual envelope unless the user is
+        // deliberately comparing the other volume.
+        const followingScheme = current.regime === (previousScheme ? schemeEnvelope(previousScheme) : selected === 'B' ? 'highrise' : 'lowrise');
+        const regime = settled && nextScheme && (design !== selected || (!restoringEnvelope && followingScheme)) ? schemeEnvelope(nextScheme) : current.regime;
+        if (settled) restoringEnvelope = false;
+        set({ ...value, siteFailed: false, roadRows: settled ? value.roadRows : value.roadRows.map(row => requestedWidth(row, current.widthOverrides)), result, design, regime, computeMs: ms, resultVersion: v });
       },
       (err) => {
         if (err instanceof Superseded || v !== get().inputVersion || v <= get().resultVersion) return;
@@ -191,15 +200,21 @@ export const useApp = create<AppState>((set, get) => {
       update({ data });
     },
     retry: () => update({}),
-    setPlot: (plot, opts) => update({
-      plot, drawMessage: null, hoverSide: null, coordinateDraft: null, coordinateError: false,
-      plotPlacement: get().plotPlacement + (opts?.edit ? 0 : 1),
-      frontageOverride: retainFrontage(get().plot, plot, get().frontageOverride),
-      ...(!plot ? { widthOverrides: {} } : {}),
-    }, opts?.now),
+    setPlot: (plot, opts) => {
+      restoringEnvelope = false;
+      update({
+        plot, drawMessage: null, hoverSide: null, coordinateDraft: null, coordinateError: false,
+        plotPlacement: get().plotPlacement + (opts?.edit ? 0 : 1),
+        frontageOverride: retainFrontage(get().plot, plot, get().frontageOverride),
+        ...(!plot ? { widthOverrides: {} } : {}),
+      }, opts?.now);
+    },
     setCoordinateDraft: (coordinateDraft) => set({ coordinateDraft }),
     setCoordinateError: (coordinateError) => set({ coordinateError }),
-    setShowMassing: (showMassing) => set({ showMassing }),
+    setShowMassing: (showMassing) => {
+      const d = get().result?.designs.find(d => d.id === get().design);
+      set({ showMassing, ...(showMassing && d ? { regime: schemeEnvelope(d) } : {}) });
+    },
     resetSettings: () => update({ buildingType: 'condo', disabledRules: [], farBonusPct: 0, unitMix: null }),
     setFrontage: (index, road) => {
       if (!plotSides(get().plot).some(s => s.index === index)) return;
@@ -225,14 +240,18 @@ export const useApp = create<AppState>((set, get) => {
     setUnitMix: (unitMix) => update({ unitMix }),
     setRegime: (regime) => set({ regime }),
     setDesign: (design) => {
+      restoringEnvelope = false;
       // Design A is the mid-rise, B the tower: follow with the matching envelope.
       const r = get().result?.designs.find((d) => d.id === design);
-      set({ design, regime: r ? (r.isHighRise ? 'highrise' : 'lowrise') : get().regime });
+      set({ design, regime: r ? schemeEnvelope(r) : get().regime });
     },
     setHoverRule: (hoverRule) => {
       if (get().hoverRule !== hoverRule) set({ hoverRule });
     },
     setDrawMessage: (drawMessage) => set({ drawMessage }),
-    hydrate: (p) => update({ ...p, ...(Object.hasOwn(p, 'plot') ? { coordinateDraft: null, coordinateError: false, hoverSide: null } : {}) }),
+    hydrate: (p) => {
+      restoringEnvelope = !!p.plot && p.regime !== undefined;
+      update({ ...p, ...(Object.hasOwn(p, 'plot') ? { coordinateDraft: null, coordinateError: false, hoverSide: null } : {}) });
+    },
   };
 });

@@ -40,7 +40,7 @@ function usePlotArea(): number {
 
 export function heightsOf(d: Design): HeightReport & { reported: boolean } {
   if (d.heights) return { ...d.heights, reported: true };
-  return { roofDeckM: d.roofDeckM, topM: d.heightM, highRiseLineM: 23, isHighRise: d.isHighRise, heightPlaneMarginM: NaN, reported: false };
+  return { roofDeckM: d.roofDeckM, topM: d.heightM, highRiseLineM: 23, isHighRise: d.isHighRise, heightPlaneMarginM: null, reported: false };
 }
 
 /** "Roof deck 22.5 m (23 m high-rise line, R19) · Top 24.0 m (height plane, R17)" as two lines. */

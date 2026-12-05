@@ -155,7 +155,7 @@ describe('rule toggles',()=>{
           mustFail('R5',d.openLandM2<t.osrPct/100*d.gfaM2-1e-6);
           mustFail(def.openSpaceRuleId,d.openLandM2<t.openSpacePctOfPlot/100*t.plotAreaM2-1e-6);
           mustFail(def.parking.ruleId,d.parkingProvided<d.parkingRequired);
-          if(!off.includes('R17') && d.heights!.heightPlaneMarginM < -ASSUMPTIONS.heightPlaneToleranceM) {
+          if(!off.includes('R17') && (d.heights!.heightPlaneMarginM ?? 0) < -ASSUMPTIONS.heightPlaneToleranceM) {
             expect(d.checks.some(c=>['R17','R18'].includes(c.ruleId)&&c.status==='fail')).toBe(true);
           }
           if(d.isHighRise || d.id==='B') {
@@ -213,11 +213,11 @@ describe('rule toggles',()=>{
     expect(rulesToPrint(result,false).map(r=>r.id)).toEqual(['R19','R20']);
     expect(result.rules.every(r=>!r.enabled && /not checked/i.test(r.value))).toBe(true);
   });
-  it('preserves complete all-on baseline results apart from the corrected parking advice',()=>{
+  it('preserves complete all-on baseline results apart from parking advice and envelope provenance',()=>{
     // Hashes from the original all-on runs, removing only the separately
-    // tested parking sensitivity assumption whose wording now reflects its checks.
+    // tested parking sensitivity assumption and the new envelope provenance field.
     const hash=(r:SiteResult)=>createHash('sha256').update(JSON.stringify({
-      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa'),
+      ...r,designs:r.designs.map(({envelopeRegime,...d})=>d),assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa'),
     })).digest('hex');
     expect(hash(computeSite(example))).toBe('e61fec7b0cbd849cca12a6bde4c4b8239d216ada57f08a8de324be35c6b66c1e');
     expect(fixtures.map(p=>hash(run(p)))).toEqual([

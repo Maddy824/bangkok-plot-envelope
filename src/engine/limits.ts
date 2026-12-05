@@ -1,3 +1,4 @@
+import { schemeEnvelope } from './designStatus';
 // What limits this plot: for each rule that can be switched off and could bind, recompute with only
 // that rule off and report the extra FAR-counted floor area (best design) and envelope volume it would release.
 import type { Design, LimitRow, LimitsResult, SiteInput, SiteResult } from './types';
@@ -49,7 +50,7 @@ export function computeLimits(input: SiteInput): LimitsResult {
   if (!base.ok || !base.envelopes) return { baselineBestGfaM2: 0, rows: [], computeMs: performance.now() - t0 };
   const b = bestDesign(base.designs, 'farAreaM2');
   const baseArea = b.design?.farAreaM2 ?? 0;
-  const regime: 'lowrise' | 'highrise' = b.design?.isHighRise ? 'highrise' : 'lowrise';
+  const regime: 'lowrise' | 'highrise' = b.design ? schemeEnvelope(b.design) : 'lowrise';
   const baseVol = base.envelopes[regime].volumeM3;
   const which = b.feasible ? 'best feasible design' : 'best usable design (none is feasible as drawn)';
   const regimeWord = regime === 'highrise' ? 'high-rise' : 'low-rise';

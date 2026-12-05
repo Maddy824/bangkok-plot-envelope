@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { EXAMPLE_PLOT } from '../src/ui/format';
+import { RULES } from '../src/engine/rules';
+import { makeFrame } from '../src/engine/geo';
+import type { XY } from '../src/engine/types';
 
 async function load(page: Page) {
   await page.goto('/');
@@ -171,4 +174,104 @@ test('volume warms with the map while share sheet and sun modules remain on dema
   await page.getByTestId('share-study').click();
   await expect(page.getByTestId('report')).toBeVisible();
   expect(loaded('/ui/report/Report.tsx')).toBe(true);
+});
+
+test('context loss after loading keeps numbers readable and keeps offering reload after genuine context restoration', async ({ page }) => {
+  await load(page);
+  await example(page);
+  await page.waitForFunction(() => document.body.dataset.mapReady === '1' && Number(document.body.dataset.envelopeVersion ?? 0) > 0);
+  const before = await page.evaluate(() => window.__app.getResult()?.designs.map(d => d.gfaM2));
+  await expect(page.getByTestId('study-summary')).toBeVisible();
+  const supported = await page.evaluate(() => {
+    const canvas = window.__app.map!.getCanvas();
+    const gl = canvas.getContext('webgl2');
+    const extension = gl?.getExtension('WEBGL_lose_context');
+    if (!extension) return false;
+    (window as Window & { restoreGraphics?: () => void }).restoreGraphics = () => extension.restoreContext();
+    canvas.addEventListener('webglcontextrestored', () => { document.body.dataset.graphicsRestored = '1'; }, { once: true });
+    extension.loseContext();
+    return true;
+  });
+  test.skip(!supported, 'The browser does not expose WEBGL_lose_context');
+  const notice = page.getByTestId('webgl-context-notice');
+  await expect(notice).toContainText('3D map lost');
+  await expect(notice.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  await expect(page.getByTestId('result-status')).toContainText('Study updated');
+  await expect(page.getByTestId('study-summary')).toBeVisible();
+  expect(await page.evaluate(() => window.__app.getResult()?.designs.map(d => d.gfaM2))).toEqual(before);
+  await page.evaluate(() => (window as Window & { restoreGraphics?: () => void }).restoreGraphics!());
+  await page.waitForFunction(() => document.body.dataset.graphicsRestored === '1');
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit corners' })).toBeDisabled();
+  expect(await page.evaluate(() => document.body.dataset.mapReady)).toBeUndefined();
+});
+
+
+test('damaged shared settings disclose their fallbacks and retain the mapped road width', async ({ page }) => {
+  const plot = EXAMPLE_PLOT.map(p => p.join(',')).join(';');
+  await page.goto('/#p=' + plot + '&t=condo&w=osm-24910882:&b=bad&r=old&d=old');
+  await page.waitForFunction(() => window.__app.isSettled() && !!window.__app.getResult(), null, { timeout: 40_000 });
+  const issues = page.getByTestId('issues');
+  await expect(issues).toContainText('osm-24910882');
+  await expect(issues).toContainText('mapped road width applies');
+  await expect(issues).toContainText('using 0%');
+  await expect(issues).toContainText('using low-rise');
+  await expect(issues).toContainText('starting with scheme A');
+  await expect(page.getByRole('spinbutton', { name: 'Width of Soi Phrom Chit in metres' })).toHaveValue('9.5');
+  await expect(page.getByTestId('summary-scheme-A')).toBeVisible();
+});
+
+test('comparing another envelope hides the incompatible scheme and selecting it again restores its envelope', async ({ page }) => {
+  await load(page);
+  await example(page);
+  await expect(page.getByTestId('scheme-map-label')).toContainText('Scheme A');
+  const volume = page.getByRole('group', { name: 'Volume shown', exact: true });
+  await volume.getByRole('button', { name: 'High-rise / XL' }).click();
+  await expect(page.getByTestId('scheme-map-label')).toHaveCount(0);
+  await expect(page.getByTestId('scheme-envelope-notice')).toContainText('Scheme A is hidden');
+  await page.getByTestId('summary-scheme-A').click();
+  await expect(volume.getByRole('button', { name: 'Low-rise' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('scheme-map-label')).toContainText('Scheme A');
+  await expect(page.getByTestId('scheme-envelope-notice')).toHaveCount(0);
+
+  // The rule-off hotel A is physically taller than the high-rise display cap.
+  // It still comes from the threshold-relaxed low-rise search, not that volume.
+  const off = Object.keys(RULES).filter(id => id !== 'R28' && id !== 'R30').join(',');
+  await page.goto('/#p=' + EXAMPLE_PLOT.map(p => p.join(',')).join(';') + '&t=hotel&off=' + off);
+  await page.waitForFunction(() => {
+    const result = window.__app.getResult();
+    return window.__app.isSettled() && !!result?.designs[0]?.isHighRise &&
+      result.designs[0].heightM > result.envelopes!.highrise.maxHeightM;
+  }, null, { timeout: 40_000 });
+  await expect(volume.getByRole('button', { name: 'Low-rise' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('scheme-map-label')).toContainText('Scheme A');
+});
+
+test('a shared retained tower comparison keeps the deliberately selected low-rise volume', async ({ page }) => {
+  const frame = makeFrame([100.57,13.737]);
+  const ll = (points: XY[]) => points.map(frame.toLngLat);
+  const plot = ll([[0,0],[30,0],[30,120],[0,120]]);
+  const featureCollection = (features: unknown[]) => ({type:'FeatureCollection',features});
+  await page.route('**/data/zones.geojson', route => route.fulfill({json:featureCollection([{
+    type:'Feature',properties:{code:'ย.10-4',zone:'ย.10',colour:'#774533'},
+    geometry:{type:'Polygon',coordinates:[ll([[-100,-100],[200,-100],[200,200],[-100,200],[-100,-100]])]},
+  }])}));
+  await page.route('**/data/roads.geojson', route => route.fulfill({json:featureCollection([{
+    type:'Feature',properties:{id:'r',name:'South road',width:12,wsrc:'bma',cls:'primary'},
+    geometry:{type:'LineString',coordinates:ll([[-100,-6],[200,-6]])},
+  }])}));
+  for (const name of ['stations','waterways','buildings'])
+    await page.route('**/data/'+name+'.geojson', route => route.fulfill({json:featureCollection([])}));
+  await page.goto('/#p='+plot.map(p=>p.join(',')).join(';')+'&t=condo&off=R13');
+  await page.waitForFunction(() => window.__app.isSettled() && window.__app.getResult()?.designs.some(d=>d.id==='C' && d.envelopeRegime==='highrise'), null, {timeout:40_000});
+  await page.getByTestId('summary-scheme-C').click();
+  const volume = page.getByRole('group',{name:'Volume shown',exact:true});
+  await expect(volume.getByRole('button',{name:'High-rise / XL'})).toHaveAttribute('aria-pressed','true');
+  await volume.getByRole('button',{name:'Low-rise'}).click();
+  await expect(page.getByTestId('scheme-envelope-notice')).toContainText('Scheme C is hidden');
+  await page.reload();
+  await page.waitForFunction(() => window.__app.isSettled() && !!window.__app.getResult(), null, {timeout:40_000});
+  await expect(volume.getByRole('button',{name:'Low-rise'})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByTestId('scheme-envelope-notice')).toContainText('Scheme C is hidden');
+  await expect(page.getByTestId('scheme-map-label')).toHaveCount(0);
 });

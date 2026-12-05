@@ -157,6 +157,8 @@ export interface Check {
 
 export interface Design {
   id: 'A' | 'B' | 'C';
+  /** The envelope used to generate these plates, independent of legal classification. */
+  envelopeRegime?: 'lowrise' | 'highrise';
   name: string; // e.g. 'Mid-rise below 23 m'
   summary: string; // one sentence on what limits it
   floors: Floor[];
@@ -265,7 +267,7 @@ export interface HeightReport {
   topM: number; // ground to the highest point (parapet / roof structures): tested against the height plane (R17)
   highRiseLineM: number; // 23.00
   isHighRise: boolean; // roofDeckM >= highRiseLineM || GFA >= 10,000 m²
-  heightPlaneMarginM: number; // min over plate vertices of (plane height − topM); >= -ASSUMPTIONS.heightPlaneToleranceM passes
+  heightPlaneMarginM: number | null; // null when no plane or no plates; otherwise min over plate vertices of (plane height − topM); >= -ASSUMPTIONS.heightPlaneToleranceM passes
 }
 
 export interface LimitRow {

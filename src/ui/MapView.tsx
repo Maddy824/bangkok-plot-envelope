@@ -78,6 +78,7 @@ function webgl2Available(): boolean {
 export function MapView({ showMassing }: { showMassing: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const mapStatus = useApp(s => s.mapStatus);
 
   const showMassingRef = useRef(showMassing);
@@ -130,6 +131,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     map.addControl(new NavigationControl({ visualizePitch: true }), window.innerWidth < 900 ? 'top-right' : 'bottom-right');
 
     let loaded = false;
+    let graphicsLost = false;
     let fallback = false;
     const useFallback = () => {
       if (loaded || fallback) return;
@@ -185,8 +187,18 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       canvasHeight = map.getContainer().clientHeight;
       perfMark('map-resize', { width: map.getCanvas().width, height: map.getCanvas().height, ratio: map.getPixelRatio() });
     });
-    map.on('webglcontextlost', () => perfMark('webgl-context-lost'));
-    map.on('webglcontextrestored', () => perfMark('webgl-context-restored'));
+    map.on('webglcontextlost', () => {
+      perfMark('webgl-context-lost');
+      graphicsLost = true;
+      setContextLost(true);
+      delete document.body.dataset.mapReady;
+      useApp.getState().setMapStatus('unavailable');
+    });
+    map.on('webglcontextrestored', () => {
+      perfMark('webgl-context-restored');
+      // MapLibre restoration does not rebuild the existing Deck overlay.
+      // Keep the reload notice rather than claim the volume is ready.
+    });
     const resetQuality = () => {
       if (qualityFrame) cancelAnimationFrame(qualityFrame);
       qualityFrame = 0;
@@ -254,6 +266,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       });
     });
     const refresh = () => {
+      if (graphicsLost) return;
       if (!overlay || !layerModule) {
         if (loaded && useApp.getState().result?.envelopes) void ensureOverlay();
         return;
@@ -623,13 +636,13 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     };
 
     const ensureOverlay = async () => {
-      if (overlay || overlayLoading || disposed) return;
+      if (overlay || overlayLoading || disposed || graphicsLost) return;
       overlayLoading = true;
       const preloadStart = perfStart();
       try {
         const [deck, layers] = await Promise.all([import('@deck.gl/maplibre'), import('./layers')]);
         perfEnd('renderer-import', preloadStart);
-        if (disposed) return;
+        if (disposed || graphicsLost) return;
         const attachStart = perfStart();
         layerModule = layers;
         overlay = new deck.MapLibreOverlay({
@@ -660,6 +673,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     layout.observe(el.current);
 
     map.on('load', () => {
+      if (graphicsLost) return;
       loaded = true;
       useApp.getState().setMapStatus('ready');
       window.clearTimeout(fallbackTimer);
@@ -744,7 +758,13 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
   return (
     <div className="relative h-full w-full">
       <div ref={el} className="h-full w-full" data-testid="map" />
-      {mapStatus === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-content-center bg-[var(--c-ground)] text-sm" role="status">Loading the 3D map…</div>}
+      {contextLost && <div data-testid="webgl-context-notice" role="alert" className="absolute inset-0 z-10 grid place-content-center bg-[var(--c-ground)] p-3">
+        <div className="card max-w-sm p-3 text-sm">
+          <p>The 3D map lost its graphics connection. The study numbers are still available. Reload the page to recover the map.</p>
+          <button className="btn mt-2" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      </div>}
+      {!contextLost && mapStatus === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-content-center bg-[var(--c-ground)] text-sm" role="status">Loading the 3D map…</div>}
 
 
     </div>

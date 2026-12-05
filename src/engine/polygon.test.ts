@@ -22,11 +22,9 @@ describe('polygon basics', () => {
     expect(ring).toEqual([[0, 0], [10, 0], [10, 10], [0, 10]]);
   });
 
-  it('clean merges edges shorter than 0.5 m', () => {
+  it('clean retains real corners even on edges shorter than 0.5 m', () => {
     const r: Ring = [[0, 0], [20, 0], [20.2, 0.1], [20, 20], [0, 20]];
-    const { ring, merged } = cleanRing(r);
-    expect(ring.length).toBe(4);
-    expect(merged).toBeGreaterThan(0);
+    expect(cleanRing(r).ring).toEqual(r);
   });
 
   it('clean keeps a map to source edge indices', () => {
