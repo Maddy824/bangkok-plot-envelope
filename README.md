@@ -46,7 +46,7 @@ npm run preview         # http://localhost:4173/bangkok-plot-envelope/
 E2E_PORT=5190 npm run e2e
 ```
 
-Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit 5344d9b, 526 unit tests in 47 files and the production build pass; all 66 browser tests in 10 files passed on this machine at 04:25 IST, 5 Dec 2026. Tenth-review local verification: 543 unit tests in 48 files and the production build pass, including the engine timing guards. Updated browser specs are discovered; execution was blocked by loopback listen permission in this session.
+Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordinates or the example without the map. Browser tests use system Chrome. At commit e8187d3, all 547 unit tests in 49 files pass; all 67 browser tests in 10 files passed on this machine on 5 Dec 2026.
 
 ## Sources and implementation
 
@@ -60,7 +60,7 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 - Concept-stage only, not legal advice or a surveyed boundary. No cadastre. Verify the official zone map, widths, public-road status and onward access. Other zones and unmapped plots are unsupported; zone shares of at least 1% in another zone or total mapped coverage below 99% are refused.
 - Plot area 100–50,000 m², at most 200 corners; no self-crossings. Public roads through the plot are refused; overlap with mapped uncovered water warns, and ≥99% water overlap refuses the plot. Unregistered OSM service lanes are assumed private. Road right-of-way overlaps are warned about, and covered waterways are flagged, not set back from.
-- Open-land planting, floor heights, daylight depth, room/unit mix and parking efficiency are assumptions. Underground floors are not designed. Parking follows area/count formulas; actual bays, aisles, driveways, fire stairs and detailed fire-lane layout are not modelled. R25 screens access width including narrow necks.
+- Open-land planting, floor heights, daylight depth, room/unit mix and parking efficiency are assumptions. Every usable floor plate (including lobby and parking) must contain a clear 12 m diameter in plan and have at least 300 m² gross area; these are design assumptions, not law. Underground floors are not designed. Parking follows area/count formulas; actual bays, aisles, driveways, fire stairs and detailed fire-lane layout are not modelled. R25 screens access width including narrow necks.
 - Special-area ordinances, airport height surfaces and EIA determination are not checked. The commonly cited EIA threshold is unverified and only a warning. R31 checks unit size, not bedroom layout.
 - Massing is a bounded search, not proof of global maximum or monotonic floor area as road widths change. Rule switches and bonuses are scenarios, not exemptions or approvals.
 - Seven-decimal drawing-coordinate rounding can split a nearly collinear cleaned side after an unrelated corner edit; its saved manual choice can be lost. Check and reselect the frontage after such an edit. Choices are not transferred onto newly split sides.
@@ -70,15 +70,15 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 ## Performance
 
-Latest live production measurements, 5 Dec 2026, 04:29–04:31 IST, commit 5344d9b. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
+Latest live production measurements, 5 Dec 2026, 05:46–05:48 IST, commit e8187d3. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
 
 | Run | GPU | First map (ms) | First envelope (ms) | Orbit p95 (ms) | Huge plot: longest observed long task (ms) | Huge plot frames (~1.8 s) |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | Apple M4 Max | 1,078 | 425 | 16.7 | none recorded | 74 |
-| 2 | Apple M4 Max | 1,731 | 448 | 16.7 | none recorded | 71 |
-| 3 | Apple M4 Max | 1,111 | 438 | 16.7 | none recorded | 72 |
-| 1 | SwiftShader | 2,624 | 553 | 33.4 | none recorded | 53 |
-| 2 | SwiftShader | 1,996 | 568 | 33.4 | 53 | 55 |
-| 3 | SwiftShader | 2,284 | 636 | 33.4 | none recorded | 55 |
+| 1 | Apple M4 Max | 1,067 | 416 | 16.7 | none recorded | 70 |
+| 2 | Apple M4 Max | 1,611 | 410 | 16.7 | 59 | 69 |
+| 3 | Apple M4 Max | 1,106 | 434 | 16.8 | 52 | 68 |
+| 1 | SwiftShader | 2,586 | 695 | 49.9 | none recorded | 58 |
+| 2 | SwiftShader | 1,958 | 708 | 50.0 | 52 | 55 |
+| 3 | SwiftShader | 2,272 | 692 | 50.0 | none recorded | 53 |
 
-SwiftShader orbit averaged 34.8, 36 and 33.9 fps respectively; real GPU hit the 60 Hz display cap. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a task above 50 ms in one of six runs (53 ms), below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
+SwiftShader orbit averaged 29.3, 31.6 and 33.2 fps respectively; real GPU hit the 60 Hz display cap. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a task above 50 ms in three of six runs (59, 52 and 52 ms), all below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
