@@ -185,8 +185,7 @@ describe('plot shapes', () => {
       const res = computeSite(input(plot, roads));
       expect(res.ok).toBe(true);
       for (const d of res.designs) checkMassing(res, d);
-      if (label.startsWith('thin')) expect(design(res, 'A').gfaM2).toBe(0);
-      else expect(design(res, 'A').gfaM2).toBeGreaterThan(0);
+      expect(design(res, 'A').gfaM2).toBeGreaterThan(0);
     });
   }
 });

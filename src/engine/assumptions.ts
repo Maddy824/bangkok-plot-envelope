@@ -3,7 +3,7 @@
 import type { AssumptionItem, Design, Envelope, SiteInput, Totals, UnitMixEntry } from './types';
 import { ASSUMPTIONS, RULES, ruleEnabled, type BuildingTypeDef } from './rules';
 import { formatRoadWidth, plausibleRange } from './roadWidth';
-import { MASSING, PLATE_WIDTH_TOLERANCE_M } from './massing';
+import { MASSING } from './massing';
 import { multiArea } from './clip';
 import { hasUsableMassing } from './designStatus';
 import { roadSetbackStretches } from './setbacks';
@@ -190,12 +190,12 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
   }
 
   out.push({
-    id: 'usable-plate',
-    label: 'Minimum usable floor plate',
-    value: `${ASSUMPTIONS.minPlateWidthM} m minimum width (clear diameter in plan, ${PLATE_WIDTH_TOLERANCE_M * 1000} mm geometry tolerance); ${MASSING.minPlateM2} m² minimum gross area per connected part of every floor, including lobby and parking`,
-    basis: 'Design assumption; not law. Allows two 5 m room/unit depths and a 2 m corridor, with area for circulation and core. Narrow dead-end wings and undersized detached parts are excluded before counting area, units and parking.',
-    ifWrong: 'A narrower single-loaded layout or a smaller core could make some rejected plates viable; detailed room, core and parking layouts are not modelled.',
-    ruleIds: ['R14', 'R21', 'R23'],
+    id: 'whole-floor-width',
+    label: 'Degenerate floor plates',
+    value: `Reject a whole floor if any connected part has mean width (2 × area / perimeter) below ${ASSUMPTIONS.minPlateMeanWidthM} m. Narrower wings and appendages within a floor are not checked.`,
+    basis: 'Design assumption, not law. This only excludes degenerate strips: even a 6 × 6 m square (36 m²) has mean width 3 m, and ordinary building plates are much larger.',
+    ifWrong: 'A detailed floor layout is needed to verify usable widths, rooms, corridors and access; gross areas and unit counts may overestimate usable space.',
+    ruleIds: ['R14', 'R17', 'R21', 'R23'],
     severity: 'medium',
   });
 
