@@ -6,9 +6,10 @@ import type { BuildingType, LngLat, UnitMixEntry } from '../engine/types';
 import { plotSides } from '../engine/plotSides';
 import { BUILDING_TYPES } from '../engine/rules';
 import type { AppState, DesignId, Regime } from '../store';
+import { TIME_MIN, TIME_MAX, validDateISO } from './sun/time';
 import { checkLabel, checkShare, checkSize, MAX_ROWS } from './assumptions/unitMix';
 
-type HashState = Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'> & Partial<Pick<AppState, 'frontageOverride'>>;
+type HashState = Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'> & Partial<Pick<AppState, 'frontageOverride' | 'showMassing'>> & { sun?: { dateISO: string; minutes: number } | null };
 type Saved = Partial<HashState>;
 
 const isBuildingType = (t: string) => Object.prototype.hasOwnProperty.call(BUILDING_TYPES, t);
@@ -38,6 +39,16 @@ export function decodeUnitMix(raw: string): { mix: UnitMixEntry[] } | { problem:
   return { mix };
 }
 
+/** Only discrete user actions establish history entries; result updates can only amend them. */
+export function historyChange(s: AppState, p: AppState): 'push' | 'replace' | null {
+  if (s.plotPlacement !== p.plotPlacement || s.buildingType !== p.buildingType) return 'push';
+  if (s.plot !== p.plot || s.widthOverrides !== p.widthOverrides ||
+      s.frontageOverride !== p.frontageOverride || s.disabledRules !== p.disabledRules ||
+      s.farBonusPct !== p.farBonusPct || s.design !== p.design || s.regime !== p.regime ||
+      s.unitMix !== p.unitMix || s.showMassing !== p.showMassing) return 'replace';
+  return null;
+}
+
 export function encodeHash(s: HashState): string {
   const parts: string[] = [];
   // Number-to-string preserves the exact binary coordinates on parse; fixed decimal
@@ -53,12 +64,14 @@ export function encodeHash(s: HashState): string {
   if (s.design !== 'A') parts.push('d=' + s.design);
   if (s.regime !== 'lowrise') parts.push('r=' + s.regime);
   if (s.unitMix) parts.push('u=' + encodeUnitMix(s.unitMix));
+  if (s.showMassing === false) parts.push('scheme=hidden');
+  if (s.sun) parts.push('sun=' + s.sun.dateISO + ':' + s.sun.minutes);
   return '#' + parts.join('&');
 }
 
 /** Max corners accepted from a link (the engine refuses more; this stops a huge hash before any work). */
 export const MAX_HASH_CORNERS = 200;
-const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u', 'f'];
+const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u', 'f', 'scheme', 'sun'];
 const decode = (x: string) => {
   try {
     return decodeURIComponent(x);
@@ -151,6 +164,19 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   if (d === 'A' || d === 'B' || d === 'C') out.design = d as DesignId;
   const r = params.get('r');
   if (r === 'lowrise' || r === 'highrise') out.regime = r as Regime;
+  const scheme = params.get('scheme');
+  if (scheme !== null) {
+    if (scheme === 'hidden' && params.getAll('scheme').length === 1) out.showMassing = false;
+    else more.push('The scheme visibility in this link was not used.');
+  }
+  const sun = params.get('sun');
+  if (sun !== null) {
+    const match = /^(\d{4}-\d{2}-\d{2}):(\d{1,4})$/.exec(sun);
+    const minutes = Number(match?.[2]);
+    if (match && validDateISO(match[1]) && minutes >= TIME_MIN && minutes <= TIME_MAX && params.getAll('sun').length === 1 && out.plot)
+      out.sun = { dateISO: match[1], minutes };
+    else more.push('The sun date or time in this link was not used.');
+  }
   if (more.length) problem = [problem, ...more].filter(Boolean).join(' ');
   return { saved: out, problem };
 }
@@ -161,7 +187,7 @@ export function restoreHash(hash: string): { saved: Required<HashState>; problem
   return {
     saved: {
       plot: null, buildingType: 'condo', widthOverrides: {}, frontageOverride: {},
-      disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null,
+      disabledRules: [], farBonusPct: 0, design: 'A', regime: 'lowrise', unitMix: null, showMassing: true, sun: null,
       ...saved,
     },
     problem,

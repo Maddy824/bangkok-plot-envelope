@@ -101,8 +101,6 @@ export function SunControl({ showMassing, compact }: { showMassing: boolean; com
   useEffect(() => {
     installHook();
     startSunController();
-    useSun.getState().setOn(true);
-    return () => useSun.getState().setOn(false);
   }, []);
   useEffect(() => useSun.getState().setSchemeShown(showMassing), [showMassing]);
   useEffect(() => {

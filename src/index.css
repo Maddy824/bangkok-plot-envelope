@@ -124,7 +124,8 @@ button:disabled {
   font-size: 15px;
   font-weight: 600;
 }
-.btn[aria-pressed='true'] {
+.btn[aria-pressed='true'],
+.btn[aria-pressed='true']:hover:not(:disabled) {
   background: var(--c-ink);
   border-color: var(--c-ink);
   color: #fff;

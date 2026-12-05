@@ -24,6 +24,10 @@ export interface AppState {
   setMapQuality(quality: AppState['mapQuality']): void;
   plot: LngLat[] | null;
   buildingType: BuildingType;
+  plotPlacement: number;
+  coordinateDraft: string | null;
+  coordinateError: boolean;
+  showMassing: boolean;
   widthOverrides: Record<string, number>;
   frontageOverride: FrontageOverride;
   hoverSide: [LngLat, LngLat] | null;
@@ -51,8 +55,12 @@ export interface AppState {
 
   setData(d: SiteData): void;
   retry(): void;
-  /** `now`: rebuild the input and send it at once instead of on the next frame (end of a drag). */
-  setPlot(p: LngLat[] | null, opts?: { now?: boolean }): void;
+  /** `now`: send at once. `edit`: change corners without establishing a new history entry. */
+  setPlot(p: LngLat[] | null, opts?: { now?: boolean; edit?: boolean }): void;
+  setCoordinateDraft(text: string | null): void;
+  setCoordinateError(error: boolean): void;
+  setShowMassing(show: boolean): void;
+  resetSettings(): void;
   setBuildingType(t: BuildingType): void;
   setFrontage(index: number, road: string | null | undefined): void;
   resetFrontage(): void;
@@ -66,7 +74,7 @@ export interface AppState {
   setDesign(d: DesignId): void;
   setHoverRule(id: string | null): void;
   setDrawMessage(m: string | null): void;
-  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'frontageOverride' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix'>>): void;
+  hydrate(p: Partial<Pick<AppState, 'plot' | 'buildingType' | 'widthOverrides' | 'frontageOverride' | 'disabledRules' | 'farBonusPct' | 'regime' | 'design' | 'unitMix' | 'showMassing'>>): void;
 }
 
 // Dev-only preview result (?mock) for reviewing the UI while the engine is pending.
@@ -153,6 +161,10 @@ export const useApp = create<AppState>((set, get) => {
     mapQuality: 0,
     setMapQuality: (mapQuality) => set({ mapQuality }),
     plot: null,
+    plotPlacement: 0,
+    coordinateDraft: null,
+    coordinateError: false,
+    showMassing: true,
     buildingType: 'condo',
     widthOverrides: {},
     frontageOverride: {},
@@ -179,7 +191,16 @@ export const useApp = create<AppState>((set, get) => {
       update({ data });
     },
     retry: () => update({}),
-    setPlot: (plot, opts) => update({ plot, drawMessage: null, hoverSide: null, frontageOverride: retainFrontage(get().plot, plot, get().frontageOverride) }, opts?.now),
+    setPlot: (plot, opts) => update({
+      plot, drawMessage: null, hoverSide: null, coordinateDraft: null, coordinateError: false,
+      plotPlacement: get().plotPlacement + (opts?.edit ? 0 : 1),
+      frontageOverride: retainFrontage(get().plot, plot, get().frontageOverride),
+      ...(!plot ? { widthOverrides: {} } : {}),
+    }, opts?.now),
+    setCoordinateDraft: (coordinateDraft) => set({ coordinateDraft }),
+    setCoordinateError: (coordinateError) => set({ coordinateError }),
+    setShowMassing: (showMassing) => set({ showMassing }),
+    resetSettings: () => update({ buildingType: 'condo', disabledRules: [], farBonusPct: 0, unitMix: null }),
     setFrontage: (index, road) => {
       if (!plotSides(get().plot).some(s => s.index === index)) return;
       const frontageOverride = { ...get().frontageOverride };
@@ -212,6 +233,6 @@ export const useApp = create<AppState>((set, get) => {
       if (get().hoverRule !== hoverRule) set({ hoverRule });
     },
     setDrawMessage: (drawMessage) => set({ drawMessage }),
-    hydrate: (p) => update(p),
+    hydrate: (p) => update({ ...p, ...(Object.hasOwn(p, 'plot') ? { coordinateDraft: null, coordinateError: false, hoverSide: null } : {}) }),
   };
 });

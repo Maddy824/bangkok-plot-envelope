@@ -276,7 +276,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 360, height: 740}]) {
   test(`phone ${viewport.width}: compact map and study, reachable tabs and closable sun details`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await open(page);
-    const scroll = page.getByTestId('panel').locator('.overflow-y-auto').filter({ has: page.locator('#site') });
+    const scroll = page.getByTestId('study-scroll');
     const measure = async () => {
       const min = viewport.width === 390 ? 260 : 200;
       await expect.poll(async () => (await canvas(page).boundingBox())!.height).toBeGreaterThanOrEqual(min);

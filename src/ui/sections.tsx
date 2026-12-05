@@ -989,6 +989,7 @@ export function SchemesSection({ showMassing, onShowMassing }: { showMassing: bo
         <Empty>{result ? 'No scheme fits yet. The note at the top of the panel says why.' : 'Outline a plot to generate schemes.'}</Empty>
       ) : (
         <div className="space-y-8">
+          <SchemeComparison designs={designs} area={area} farCap={farCap} />
           <div data-testid="design-options">
             <SubHead>{fittingOptionsMessage(designs)}</SubHead>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1014,6 +1015,45 @@ export function SchemesSection({ showMassing, onShowMassing }: { showMassing: bo
       )}
     </Section>
   );
+}
+
+function SchemeComparison({ designs, area, farCap }: { designs: Design[]; area: number; farCap: number }) {
+  const noun = useApp(s => typeDef(s.buildingType)?.unitNoun ?? 'units');
+  // Options that fit come first; failing or conditional schemes sit to the right.
+  const ordered = [...designs].sort((a, b) => Number(b.feasible) - Number(a.feasible));
+  const rows: [string, (d: Design) => ReactNode][] = [
+    ['Floor area', d => m2(Math.round(d.gfaM2))],
+    ['FAR', d => `${n2(d.far)} / ${n2(farCap)}`],
+    ['Storeys', d => n0(d.floors.length)],
+    ['Top height', d => m(heightsOf(d).topM)],
+    [noun[0].toUpperCase() + noun.slice(1), d => d.units > 0 ? n0(d.units) : '–'],
+    ['Parking (provided / needed)', d => `${n0(d.parkingProvided)} / ${n0(d.parkingRequired)}`],
+    ['Open land', d => area ? `${n0((d.openLandM2 / area) * 100)} %` : '–'],
+    ['Result', d => {
+      const failed = [...new Set(d.checks.filter(c => c.status === 'fail').map(c => c.ruleId))];
+      const warns = d.checks.some(c => c.status === 'warn');
+      return <span className="font-medium" style={{ color: !d.feasible ? 'var(--c-fail)' : warns ? 'var(--c-check)' : 'var(--c-pass)' }}>
+        {!d.feasible ? (selectableConcept(d) ? 'Conditional — fails' : 'Does not fit') : warns ? 'Needs a check' : 'Passes'}
+        {failed.length > 0 && <span className="block">{failed.join(', ')}</span>}
+      </span>;
+    }],
+  ];
+  return <div>
+    <SubHead id="comparison-h">Compare schemes</SubHead>
+    <table aria-labelledby="comparison-h" data-testid="scheme-comparison" className="w-full table-fixed border-collapse text-[12px] leading-snug">
+      <thead className="bg-[var(--c-ground)]">
+        <tr><th scope="col" className="w-[28%] px-1.5 py-2 text-left">Measure</th>
+          {ordered.map(d => <th key={d.id} scope="col" className="px-1 py-2 text-right">Scheme {d.id}</th>)}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-[var(--c-line)] border-b border-[var(--c-line)]">
+        {rows.map(([label, value]) => <tr key={label}>
+          <th scope="row" className="break-words px-1.5 py-1.5 text-left font-normal text-[var(--c-muted)]">{label}</th>
+          {ordered.map(d => <td key={d.id} className="num break-words px-1 py-1.5 text-right align-top">{value(d)}</td>)}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
 }
 
 function SchemeCard({ d, on, maxH, farCap, area, onSelect }: { d: Design; on: boolean; maxH: number; farCap: number; area: number; onSelect(): void }) {
@@ -1182,11 +1222,12 @@ export function SchemeDetail({ d, plotArea }: { d: Design; plotArea: number }) {
 function CoordinatesInput() {
   const plot = useApp(s => s.plot);
   const data = useApp(s => s.data);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => { setText(null); setError(false); }, [plot]);
+  const text = useApp(s => s.coordinateDraft);
+  const error = useApp(s => s.coordinateError);
+  const setText = useApp(s => s.setCoordinateDraft);
+  const setError = useApp(s => s.setCoordinateError);
   return <details className="mt-2 text-sm">
-    <summary className="link cursor-pointer" onClick={() => { setText(null); setError(false); }}>{plot ? 'Edit plot coordinates' : 'Enter plot coordinates instead'}</summary>
+    <summary className="link cursor-pointer">{plot ? 'Edit plot coordinates' : 'Enter plot coordinates instead'}</summary>
     <label className="mt-2 block">Longitude, latitude or latitude, longitude (one corner per line)
       <textarea rows={4} value={text ?? plot?.map(p => p.join(', ')).join('\n') ?? ''} onChange={e => setText(e.target.value)} className="mt-1 block w-full rounded border border-[var(--c-line-strong)] bg-white p-2" />
     </label>

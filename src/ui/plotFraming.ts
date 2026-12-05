@@ -14,7 +14,7 @@ export function envelopeHeight(result: SiteResult | null): number {
 }
 
 export function plotCamera(plot: LngLat[], heightM: number, size: { width: number; height: number },
-  bearing: number, fov: number, mobile: boolean, maxZoom: number) {
+  bearing: number, fov: number, mobile: boolean, maxZoom: number, pitchOverride?: number) {
   const { width, height } = size;
   if (width < 1 || height < 1 || plot.length < 3) return;
   const origin = MercatorCoordinate.fromLngLat(plot[0]);
@@ -31,7 +31,7 @@ export function plotCamera(plot: LngLat[], heightM: number, size: { width: numbe
   if (!Number.isFinite(span) || span <= 0) return;
   const z = heightM * origin.meterInMercatorCoordinateUnits();
   // A slightly shallower view keeps an unusually tall envelope and its plot together.
-  const pitch = Math.min(55, Math.max(28, Math.atan2(1.4 * span, z) * 180 / Math.PI));
+  const pitch = pitchOverride ?? Math.min(55, Math.max(28, Math.atan2(1.4 * span, z) * 180 / Math.PI));
   const sp = Math.sin(pitch * Math.PI / 180), cp = Math.cos(pitch * Math.PI / 180);
   const x = (left + right) / 2, y = (back + front) / 2 + z * sp / (2 * cp);
   const center = new MercatorCoordinate(origin.x + x * c + y * s, origin.y + x * s - y * c).toLngLat();

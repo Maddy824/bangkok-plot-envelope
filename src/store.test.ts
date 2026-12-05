@@ -12,6 +12,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => {});
   state().setPlot(plot, { now:true });
   state().resetFrontage();
+  useApp.setState({ buildingType: 'condo', disabledRules: [], farBonusPct: 0, unitMix: null });
 });
 afterEach(() => {
   state().setPlot(null, { now:true });
@@ -61,4 +62,40 @@ describe('frontage input state', () => {
     expect(state().inputVersion).toBe(v);
     expect(state().frontageOverride).toEqual({0:null});
   });
+});
+
+it('clears plot-specific settings but keeps study assumptions until explicitly reset', () => {
+  state().setRoadWidth('osm-1', 12);
+  state().setFrontage(0, null);
+  state().setBuildingType('office');
+  state().toggleRule('R13');
+  state().setFarBonus(10);
+  const unitMix = [{ label: 'studio', sizeM2: 30, sharePct: 100 }];
+  state().setUnitMix(unitMix);
+  state().setPlot(null);
+  expect(state()).toMatchObject({ widthOverrides: {}, frontageOverride: {}, buildingType: 'office', disabledRules: ['R13'], farBonusPct: 10, unitMix });
+  expect(state().widthOverrides).toEqual({});
+  expect(state().frontageOverride).toEqual({});
+  state().setPlot(plot);
+  state().setRoadWidth('osm-1', 11);
+  state().setFrontage(0, null);
+  state().resetSettings();
+  expect(state()).toMatchObject({ plot, widthOverrides: { 'osm-1': 11 }, frontageOverride: { 0: null }, buildingType: 'condo', disabledRules: [], farBonusPct: 0, unitMix: null });
+});
+
+it('distinguishes plot placements from corner edits and forgets drafts on geometry changes', () => {
+  const revision = state().plotPlacement;
+  state().setCoordinateDraft('draft');
+  state().setFarBonus(5);
+  expect(state().coordinateDraft).toBe('draft');
+  state().setPlot(plot.map(([x,y]) => [x + .001,y]), { edit: true });
+  expect(state().plotPlacement).toBe(revision);
+  expect(state().coordinateDraft).toBeNull();
+  state().setPlot(plot);
+  expect(state().plotPlacement).toBe(revision + 1);
+  state().setCoordinateDraft('another draft');
+  state().hydrate({ plot: null });
+  expect(state().coordinateDraft).toBeNull();
+  expect(state().plotPlacement).toBe(revision + 1);
+  state().resetSettings();
 });
