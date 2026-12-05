@@ -25,6 +25,7 @@
 - Road-width matching: 19% of OSM ways (32% of length; 40% of named sois) matched register; prior OSM sample 0 width tags on 1,115 ways. [Decisions](DECISIONS.md), [data notes](docs/DATA.md), [AI notes #18](AI-NOTES.md).
 - Build comparison: `npm run build` at 8f7fefe and the earlier hardening build (historical comparison, not the current bundle size); Vite reports decimal kB; gzipped entry + static JS preloads in generated HTML 720.94 → 429.86 kB (~40.4% less); entry alone 644.16 → 429.44 kB. Worker assets, CSS, data and later dynamic imports excluded. [Vite config](vite.config.ts), [app entry](src/main.tsx), [lazy renderer](src/ui/MapView.tsx).
 - Verification with the restored engine (e2ecfbe): all 543 unit tests in 48 files pass. At e8187d3, all 67 browser tests in 10 spec files passed on 5 Dec 2026 on this machine. [Unit tests](src/), [e2e specs](e2e/), [package commands](package.json).
+- Latest, after the interface fix round (engine unchanged): 549 unit tests in 50 files and 84 browser tests in 11 files passed on 5 Dec 2026 on this machine.
 
 ## Ground truth (three lines)
 
