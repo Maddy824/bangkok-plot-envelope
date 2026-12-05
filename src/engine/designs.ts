@@ -86,7 +86,7 @@ function noUseReason(d: Design, ctx: DesignContext): string {
   const use = ctx.def.units.kind === 'fixed-size' ? 'guest-room' : ctx.def.floorUse;
   return useArea(d.floors,ctx) > 0
     ? `Nothing usable fits: the main-use area cannot accommodate any of the proposed ${ctx.def.unitNoun}.`
-    : `Nothing usable fits: no ${use} floor fits above the lobby/parking within the modelled setbacks, height and ${MASSING.minPlateM2} m² minimum main-use plate size.${d.gfaM2 > 0 ? ` The attempt contains only ${fmt(d.gfaM2)} m² of lobby/parking.` : ''}`;
+    : `Nothing usable fits: no ${use} floor fits above the lobby/parking within the modelled setbacks, height and minimum usable plate (${ASSUMPTIONS.minPlateWidthM} m width, ${MASSING.minPlateM2} m² area).${d.gfaM2 > 0 ? ` The attempt contains only ${fmt(d.gfaM2)} m² of lobby/parking.` : ''}`;
 }
 
 /** Floor area counted against the FAR cap: all floors (R13 on), or all but parking floors (R13 switched off). */
@@ -97,6 +97,10 @@ export function farArea(floors: Floor[], opts: { disabledRules: string[] }): num
 const spacesOn = (f: Floor) => (f.use === 'parking' ? Math.floor(f.areaM2 / ASSUMPTIONS.parkingM2PerSpace) : f.use === 'lobby' ? Math.floor(Math.max(0, f.areaM2 - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace) : 0);
 
 function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignContext, summary: string): Design {
+  // A stack cannot continue above an unusable supporting plate. Recheck
+  // retained geometry as well as newly generated candidates.
+  const invalid = floors.findIndex(f => !usablePlate(f,ctx));
+  if (invalid >= 0) floors = floors.slice(0, invalid);
   const gfa = floors.reduce((s, f) => s + f.areaM2, 0);
   const footprint = floors.length ? floors[0].areaM2 : 0;
   const top = floors[floors.length - 1];
@@ -209,6 +213,50 @@ const applyMask = (m: Mask, region: Paths): Paths => {
 function toFloor(index: number, use: FloorUse, zBottom: number, zTop: number, p: Paths): Floor {
   const polygons = pathsToMulti(p);
   return { index, use, zBottom, zTop, polygons, areaM2: multiArea(polygons) };
+}
+
+// A contiguous plate must contain a 12 m diameter clear zone in plan.
+// Inward offset handles rotation, concave boundaries and holes, unlike a
+// bounding box. Cache on polygons (floor copies share the same geometry).
+const PLATE_USABLE = new WeakMap<Floor['polygons'], boolean>();
+const WIDTH_CLIPS = new WeakMap<DesignContext, Map<string, boolean>>();
+function usablePlate(f: Floor, ctx: DesignContext): boolean {
+  if (f.areaM2 < MASSING.minPlateM2) return false;
+  let ok = PLATE_USABLE.get(f.polygons);
+  if (ok === undefined) {
+    const radius = ASSUMPTIONS.minPlateWidthM / 2;
+    // Most plates have a clear centre. A cheap exact circle witness avoids
+    // offsetting every repeated rectangular or convex plate in the hot path.
+    const wide: Floor['polygons'] = [];
+    ok=false;
+    for (const poly of f.polygons) {
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for (const [x,y] of poly[0]) { x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); }
+      if (x1-x0<2*radius || y1-y0<2*radius) continue;
+      const witness=(centre:XY)=>pointInPoly(centre,poly) && poly.every(r=>r.every((p,i)=>distToSegment(centre,p,r[(i+1)%r.length])>=radius));
+      if (witness([(x0+x1)/2,(y0+y1)/2])) { ok=true; break; }
+      // A courtyard's box centre is in the void. Probe midpoints of
+      // longer facade edges, offset toward the interior, before clipping.
+      const r=poly[0];
+      const d=radius+0.01;
+      for (let i=0;i<r.length;i++) {
+        const a=r[i],b=r[(i+1)%r.length], dx=b[0]-a[0],dy=b[1]-a[1], L=Math.hypot(dx,dy);
+        if (L>=2*radius && witness([(a[0]+b[0])/2-d*dy/L,(a[1]+b[1])/2+d*dx/L])) { ok=true; break; }
+      }
+      if (ok) break;
+      wide.push(poly);
+    }
+    if (!ok && wide.length) {
+      let memo=WIDTH_CLIPS.get(ctx);
+      if (!memo) { memo=new Map(); WIDTH_CLIPS.set(ctx,memo); }
+      const key=JSON.stringify(wide);
+      const cached=memo.get(key);
+      ok=cached ?? pathsArea(offsetPaths(multiToPaths(wide),-radius,true))>0;
+      if (cached===undefined) memo.set(key,ok);
+    }
+    PLATE_USABLE.set(f.polygons, ok);
+  }
+  return ok;
 }
 
 const ROOF_FITS = new WeakMap<Floor, boolean>();
@@ -356,10 +404,12 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   }
   const R = regionCache(ctx.low, !small);
   const R0 = ASSUMPTIONS.groundFloorM < hrLimit - 1e-9 ? R(ASSUMPTIONS.groundFloorM) : [];
-  if (!R0.length) {
-    const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : 'No floor fits inside the low-rise setbacks and height plane.';
+  if (!R0.length || !usablePlate(toFloor(0,'lobby',0,ASSUMPTIONS.groundFloorM,R0),ctx)) {
+    const why = ctx.low.envelope.empty ? ctx.low.envelope.emptyReason! : R0.length
+      ? `The ground region cannot accommodate a ${ASSUMPTIONS.minPlateWidthM} m wide, ${MASSING.minPlateM2} m² usable plate.`
+      : 'No floor fits inside the low-rise setbacks and height plane.';
     const d = finish('A', name, [], ctx, `No fit: ${why}`);
-    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: why };
+    d.binding = R0.length ? { ruleId: 'ASSUMPTION', label: 'Minimum usable plate', detail: why } : { ruleId: 'R21', label: 'Low-rise setbacks', detail: why };
     d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = 0;
@@ -374,34 +424,34 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   ];
   const [gMax, gRule, gText] = lim.reduce((a, b) => (b[0] < a[0] - 1e-9 ? b : a));
   const ms = masks(ctx, R0, MASSING.barDepthsM, true);
-  type Cand = { m: Mask; g0: number; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number };
+  type Cand = { m: Mask; g0: number; ground: Paths; floors?: Floor[]; gfa?: number; trimmed?: boolean; dropped?: number; droppedWidth?: boolean };
   const cands: Cand[] = ms.flatMap(m => {
-    const g0 = pathsArea(applyMask(m,R0));
+    const ground=applyMask(m,R0);
+    const g0 = pathsArea(ground);
     // When a coverage cap requires trimming, either end can retain more
     // of the upper setback/height-plane tiers. Never choose by compass sign.
     const opposite = {...m, trimDir: [-m.trimDir[0], -m.trimDir[1]] as XY};
-    return g0 > gMax ? [{m,g0},{m:opposite,g0}] : [{m,g0}];
+    return g0 > gMax ? [{m,g0,ground},{m:opposite,g0,ground}] : [{m,g0,ground}];
   });
   cands.sort((a, b) => b.g0 - a.g0);
   let best = 0;
   const done: Cand[] = [];
   for (const c of cands) {
     if (N * Math.min(c.g0, gMax) <= best + 1e-6 || done.length >= 10) continue;
-    const g = trimToArea(ctx.ring, applyMask(c.m, R0), c.m.trimDir, gMax, true);
+    const g = trimToArea(ctx.ring, c.ground, c.m.trimDir, gMax, true);
     const floors: Floor[] = [];
     let z = 0;
     for (let i = 0; i < N; i++) {
       const h = i === 0 ? ASSUMPTIONS.groundFloorM : typ;
       const p = i === 0 ? g : inter(g, R(z + h));
       const f = toFloor(i, i === 0 ? 'lobby' : resUse, z, z + h, p);
-      if (i > 0 && f.areaM2 < MASSING.minPlateM2) { c.dropped = N - i; break; }
-      if (i === 0 && f.areaM2 <= 0) break;
+      if (!usablePlate(f,ctx)) { c.dropped = N - i; c.droppedWidth = f.areaM2 >= MASSING.minPlateM2; break; }
       floors.push(f);
       z += h;
     }
     c.floors = floors;
     c.gfa = floors.reduce((s, f) => s + f.areaM2, 0);
-    c.trimmed = pathsArea(applyMask(c.m, R0)) > gMax + 1;
+    c.trimmed = c.g0 > gMax + 1;
     if (useArea(floors,ctx)>0 && (ctx.def.units.kind==='none' || unitsOf(floors,ctx).total>0)) best = Math.max(best, c.gfa);
     done.push(c);
   }
@@ -415,8 +465,8 @@ function designACore(ctx: DesignContext, small: boolean): Design {
     let binding: Binding;
     if (d.farAreaM2 >= ctx.totals.gfaCapM2 - 1) binding = { ruleId: 'R3', label: 'FAR cap', detail: `FAR-counted floor area ${fmt(d.farAreaM2)} m² reaches the FAR ${fmt(ctx.totals.farCap, 1)} cap of ${fmt(ctx.totals.gfaCapM2)} m².` };
     else if (c.trimmed && gRule !== 'R3') binding = { ruleId: gRule, label: gText, detail: `Footprint trimmed to ${fmt(gMax)} m² by ${gText} (${gRule}) across ${n} storeys${small ? '; more storeys would require the taller-building road setback (R14)' : '; additional storeys limited by the modelled height range'}.` };
-    else if (c.dropped && ctx.gov.pieces.length) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped.` };
-    else if (c.dropped) binding = { ruleId: 'ASSUMPTION', label: 'Massing limit', detail: `Above roof deck ${fmt(deck, 1)} m a plate would be under ${fmt(MASSING.minPlateM2)} m², so ${c.dropped} storey(s) are dropped; height plane not checked.` };
+    else if (c.dropped && ctx.gov.pieces.length) binding = { ruleId: 'R17', label: 'Height plane and setbacks', detail: `Above roof deck ${fmt(deck, 1)} m the plate under the height plane and 3 m setbacks would ${c.droppedWidth ? `not meet the ${ASSUMPTIONS.minPlateWidthM} m width minimum` : `be under ${fmt(MASSING.minPlateM2)} m²`}, so ${c.dropped} storey(s) are dropped.` };
+    else if (c.dropped) binding = { ruleId: 'ASSUMPTION', label: 'Massing limit', detail: `Above roof deck ${fmt(deck, 1)} m a plate would ${c.droppedWidth ? `not meet the ${ASSUMPTIONS.minPlateWidthM} m width minimum` : `be under ${fmt(MASSING.minPlateM2)} m²`}, so ${c.dropped} storey(s) are dropped; height plane not checked.` };
     else if (small && n === N) binding = { ruleId: 'R14', label: 'Small-building road setback', detail: `At ${n} storey(s) and top ${fmt(d.heightM, 1)} m, the relaxed setback applies. Another storey would exceed 2 storeys or 8 m and require the taller-building road setback (R14).` };
     else if (hrOn && n === N) binding = { ruleId: 'R19', label: 'The 23 m high-rise line', detail: `Roof deck ${fmt(deck, 1)} m; one more ${fmt(typ, 1)} m storey would put the roof deck at ${fmt(deck + typ, 1)} m, over the 23.00 m line, and make it a high-rise.` };
     else binding = { ruleId: gRule, label: gText, detail: `Ground plate capped at ${fmt(gMax)} m² by ${gText}.` };
@@ -429,7 +479,7 @@ function designACore(ctx: DesignContext, small: boolean): Design {
   };
   if (!done.length || !done[0].floors!.length) {
     const d = finish('A', name, [], ctx, 'No fit: no plate fits inside the low-rise setbacks and height plane.');
-    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate of ${fmt(MASSING.minPlateM2)} m² fits.` };
+    d.binding = { ruleId: 'R21', label: 'Low-rise setbacks', detail: `No plate meets the assumed ${ASSUMPTIONS.minPlateWidthM} m width and ${fmt(MASSING.minPlateM2)} m² area.` };
     d.summary = noUseReason(d,ctx) + ' ' + d.summary;
     d.variant = 'none';
     d.variantsTried = ms.length;
@@ -450,11 +500,55 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
   if (attempts.some(d=>d.feasible)) return null;
   if (ctx.def.ruleIds.includes('R31') && ruleEnabled(ctx.opts,'R31') &&
       ctx.mix.some(e=>e.sizeM2 < RULES.R31.params.unitMinM2)) return null;
+  // Canonicalise cyclic ring starts and component ordering: different masks
+  // and the selected failed attempt often describe the very same stack.
+  const ringKey = (r: Ring) => {
+    let first = 0;
+    for (let i=1;i<r.length;i++) if (r[i][0]<r[first][0] || (r[i][0]===r[first][0] && r[i][1]<r[first][1])) first=i;
+    return JSON.stringify([...r.slice(first),...r.slice(0,first)]);
+  };
+  const seen = new Set<string>();
   const seeds: TrimSeed[] = [
     ...attempts.filter(d=>d.id==='A' || d.id==='B').map(d=>({id:d.id as 'A'|'B',floors:d.floors,variant:d.variant ?? d.name})),
     ...(TRIM_SEEDS.get(ctx) ?? []),
-  ].filter(s=>s.floors.length>=2 &&
-    (ctx.def.units.kind==='none' || countUnits(ctx.def,sumArea(s.floors.slice(1)),ctx.mix).total>0));
+  ].filter(s=>{
+    if (s.floors.length<2 || (ctx.def.units.kind!=='none' && countUnits(ctx.def,sumArea(s.floors.slice(1)),ctx.mix).total===0)) return false;
+    const key = JSON.stringify(s.floors.map(f=>[f.zBottom,f.zTop,f.polygons.map(poly=>JSON.stringify([ringKey(poly[0]),poly.slice(1).map(ringKey).sort()])).sort()]));
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  // Optimistic parking bound: all lower floors can be parking, the last
+  // floor is the smallest useful main-use plate. The true capacity can
+  // only be lower after clipping. For condos, zero big units is a safe
+  // lower bound even for mixes with integer rounding.
+  const minUse = MASSING.minPlateM2;
+  const minUnits = ctx.def.units.kind==='fixed-size' ? countUnits(ctx.def,minUse,ctx.mix).total : 0;
+  const minDemand = (gross:number) => requiredParking(ctx.def,{gfaM2:gross,units:minUnits,bigUnits:0,useM2:minUse},ctx.opts);
+  const canFit = (stack: Floor[], maxArea = Infinity, fixedLower = false) => {
+    if (stack.length<2) return false;
+    const last=stack.at(-1)!;
+    if (last.zTop-last.zBottom<ctx.def.floorM-1e-6 || Math.min(last.areaM2,maxArea)<minUse) return false;
+    let prov=0, gross=minUse;
+    for (let i=0;i<stack.length-1;i++) {
+      const a=Math.min(stack[i].areaM2,maxArea);
+      if (a<minUse) return false;
+      prov+=Math.floor(Math.max(0,a-(i===0?ASSUMPTIONS.lobbyM2:0))/ASSUMPTIONS.parkingM2PerSpace);
+      gross+=fixedLower?a:minUse;
+    }
+    if (prov<minDemand(gross)) return false;
+    // Every surviving storey needs the minimum area; these are lower
+    // bounds, so they cannot exclude a smaller viable threshold crossing.
+    const ground=fixedLower?stack[0].areaM2:minUse;
+    const counted=ruleEnabled(ctx.opts,'R13')?gross:ground+minUse;
+    if (ruleEnabled(ctx.opts,'R3') && counted>ctx.totals.gfaCapM2+1e-6) return false;
+    if (ctx.A-ground<openLandMin(ctx.A,gross,ctx.def,ctx.opts)-1e-6) return false;
+    return true;
+  };
+  const canTrim = (stack:Floor[], maxArea=Infinity) => {
+    for (let n=2;n<=stack.length;n++) if (canFit(stack.slice(0,n),maxArea)) return true;
+    return false;
+  };
   const back = inwardNormal(ctx);
   const axes: XY[] = [back,[-back[1],back[0]]];
   const parkingThreshold = ctx.def.parking.kind==='rooms-or-area' ? RULES.R35.params.largeAboveM2
@@ -467,7 +561,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
   const r24LargeFails = r24Check(ctx.edges,ctx.roads,ctx.roadNetwork,RULES.R24.params.largeGfaM2+1,ctx.opts)?.status==='fail';
   let tried = 0;
   const tryStack = (seed: TrimSeed, stack: Floor[], allowSurplus: boolean): Design | null => {
-    if (stack.length<2) return null;
+    if (!canFit(stack,Infinity,true)) return null;
     const gross = sumArea(stack);
     const hr = regimeOf(stack.at(-1)!.zTop,gross)==='highrise';
     if (hr && (r24SmallFails || (gross>RULES.R24.params.largeGfaM2 && r24LargeFails))) return null;
@@ -539,11 +633,11 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
       const areaBelow=sumArea(lower);
       for (const limit of thresholds) {
         const rem=limit-areaBelow;
-        if (rem<MASSING.minPlateM2 || rem>=last.areaM2) continue;
+        if (rem<MASSING.minPlateM2 || rem>=last.areaM2 || !canFit(seed.floors.slice(0,n),Infinity,true)) continue;
         const plate=multiToPaths(last.polygons);
         for (const axis of axes) for (const end of [true,false]) {
           const f=toFloor(last.index,last.use,last.zBottom,last.zTop,trimToArea(ctx.ring,plate,axis,rem,end));
-          if (f.areaM2<MASSING.minPlateM2) continue;
+          if (!usablePlate(f,ctx)) continue;
           const fit=tryStack(seed,[...lower,f],false);
           if (fit) return fit;
         }
@@ -551,6 +645,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
     }
   }
   for (const seed of seeds) {
+    if (!canTrim(seed.floors)) continue;
     const base = multiToPaths(seed.floors[0].polygons);
     const footprint = seed.floors[0].areaM2;
     const plates = seed.floors.map(f=>multiToPaths(f.polygons));
@@ -563,13 +658,13 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
     for (const fraction of [0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1]) if (footprint*fraction>MASSING.minPlateM2) targets.add(footprint*fraction);
     targets.add(MASSING.minPlateM2+1);
     for (const target of [...targets].sort((a,b)=>b-a)) {
-      if (target>=footprint) continue;
+      if (target>=footprint || !canTrim(seed.floors,target)) continue;
       for (const axis of axes) for (const fromLow of [true,false]) {
         const cut = trimToArea(ctx.ring,base,axis,target,fromLow);
         const floors:Floor[]=[];
         for (const f of seed.floors) {
           const next = toFloor(f.index,f.use,f.zBottom,f.zTop,f.index===0?cut:inter(cut,plates[f.index]));
-          if (next.areaM2<(f.index ? MASSING.minPlateM2 : 1)) break;
+          if (!usablePlate(next,ctx)) break;
           floors.push(next);
         }
         const fit=prefixes(seed,floors,true,true);
@@ -594,20 +689,31 @@ export function designC(ctx: DesignContext, a: Design): Design | null {
   // transverse cut, and retaining the last storey are bounded fallbacks.
   for (const fraction of [0.7,0.8,0.9,0.95]) {
     const candidates: Design[] = [];
+    const cuts = new Map<string, Floor[]>();
     const axes: XY[] = [dir,[-dir[1],dir[0]]];
     for (const count of n === a.floors.length ? [n] : [n,a.floors.length]) for (const axis of axes) {
       for (const fromLow of [true,false]) {
         tried++;
-        const keep = trimToArea(ctx.ring,ground,axis,a.footprintM2 * fraction,fromLow);
-        const floors: Floor[] = [];
-        for (const f of a.floors.slice(0,count)) {
-          const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
-          const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
-          if (next.areaM2 < (f.index ? MASSING.minPlateM2 : 1)) break;
-          floors.push(next);
+        const key = `${axis===dir}:${fromLow}`;
+        let stack=cuts.get(key);
+        if (!stack) {
+          const keep = trimToArea(ctx.ring,ground,axis,a.footprintM2 * fraction,fromLow);
+          stack=[];
+          for (const f of a.floors) {
+            const p = f.index === 0 ? keep : inter(keep,multiToPaths(f.polygons));
+            const next = toFloor(f.index,f.index === 0 ? 'lobby' : ctx.def.floorUse,f.zBottom,f.zTop,p);
+            if (!usablePlate(next,ctx)) break;
+            stack.push(next);
+          }
+          cuts.set(key,stack);
         }
+        const floors=stack.slice(0,count).map(f=>({...f}));
         if (floors.length < 2) continue;
         assignParking(floors,ctx,1);
+        // The selector maximises main-use area, keeping the first tie.
+        // Do not repeat the geometric checklist for a dominated garden stack.
+        if (candidates.some(d=>useArea(d.floors,ctx)>=useArea(floors,ctx))) continue;
+        if (parkingFor(floors,ctx)>floors.reduce((s,f)=>s+spacesOn(f),0)) continue;
         const d = finish('C','Garden low-rise',floors,ctx,'');
         if (!d.feasible || d.footprintM2 >= a.footprintM2-1e-6 || d.gfaM2 >= a.gfaM2-1e-6) continue;
         d.variant = `Smaller block ${axis === dir ? (fromLow ? 'at the back' : 'at the front') : 'along one side'}, with a larger open garden`;
@@ -674,9 +780,10 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
   const g0 = R(ASSUMPTIONS.groundFloorM);
   const pod0 = trimToArea(ctx.ring, g0, back, coverage, true);
   const podA = pathsArea(pod0);
-  if (podA < MASSING.minPlateM2) {
-    if (r23On) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
-    const detail = `No podium fits: the available ${fmt(podA)} m² ground plate is below the assumed ${fmt(MASSING.minPlateM2)} m² minimum plate.`;
+  const groundFloor = toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0);
+  if (!usablePlate(groundFloor,ctx)) {
+    if (r23On && podA < MASSING.minPlateM2) return none('no podium fits inside the 6 m high-rise setbacks (R23).', { ruleId: 'R23', label: '6 m from every boundary', detail: `No podium fits under R23: the 6 m high-rise setbacks leave ${fmt(podA)} m² at ground level.` });
+    const detail = `No podium fits: the available ${fmt(podA)} m² ground plate does not meet the assumed ${ASSUMPTIONS.minPlateWidthM} m width and ${fmt(MASSING.minPlateM2)} m² minimum area.`;
     return none(detail, { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail });
   }
   // Gross area is limited independently of the zoning FAR (parking may be exempt there).
@@ -713,14 +820,14 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
     else if (d.parkingProvided < d.parkingRequired) b = { ruleId: ctx.def.parking.ruleId, label: 'Parking', detail: `Only ${d.parkingProvided} of ${d.parkingRequired} required spaces fit in ${pods} podium floors.` };
     else if (c.stop === 'roof') b = { ruleId:'R32', label:'Clear roof area', detail:`Retained the highest plate with room for a ${RULES.R32.params.roofSideM} × ${RULES.R32.params.roofSideM} m rescue square; the next plate is too small for it.` };
     else if (c.stop === 'none') b = r23On
-      ? { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no ${fmt(MASSING.minPlateM2)} m² tower plate fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` }
-      : { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail: `Above the ${pods}-storey podium no tower plate meets the assumed ${fmt(MASSING.minPlateM2)} m² minimum within the available envelope.` };
+      ? { ruleId: 'R23', label: '6 m from every boundary', detail: `Above the ${pods}-storey podium no tower plate meeting the ${ASSUMPTIONS.minPlateWidthM} m width / ${fmt(MASSING.minPlateM2)} m² area screen fits inside the 6 m setbacks${ctx.gov.pieces.length ? ' and height plane' : '; height plane not checked'}.` }
+      : { ruleId: 'ASSUMPTION', label: 'Minimum plate size', detail: `Above the ${pods}-storey podium no tower plate meets the assumed ${ASSUMPTIONS.minPlateWidthM} m width / ${fmt(MASSING.minPlateM2)} m² area minimum within the available envelope.` };
     else if (!ctx.gov.pieces.length) b = { ruleId: 'ASSUMPTION', label: 'Massing height limit', detail: `Above ${fmt(deck, 1)} m roof deck, no further plate fits within the modelled massing limits; height plane not checked.` };
-    else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², below the ${fmt(MASSING.minPlateM2)} m² minimum plate (assumption).` };
+    else b = { ruleId: ctx.gov.pieces.every((p) => p.ruleId === 'R18') ? 'R18' : 'R17', label: 'Height plane (2:1)', detail: `At top ${fmt((c.nextZ ?? deck) + ASSUMPTIONS.parapetM, 1)} m the plate under the height plane would be ${fmt(c.nextA ?? 0)} m², ${(c.nextA ?? 0) >= MASSING.minPlateM2 ? `below the ${ASSUMPTIONS.minPlateWidthM} m minimum usable width` : `below the ${fmt(MASSING.minPlateM2)} m² minimum plate`} (assumption).` };
     d.binding = b;
     d.variant = `${c.m.label}; ${pods}-storey podium`;
     B_HINTS.set(d, { mask: c.m, pods });
-    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R5' || b.ruleId === 'R26' ? `stops at the gross floor area cap (${b.ruleId})` : b.ruleId === 'ASSUMPTION' ? 'stops at the modelled massing limit' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : b.ruleId === 'R32' ? 'stops at the highest roof fitting the rescue square (R32)' : `stops where the height plane (${b.ruleId}) leaves under ${fmt(MASSING.minPlateM2)} m²`;
+    const stopTxt = b.ruleId === 'R3' ? 'stops at the FAR cap (R3)' : b.ruleId === 'R5' || b.ruleId === 'R26' ? `stops at the gross floor area cap (${b.ruleId})` : b.ruleId === 'ASSUMPTION' ? 'stops at the modelled massing limit' : b.ruleId === ctx.def.parking.ruleId ? `parking short (${b.ruleId})` : b.ruleId === 'R23' ? 'no tower plate fits (R23)' : b.ruleId === 'R32' ? 'stops at the highest roof fitting the rescue square (R32)' : `stops where the height plane (${b.ruleId}) leaves ${(c.nextA ?? 0) >= MASSING.minPlateM2 ? `no ${ASSUMPTIONS.minPlateWidthM} m wide plate` : `under ${fmt(MASSING.minPlateM2)} m²`}`;
     d.summary = tower.length
       ? `${pods}-storey podium and ${tower.length}-storey tower (${c.m.label}); roof deck ${fmt(deck, 1)} m, top ${fmt(deck + ASSUMPTIONS.parapetM, 1)} m, ${planeSummary(d)}; ${stopTxt}; reaches FAR ${fmt(d.far, 2)} of ${fmt(ctx.totals.farCap, 1)}.${r24Note(d)}`
       : `No tower: ${stopTxt}. Podium only.${!ruleEnabled(ctx.opts, 'R17') ? ' Height plane not checked (R17 off).' : ''}${r24Note(d)}`;
@@ -750,13 +857,13 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
       if (p === upper) break;
     }
     visited.add(p);
-    const pods: Floor[] = [toFloor(0, 'lobby', 0, ASSUMPTIONS.groundFloorM, pod0)];
+    const pods: Floor[] = [groundFloor];
     let z: number = ASSUMPTIONS.groundFloorM;
     let top = pod0;
     for (let i = 1; i < p; i++) {
       const pl = inter(pod0, R(z + ASSUMPTIONS.parkingFloorM));
       const f = toFloor(i, 'parking', z, z + ASSUMPTIONS.parkingFloorM, pl);
-      if (f.areaM2 < MASSING.minPlateM2 || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
+      if (!usablePlate(f,ctx) || sumArea(pods) + f.areaM2 > grossCap + 1e-6 ||
           farArea(pods, ctx.opts) + (ruleEnabled(ctx.opts, 'R13') ? f.areaM2 : 0) > cap + 1e-6) break;
       pods.push(f);
       top = pl;
@@ -803,6 +910,7 @@ function designBCore(ctx: DesignContext, hint: DesignBHint | undefined, lite: bo
         if (a < MASSING.minPlateM2) { c.nextZ = zt; c.nextA = a; if (floors.length === pods.length) c.stop = 'none'; break; }
         if (a > rem) pl = trimToArea(ctx.ring, pl, c.m.trimDir, rem, true);
         const f = toFloor(floors.length, resUse, zz, zt, pl);
+        if (!usablePlate(f,ctx)) { c.nextZ = zt; c.nextA = f.areaM2; if (floors.length === pods.length) c.stop = 'none'; break; }
         floors.push(f);
         gfa += f.areaM2;
         zz = zt;

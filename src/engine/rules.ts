@@ -147,7 +147,8 @@ export const ASSUMPTIONS = {
   slabDepthM: [18, 22] as const,
   towerDepthM: [20, 24] as const,
   towerMaxLengthM: 60,
-  minTowerPlateM2: 300,
+  minPlateM2: 300, // minimum useful gross plate, all floors
+  minPlateWidthM: 12, // double-loaded corridor concept, all floors
   netToGross: 0.75,
   avgUnitM2: 35, // superseded by unitMix (kept for reference)
   /** Default residential unit mix (assumption, typical Bangkok mid-market condo). Parking follows it (R29). */

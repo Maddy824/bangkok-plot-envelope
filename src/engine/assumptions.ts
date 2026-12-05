@@ -189,6 +189,16 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     });
   }
 
+  out.push({
+    id: 'usable-plate',
+    label: 'Minimum usable floor plate',
+    value: `${ASSUMPTIONS.minPlateWidthM} m minimum width (space for a clear diameter in plan); ${MASSING.minPlateM2} m² minimum gross area on every floor, including lobby and parking`,
+    basis: 'Design assumption; not law. Allows two 5 m room/unit depths and a 2 m corridor, with area for circulation and core.',
+    ifWrong: 'A narrower single-loaded layout or a smaller core could make some rejected plates viable; detailed room, core and parking layouts are not modelled.',
+    ruleIds: ['R14', 'R21', 'R23'],
+    severity: 'medium',
+  });
+
   // --- daylight depth of plates
   if (A) {
     const ground = c.lowrise.tiers.length ? multiArea(c.lowrise.tiers[0].polygons) : 0;
