@@ -82,15 +82,15 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 ## Performance
 
-Latest live production measurements, 5 Dec 2026, 05:46–05:48 IST, commit e8187d3. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
+Latest live production measurements, 5 Dec 2026, 13:10–13:12 IST, commit f0a2cf5. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
 
 | Run | GPU | First map (ms) | First envelope (ms) | Orbit p95 (ms) | Huge plot: longest observed long task (ms) | Huge plot frames (~1.8 s) |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | Apple M4 Max | 1,067 | 416 | 16.7 | none recorded | 70 |
-| 2 | Apple M4 Max | 1,611 | 410 | 16.7 | 59 | 69 |
-| 3 | Apple M4 Max | 1,106 | 434 | 16.8 | 52 | 68 |
-| 1 | SwiftShader | 2,586 | 695 | 49.9 | none recorded | 58 |
-| 2 | SwiftShader | 1,958 | 708 | 50.0 | 52 | 55 |
-| 3 | SwiftShader | 2,272 | 692 | 50.0 | none recorded | 53 |
+| 1 | Apple M4 Max | 1,289 | 418 | 16.8 | 53 | 70 |
+| 2 | Apple M4 Max | 1,849 | 438 | 16.7 | 56 | 67 |
+| 3 | Apple M4 Max | 1,320 | 402 | 16.7 | none recorded | 69 |
+| 1 | SwiftShader | 2,285 | 648 | 33.4 | 55 | 53 |
+| 2 | SwiftShader | 2,234 | 601 | 33.4 | 50 | 56 |
+| 3 | SwiftShader | 3,250 | 627 | 33.4 | 50 | 51 |
 
-SwiftShader orbit averaged 29.3, 31.6 and 33.2 fps respectively; real GPU hit the 60 Hz display cap. A [repeat software run](docs/perf-live-swiftshader-repeat.json) of the same code about ten minutes later gave p95 33.4–33.5 ms (30.5–34.8 fps), so software-rendered orbit timing varies between sessions; both runs are kept. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a task above 50 ms in three of six runs (59, 52 and 52 ms), all below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
+SwiftShader orbit averaged 35.7, 36.3 and 33.8 fps respectively; real GPU hit the 60 Hz display cap. Software-rendered orbit timing varies between sessions: an [earlier run](docs/perf-live-swiftshader-repeat.json) of an older build also gave p95 33.4–33.5 ms, and another gave about 50 ms. The near-50,000 m² plot formerly stalled the main thread for 0.6–3 s; the latest runs record a longest task of 50–56 ms in five of six runs, all below the browser test's 200 ms guard. A zero in raw long-task data means no task was reported, not zero execution time. Neither CPU throttling nor software rendering proves performance on a real low-end laptop or phone. Older measurement files in docs/ are historical snapshots.
