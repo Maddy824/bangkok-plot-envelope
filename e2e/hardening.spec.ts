@@ -19,7 +19,7 @@ test('first-time phone: map key, keyboard entry, live results and named statuses
   const entry = page.getByText('Enter plot coordinates instead', { exact: true });
   await entry.focus();
   await page.keyboard.press('Enter');
-  const coords = page.getByRole('textbox', { name: 'Longitude, latitude (one corner per line)' });
+  const coords = page.getByRole('textbox', { name: 'Longitude, latitude or latitude, longitude (one corner per line)' });
   await coords.fill('not coordinates');
   const use = page.getByRole('button', { name: 'Use coordinates' });
   await use.focus();

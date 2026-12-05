@@ -19,11 +19,11 @@ export function StudySummary({ onOpen }: { onOpen(id: DesignId): void }) {
         <strong data-testid="summary-cap" className="num">{summary.cap}</strong>
         <span className="text-[var(--c-muted)]">{summary.limit}</span>
       </div>
-      {summary.schemes.map(s => <button key={s.id} type="button" className="summary-scheme num" data-testid={`summary-scheme-${s.id}`} aria-pressed={selected === s.id} onClick={() => onOpen(s.id)}>
+      <div className="summary-schemes">{summary.schemes.map(s => <button key={s.id} type="button" className="summary-scheme num" data-testid={`summary-scheme-${s.id}`} aria-pressed={selected === s.id} onClick={() => onOpen(s.id)}>
         <span className="font-semibold">Scheme {s.id}</span>
         <span>{s.area} · {s.storeys} · {s.height} · {s.units}</span>
         <span aria-hidden="true">›</span>
-      </button>)}
+      </button>)}</div>
     </>}
   </section>;
 }

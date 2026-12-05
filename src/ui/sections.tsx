@@ -3,7 +3,7 @@ import { towerScenarioTitle, towerScenarioSummary, TOWER_SCENARIO_NOTE, selectab
 import { NUMERIC_RULE_LIMITS } from '../engine/rules';
 import { roundedGroupAreas } from './report/model';
 import { parseCoordinates } from './coordinates';
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { type Design, type Envelope, type HeightReport, type LimitsResult, type Ring, type WidthSensitivity } from '../engine';
 import { formatRaiNganWa, ringAreaM2 } from '../data/geo';
 import { WATERWAY_SEARCH_M } from '../data/constants';
@@ -147,7 +147,7 @@ export function Welcome() {
         {!data
           ? 'Loading buildings, roads and zones for central Sukhumvit…'
           : drawing
-            ? 'Tap or click each corner of the land on the map. Tap the first corner again to finish.'
+            ? 'Tap or click each corner of the land. Include a side along a public road. Tap the first corner again to finish.'
             : ready === 'unavailable'
               ? 'The 3D map is unavailable. Try the example plot to start a study without it.'
               : ready === 'loading' ? 'Loading the map. You can try the example plot while you wait.' : 'Covers zone ย.10 in central Sukhumvit, outlined with a dashed line on the map.'}
@@ -156,7 +156,7 @@ export function Welcome() {
       <CoordinatesInput />
       <ol className="mt-9 space-y-4 border-t border-[var(--c-line)] pt-6">
         {[
-          ['Outline the plot', 'Click its corners on the map. Drag them later to adjust; the study recomputes without a reload.'],
+          ['Outline the plot', 'Click its corners on the map, including a side along a public road. Drag them later to adjust; the study recomputes without a reload.'],
           ['Check the road', 'Road width decides the setback, the height slope and whether a tower is allowed. We flag widths that are guesses.'],
           ['Compare schemes', 'Try a mid-rise and a tower, or a garden alternative if the tower fails. Each usable option has a checklist and floor schedule.'],
         ].map(([t, d], i) => (
@@ -176,6 +176,7 @@ export function Welcome() {
 /* ---------------- Site: plot, road, water ---------------- */
 
 export function SiteSection() {
+  const siteFailed = useApp((s) => s.siteFailed);
   const data = useApp((s) => s.data);
   const site = useApp((s) => s.site);
   const rows = useApp((s) => s.roadRows);
@@ -200,7 +201,7 @@ export function SiteSection() {
             label="Nearest rail station"
             value={site.station ? n0(site.station.distM) : '–'}
             unit={site.station ? 'm' : undefined}
-            sub={site.station ? site.station.name : data?.stations ? 'None in the data' : 'Station data missing'}
+            sub={siteFailed ? 'Not available' : site.station ? site.station.name : data?.stations ? 'None in the data' : 'Station data missing'}
           />
         </div>
 
@@ -213,7 +214,7 @@ export function SiteSection() {
           <SubHead>Roads beside the plot</SubHead>
           <p className="-mt-1 mb-3 text-[12.5px] text-[var(--c-muted)]">Right-of-way (เขตทาง), boundary to boundary. Type the surveyed figure if you have it.</p>
           {rows.length === 0 ? (
-            <Empty>{pending ? 'Finding roads beside the plot…' : data?.roads ? 'No mapped road within 40 m. Redraw the plot alongside a public road.' : 'Road data is missing. Retry loading the site data.'}</Empty>
+            <Empty>{pending ? 'Finding roads beside the plot…' : siteFailed ? 'Road facts are not available because the study did not finish.' : data?.roads ? 'No mapped road within 40 m. Redraw the plot alongside a public road.' : 'Road data is missing. Retry loading the site data.'}</Empty>
           ) : (
             <RoadList rows={rows} />
           )}
@@ -254,6 +255,7 @@ function Fact({ label, value, unit, sub, testId, children }: { label: string; va
 }
 
 function ZoneFact() {
+  const siteFailed = useApp((s) => s.siteFailed);
   const zone = useApp((s) => s.site.zone);
   const shares = useApp((s) => s.site.zoneShares);
   const data = useApp((s) => s.data);
@@ -267,7 +269,7 @@ function ZoneFact() {
             <span className="cond text-[24px] font-semibold leading-tight">{zone.code}</span>
           </>
         ) : (
-          <span className="cond text-[20px] font-semibold text-[var(--c-fail)]">{data?.zones ? 'Not mapped' : 'Unknown'}</span>
+          <span className="cond text-[20px] font-semibold text-[var(--c-fail)]">{siteFailed ? 'Unavailable' : data?.zones ? 'Not mapped' : 'Unknown'}</span>
         )}
       </div>
       {split && (
@@ -433,7 +435,9 @@ function SensitivityDisclosure({ r, title }: { r: RoadRow; title: string }) {
 function WidthSensitivityView({ roadId, name }: { roadId: string; name: string }) {
   const input = useApp((s) => s.input);
   const ok = useApp((s) => !!s.result?.ok);
-  const lazy = useLazy(ok ? input : null, () => analyse<WidthSensitivity>(`sens:${roadId}`, { kind: 'sensitivity', input: input!, roadId }), ok);
+  const [attempt, setAttempt] = useState(0);
+  const key = useMemo(() => ({ input, attempt }), [input, attempt]);
+  const lazy = useLazy(ok && input ? key : null, () => analyse<WidthSensitivity>(`sens:${roadId}`, { kind: 'sensitivity', input: input!, roadId }), ok);
   if (!ok) return <p className="text-[12.5px] text-[var(--c-muted)]">Fix the problems above to see how the width changes the result.</p>;
   if (lazy.status === 'pending' || lazy.status === 'idle')
     return (
@@ -442,7 +446,7 @@ function WidthSensitivityView({ roadId, name }: { roadId: string; name: string }
         <div className="skel h-[96px]" />
       </div>
     );
-  if (lazy.status === 'error') return <p className="text-[12.5px] text-[var(--c-fail)]">This analysis stopped ({lazy.message}). Close and reopen it to retry.</p>;
+  if (lazy.status === 'error') return <div className="text-[12.5px] text-[var(--c-fail)]"><p>This analysis stopped ({lazy.message}).</p><button className="btn mt-2" onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
   return <WidthChart s={lazy.value} name={name} />;
 }
 
@@ -580,6 +584,7 @@ export function RulesSection() {
   const result = useApp((s) => s.result);
   const data = useApp((s) => s.data);
   const toggleRule = useApp((s) => s.toggleRule);
+  const disabled = useApp(s => s.disabledRules);
   const setHoverRule = useApp((s) => s.setHoverRule);
   const hoverRule = useApp((s) => s.hoverRule);
   const [all, setAll] = useState(false);
@@ -600,7 +605,7 @@ export function RulesSection() {
   const t = result?.totals;
   const noWaterData = !!data && !data.waterways;
   const rules = (result?.rules ?? []).map((r) => (r.id === 'R27' && noWaterData ? { ...r, value: 'Not checked: no waterway data here', applies: true } : r));
-  const shown = all ? rules : rules.filter((r) => r.applies || !r.enabled);
+  const shown = all ? rules : rules.filter((r) => r.applies || !r.enabled || disabled.includes(r.id));
   return (
     <Section id="rules" title="What the rules allow" lead="The limits ย.10 puts on this plot before anything is designed. Untick a modelled rule to see what it costs. Geometric rules shape the gold volume; numeric and eligibility rules constrain the schemes.">
       {!result ? (
@@ -665,7 +670,7 @@ export function RulesSection() {
                       role="switch"
                       data-testid={`rule-toggle-${r.id}`}
                       aria-label={`Apply ${r.title}`}
-                      checked={r.enabled}
+                      checked={!disabled.includes(r.id)}
                       disabled={r.id === 'R30' || r.id === 'R28'}
                       onChange={() => toggleRule(r.id)}
                       onFocus={() => setHoverRule(r.id)}
@@ -674,12 +679,12 @@ export function RulesSection() {
                     />
                     <div className="min-w-0">
                       <div className="flex items-baseline justify-between gap-3">
-                        <span className={`text-[13.5px] font-medium ${!r.enabled ? 'line-through decoration-[var(--c-muted)]' : ''}`}>{r.title}</span>
+                        <span className={`text-[13.5px] font-medium ${disabled.includes(r.id) ? 'line-through decoration-[var(--c-muted)]' : ''}`}>{r.title}</span>
                         <span className="num flex-none text-[11.5px] text-[var(--c-muted)]">{r.id}</span>
                       </div>
                       <div className="num text-[13px] text-[var(--c-ink-2)]">
                         {r.value}
-                        {!r.enabled && <span className="ml-1.5 font-medium text-[var(--c-accent)]">switched off</span>}
+                        {disabled.includes(r.id) && <span className="ml-1.5 font-medium text-[var(--c-accent)]">switched off</span>}
                       </div>
                       {NUMERIC_RULE_LIMITS[r.id] && <p className="text-[12px] text-[var(--c-muted)]">Gold volume unchanged. {NUMERIC_RULE_LIMITS[r.id]}</p>}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--c-muted)]" title={CONFIDENCE[r.confidence]}>
@@ -965,10 +970,10 @@ function Elevation({ d, maxH }: { d: Design; maxH: number }) {
   );
 }
 
-export function SchemesSection() {
+export function SchemesSection({ showMassing, onShowMassing }: { showMassing: boolean; onShowMassing(): void }) {
   const result = useApp((s) => s.result);
   const selected = useApp((s) => s.design);
-  const setDesign = useApp((s) => s.setDesign);
+  const select = (id: Design['id']) => { useApp.getState().setDesign(id); onShowMassing(); };
   const designs = result?.designs ?? [];
   const area = result?.totals?.plotAreaM2 ?? 0;
   const farCap = result?.totals?.farCap ?? 0;
@@ -988,21 +993,21 @@ export function SchemesSection() {
             <SubHead>{fittingOptionsMessage(designs)}</SubHead>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {options.map((x) => (
-              <SchemeCard key={x.id} d={x} on={x.id === d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={() => setDesign(x.id)} />
+              <SchemeCard key={x.id} d={x} on={showMassing && x.id === d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={() => select(x.id)} />
             ))}
             </div>
           </div>
           {rejected.length > 0 && <section data-testid="rejected-concepts" className="space-y-2">
             <SubHead>Attempts that do not fit</SubHead>
             {rejected.map(x=>selectableConcept(x)
-              ? <SchemeCard key={x.id} d={x} on={x.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(x.id)} />
+              ? <SchemeCard key={x.id} d={x} on={showMassing && x.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>select(x.id)} />
               : <p key={x.id} className="text-[12.5px] text-[var(--c-muted)]"><b>Scheme {x.id}:</b> {x.summary}</p>)}
           </section>}
           {(rejectedTower || result?.towerScenario?.feasible) && <section className="border-t border-[var(--c-line)] pt-5" data-testid="conditional-tower">
             <SubHead>{towerScenarioTitle(result?.towerScenario)}</SubHead>
             <p className="mb-3 text-[12.5px] text-[var(--c-muted)]">{towerScenarioSummary(result?.towerScenario)}</p>
             {rejectedTower && <p className="text-[12px]">{TOWER_SCENARIO_NOTE}</p>}
-            {rejectedTower && <SchemeCard d={rejectedTower} on={rejectedTower.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>setDesign(rejectedTower.id)} />}
+            {rejectedTower && <SchemeCard d={rejectedTower} on={showMassing && rejectedTower.id===d?.id} maxH={maxH} farCap={farCap} area={area} onSelect={()=>select(rejectedTower.id)} />}
           </section>}
           {d && <SchemeDetail d={d} plotArea={area} />}
         </div>
@@ -1179,12 +1184,13 @@ function CoordinatesInput() {
   const data = useApp(s => s.data);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  useEffect(() => { setText(null); setError(false); }, [plot]);
   return <details className="mt-2 text-sm">
     <summary className="link cursor-pointer" onClick={() => { setText(null); setError(false); }}>{plot ? 'Edit plot coordinates' : 'Enter plot coordinates instead'}</summary>
-    <label className="mt-2 block">Longitude, latitude (one corner per line)
+    <label className="mt-2 block">Longitude, latitude or latitude, longitude (one corner per line)
       <textarea rows={4} value={text ?? plot?.map(p => p.join(', ')).join('\n') ?? ''} onChange={e => setText(e.target.value)} className="mt-1 block w-full rounded border border-[var(--c-line-strong)] bg-white p-2" />
     </label>
-    {error && <p role="alert">Coordinates could not be read. Enter 3–200 valid longitude, latitude pairs, one per line.</p>}
+    {error && <p role="alert">Coordinates could not be read. Enter 3–200 valid coordinate pairs, one per line, all in the same order (longitude, latitude or latitude, longitude when every longitude is beyond ±90°).</p>}
     <button className="btn mt-2" disabled={!data?.zones || !data?.roads} onClick={() => {
       const parsed = parseCoordinates(text ?? plot?.map(p => p.join(', ')).join('\n') ?? '');
       setError(!parsed);

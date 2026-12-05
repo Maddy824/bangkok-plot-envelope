@@ -36,6 +36,8 @@ export interface AppState {
   hoverRule: string | null;
   drawMessage: string | null;
   site: Derived;
+  /** The last study failed, so site facts are unknown rather than absent. */
+  siteFailed: boolean;
   roadRows: RoadRow[];
   /** The exact engine input behind `result` (lazy analyses reuse it). */
   input: SiteInput | null;
@@ -77,6 +79,11 @@ const EMPTY_SITE: Derived = { zone: null, zoneShares: [], roads: [], station: nu
 export const ROAD_WIDTH_MIN = 2;
 export const ROAD_WIDTH_MAX = 80;
 
+function requestedWidth(row: RoadRow, overrides: Record<string, number>): RoadRow {
+  const width = overrides[row.id];
+  return width == null ? { ...row, widthM: row.width, widthSource: row.wsrc } : { ...row, widthM: width, widthSource: 'user' };
+}
+
 function engineError(plot: LngLat[], err: unknown): SiteResult {
   return {
     ok: false,
@@ -107,7 +114,7 @@ export const useApp = create<AppState>((set, get) => {
     const s = get();
     const v = s.inputVersion;
     if (!s.plot || !s.data || !s.data.zones || !s.data.roads) {
-      set({ site: EMPTY_SITE, roadRows: [], input: null, result: null, computeMs: 0, resultVersion: v });
+      set({ site: EMPTY_SITE, siteFailed: false, roadRows: [], input: null, result: null, computeMs: 0, resultVersion: v });
       return;
     }
     const inputs: StudyInputs = { plot: s.plot, buildingType: s.buildingType, disabledRules: s.disabledRules, farBonusPct: s.farBonusPct, unitMix: s.unitMix, widthOverrides: s.widthOverrides, frontageOverride: s.frontageOverride };
@@ -116,13 +123,17 @@ export const useApp = create<AppState>((set, get) => {
       ({ value, ms }) => {
         if (v <= get().resultVersion) return;
         const result = import.meta.env.DEV && devMock && value.result.issues.some(i => i.code === 'engine-pending') ? devMock(value.input) : value.result;
-        const selected = get().design;
-        const design = restoredDesign(result.designs,selected);
-        set({ ...value, result, design, ...(design !== selected ? {regime:result.designs.find(d=>d.id===design)?.isHighRise ? 'highrise' as const : 'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
+        const current = get();
+        const selected = current.design;
+        // Intermediate geometry can keep a drag responsive, but only a settled result
+        // may resolve the user's selection. Width controls always show the latest input.
+        const settled = v === current.inputVersion;
+        const design = settled ? restoredDesign(result.designs, selected) : selected;
+        set({ ...value, siteFailed: false, roadRows: settled ? value.roadRows : value.roadRows.map(row => requestedWidth(row, current.widthOverrides)), result, design, ...(design !== selected ? {regime:result.designs.find(d=>d.id===design)?.isHighRise ? 'highrise' as const : 'lowrise' as const} : {}), computeMs: ms, resultVersion: v });
       },
       (err) => {
-        if (err instanceof Superseded || v <= get().resultVersion) return;
-        set({ result: engineError(s.plot!, err), input: null, computeMs: 0, resultVersion: v });
+        if (err instanceof Superseded || v !== get().inputVersion || v <= get().resultVersion) return;
+        set({ site: EMPTY_SITE, siteFailed: true, roadRows: [], result: engineError(s.plot!, err), input: null, computeMs: 0, resultVersion: v });
       },
     );
   };
@@ -154,6 +165,7 @@ export const useApp = create<AppState>((set, get) => {
     hoverRule: null,
     drawMessage: null,
     site: EMPTY_SITE,
+    siteFailed: false,
     roadRows: [],
     input: null,
     result: null,
@@ -182,7 +194,7 @@ export const useApp = create<AppState>((set, get) => {
       const widthOverrides = { ...get().widthOverrides };
       if (w == null || !Number.isFinite(w)) delete widthOverrides[id];
       else widthOverrides[id] = Math.min(ROAD_WIDTH_MAX, Math.max(ROAD_WIDTH_MIN, w));
-      update({ widthOverrides, roadRows: get().roadRows.map(r => r.id !== id ? r : widthOverrides[id] == null ? { ...r, widthM: r.width, widthSource: r.wsrc } : { ...r, widthM: widthOverrides[id] ?? r.width, widthSource: 'user' }) });
+      update({ widthOverrides, roadRows: get().roadRows.map(r => r.id !== id ? r : requestedWidth(r, widthOverrides)) });
     },
     toggleRule: (id) => {
       const cur = get().disabledRules;

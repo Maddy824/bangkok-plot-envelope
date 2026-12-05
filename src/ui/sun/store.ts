@@ -12,7 +12,7 @@ import type { SunPayload } from './handle';
 import type { DayResult, NowResult } from './study';
 import { withDataCache } from '../../worker/dataWorker';
 import { bangkokToUtc, fmtHM, presetDate, todayBangkok, toBangkok, TIME_MAX, TIME_MIN, validDateISO, type Preset } from './time';
-import { connectShadows, notifyShadows } from './bridge';
+import { connectShadows, connectSunPlayback, notifyShadows } from './bridge';
 import { sameSunContext } from './context';
 import { centroidOf } from './summary';
 
@@ -110,6 +110,7 @@ export function startSunController(): void {
   if (started) return;
   started = true;
   connectShadows(shadowLayerData);
+  connectSunPlayback(() => useSun.getState().setPlaying(false));
   useSun.subscribe((s, p) => {
     if (s.now !== p.now || s.on !== p.on || (s.wantNow !== p.wantNow && !sameSunContext(s.wantNow, p.wantNow))) notifyShadows();
   });
@@ -175,7 +176,7 @@ export function startSunController(): void {
             if (!useSun.getState().on || r !== useApp.getState().result || seq !== seqDay) return;
             useSun.setState({ day: { ...rep.value, key: dayKey } });
           },
-          (err) => { if (!(err instanceof Superseded) && useSun.getState().on && r === useApp.getState().result && useSun.getState().wantDay === dayKey) useSun.setState({ error: String(err), playing: false }); },
+          (err) => { if (!(err instanceof Superseded) && useSun.getState().on && r === useApp.getState().result && seq === seqDay && useSun.getState().wantDay === dayKey) useSun.setState({ error: String(err), playing: false, wantDay: '', day: null }); },
         );
     }
   };
