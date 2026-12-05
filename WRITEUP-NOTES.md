@@ -2,7 +2,7 @@
 
 ## Built / audience
 
-- Browser feasibility tool for land/development teams evaluating a Bangkok plot; assignment context: General Machines / Silicon Bricks, plot-to-building real-estate software. [Brief](BRIEF.md), [README](README.md).
+- Browser feasibility tool for land/development teams evaluating a Bangkok plot; assignment context: General Machines / Silicon Bricks, plot-to-building real-estate software. [README](README.md).
 - Draw/edit a plot or use example/coordinates; mapped road widths with source and override; clause-linked rules and assumptions; two 3D envelope regimes, two concepts with no failed modelled checks where possible (garden-oriented alternative when tower fails), separately labelled counterfactual tower with floor schedules/checklists, limitations ranking and width sensitivity, sun/shadow study, hash share link and printable one-page A4 study. [UI](src/ui/), [engine](src/engine/), [report](src/ui/report/), [sun study](src/ui/sun/).
 - Public live site: [Bangkok Plot Envelope](https://maddy824.github.io/bangkok-plot-envelope/); source: [repository](https://github.com/Maddy824/bangkok-plot-envelope). No cadastre: the user supplies plot boundaries. [Decisions](DECISIONS.md), [data sources](docs/DATA.md).
 
@@ -18,13 +18,13 @@
 
 ## Measured numbers / method
 
-- Latest live Chrome runs (5 Dec 13:10–13:12 IST, commit f0a2cf5, 1440 × 900, cold cache, 4× CPU slowdown, real draw, 180° orbit over 6 s). Apple M4 Max runs 1/2/3: first map 1,289 / 1,849 / 1,320 ms; first envelope 418 / 438 / 402 ms; orbit p95 16.8 / 16.7 / 16.7 ms. SwiftShader (software rendering): first map 2,285 / 2,234 / 3,250 ms; envelope 648 / 601 / 627 ms; orbit p95 33.4 ms in all three. Near-50,000 m² plot: longest task 56 ms. Not measured on a real low-end laptop or phone. [Performance table](README.md#performance).
+- Latest live Chrome runs (5 Dec 13:10–13:12 IST, commit a68cca0, 1440 × 900, cold cache, 4× CPU slowdown, real draw, 180° orbit over 6 s). Apple M4 Max runs 1/2/3: first map 1,289 / 1,849 / 1,320 ms; first envelope 418 / 438 / 402 ms; orbit p95 16.8 / 16.7 / 16.7 ms. SwiftShader (software rendering): first map 2,285 / 2,234 / 3,250 ms; envelope 648 / 601 / 627 ms; orbit p95 33.4 ms in all three. Near-50,000 m² plot: longest task 56 ms. Not measured on a real low-end laptop or phone. [Performance table](README.md#performance).
 - Previously measured engine median of five warmed runs on the example (including conditional recomputation) about 9–10 ms; wavy 40-corner two-road plot about 36 ms unthrottled; local/CI guards 40/200 ms. Previously recorded limits ranking ~50 ms and width sensitivity 30–80 ms after a short pause; earlier main-thread stalls of 0.6–3 s were not reproduced in the recorded live worker runs above (maximum observed long task 59 ms). Browser large-plot guard 200 ms. [README Performance](README.md#performance), [audit regression](src/engine/independentReview.test.ts), [engine timing test](src/engine/index.test.ts), [large-plot browser spec](e2e/break.spec.ts).
 - Default example, recomputed through deriveSite/buildInput/computeSite at HEAD: 2,449 m², Soi Phrom Chit 9.5 m registered ROW, ย.10-4. A 9,547 m² (FAR 3.90, 134 units, 7 storeys, 89/80 parking provided/required); C 5,786 m² (FAR 2.36, 75 units, 6 storeys, 61/49 parking); both have no failed modelled checks. C leaves 429 m² more open land. Rejected B 19,594 m² (FAR 8.00, 277 units, 20 storeys, 183/164 parking; R24 fails). Recomputed B at 10 m: 19,594 m², 278 units, 63 m top, R24 passing but R23/R25 conditional on ROW overlap. [README](README.md#example), [example coordinates](src/ui/format.ts).
 - On the same default example, office A/C fit at 7,643/4,358 m²; B (19,594 m²) fails R24 and R8a. Hotel A (9,109 m², 129 rooms) fails R8b; reduced C fits at 6,165 m² with 64 rooms and four storeys; B (19,594 m², 303 rooms) fails R24 and R8b. Full figures are in the [README example tables](README.md#example).
 - Road-width matching: 19% of OSM ways (32% of length; 40% of named sois) matched register; prior OSM sample 0 width tags on 1,115 ways. [Decisions](DECISIONS.md), [data notes](docs/DATA.md), [AI notes #18](AI-NOTES.md).
-- Build comparison: `npm run build` at 8f7fefe and the earlier hardening build (historical comparison, not the current bundle size); Vite reports decimal kB; gzipped entry + static JS preloads in generated HTML 720.94 → 429.86 kB (~40.4% less); entry alone 644.16 → 429.44 kB. Worker assets, CSS, data and later dynamic imports excluded. [Vite config](vite.config.ts), [app entry](src/main.tsx), [lazy renderer](src/ui/MapView.tsx).
-- Verification: 562 unit tests in 50 files and 92 browser tests in 12 files passed on 5 Dec 2026 on this machine; the engine is unchanged since e2ecfbe. [Unit tests](src/), [e2e specs](e2e/), [package commands](package.json).
+- Build comparison: `npm run build` at d46b2d8 and the earlier hardening build (historical comparison, not the current bundle size); Vite reports decimal kB; gzipped entry + static JS preloads in generated HTML 720.94 → 429.86 kB (~40.4% less); entry alone 644.16 → 429.44 kB. Worker assets, CSS, data and later dynamic imports excluded. [Vite config](vite.config.ts), [app entry](src/main.tsx), [lazy renderer](src/ui/MapView.tsx).
+- Verification: 562 unit tests in 50 files and 92 browser tests in 12 files passed on 5 Dec 2026 on this machine; the engine is unchanged since 6bf8b11. [Unit tests](src/), [e2e specs](e2e/), [package commands](package.json).
 
 ## Ground truth (three lines)
 
@@ -56,13 +56,13 @@
 
 ## Floor screening review (5 Dec 2026)
 
-An identical synthetic harness was run on the archived `e2ecfbe` tree and `5db12ef` (HEAD before the simplification). The reported angles 28.6° and 36° were reproduced with 0.5 and 0.63 radians; exact degree rotations were also tested. GFA is gross, rounded to m².
+An identical synthetic harness was run on the archived `6bf8b11` tree and `f0d89ba` (HEAD before the simplification). The reported angles 28.6° and 36° were reproduced with 0.5 and 0.63 radians; exact degree rotations were also tested. GFA is gross, rounded to m².
 
-| Finding | e2ecfbe | 5db12ef | Classification |
+| Finding | 6bf8b11 | f0d89ba | Classification |
 |---|---|---|---|
 | 65 × 24 m U; 26 × 14.4 m recess, 12 m road; office/hotel A at 0 → 0.63 rad | Office 3,793 → 3,793; hotel 4,487 → 4,487; all fit | Both 1,289 fitting → 644 failing parking, no fitting alternative | Introduced by screen |
 | Same U, office A at 0.5 rad | 3,793 fitting; three ~707 m² main-use plates | 2,352 fitting; three 318.33 m² plates; equivalent orthogonal plate 318.32 m², 267.03 m² after removing wing, rejected by screen | Introduced by screen |
 | 65 × 85 m U; 26 × 51 m recess, connected 20 m road, office B at 0 → 0.63 rad | 33,592 → 33,592, both fit | 11,536 → 20,694, both fit (office area 6,874 → 13,627) | Introduced by screen |
 | 50 × 45 m L; inside corner (27.5, 18), 6 m road, condo at 0.63 rad | A 7,390, third floor 1,028.85 m²; no geometry screen/cache | A 6,160; third floor 811.36 → 789.06 m² on copied-geometry recheck | Introduced by screen/cache |
 
-- The screening rule was removed entirely by restoring the engine and engine tests to e2ecfbe. Both attempts passed their own tests but review found that they refused ordinary buildings depending on rotation or a small leftover piece. Floor usability remains unchecked; the bounded search is not guaranteed to be rotation-invariant.
+- The screening rule was removed entirely by restoring the engine and engine tests to 6bf8b11. Both attempts passed their own tests but review found that they refused ordinary buildings depending on rotation or a small leftover piece. Floor usability remains unchecked; the bounded search is not guaranteed to be rotation-invariant.

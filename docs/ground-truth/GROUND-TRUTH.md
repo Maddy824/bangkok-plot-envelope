@@ -5,7 +5,7 @@ geometry (plot outline, footprint, road), and one has published figures only. In
 `npx vitest run --config scripts/ground-truth/vitest.config.ts`, which prints the table rows, writes
 [results.json](results.json) and runs the bug reproductions. The inputs are in [cases.json](cases.json).
 
-**Bottom line (5 Dec 2026, HEAD 3469487).** None of the four mapped buildings fits the model exactly as built;
+**Bottom line (5 Dec 2026, HEAD 8db9a59).** None of the four mapped buildings fits the model exactly as built;
 FYNN's published figures pass the limited numerical checks. The offline re-run passed 8 tests (2 optional
 exploration tests skipped). All four as-built verdicts and expected fields are unchanged; generated scheme areas,
 two plane minima and one manual-frontage variant changed. The unsupported Soi 36 override is now refused.
@@ -327,7 +327,7 @@ The published-building mismatches remain unresolved by these implementation chan
 
 ## Latest offline re-run (5 Dec 2026)
 
-At HEAD 3469487, `npx vitest run --config scripts/ground-truth/vitest.config.ts` produced
+At HEAD 8db9a59, `npx vitest run --config scripts/ground-truth/vitest.config.ts` produced
 8 passing tests and 2 skipped optional exploration tests. The result writer ran. Changes relative
 to the previous checked-in JSON (all floor areas in m²):
 

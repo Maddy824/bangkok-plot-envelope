@@ -64,7 +64,7 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 - [Rules and legal sources](RULES.md): 2013 Bangkok Comprehensive Plan, Building Control Act, ministerial regulations 7, 33 and 55, Bangkok ordinance 2001. The [rule registry](src/engine/rules.ts) separates rule parameters from design assumptions.
 - [Site data](docs/DATA.md): 20,052 OpenStreetMap building footprints, 4,097 road ways, BMA zoning and registered road widths, OpenFreeMap basemap. Shipped static GeoJSON; no runtime Overpass or BMA lookup. Estimated heights and width sources are disclosed. [Attribution](public/data/ATTRIBUTION.md).
 - [Engine](src/engine/): local ellipsoidal metric frame, outline validation, per-stretch Clipper2 setbacks, governing height planes, bounded massing search and checks. [Workers](src/worker/) perform site lookup, calculation and slower analyses off the main thread; a separate worker computes shadows. [UI](src/ui/) uses MapLibre, deck.gl and terra-draw.
-- [Ground-truth comparison](docs/ground-truth/GROUND-TRUTH.md), [extension guide](docs/EXTENDING.md), [plan](PLAN.md), [decision log](DECISIONS.md), [review notes](AI-NOTES.md).
+- [Ground-truth comparison](docs/ground-truth/GROUND-TRUTH.md), [extension guide](docs/EXTENDING.md), [decision log](DECISIONS.md), [review notes](AI-NOTES.md).
 - `npm run prefetch` rebuilds site data from external sources; not required to run the study.
 
 ## Limits
@@ -84,7 +84,7 @@ Node 22+; WebGL2 for the 3D map. The study can still be calculated from coordina
 
 ## Performance
 
-Latest live production measurements, 6 Dec 2026, 01:31–01:34 IST, commit ba81a1b, on a Mac that was also running other work. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
+Latest live production measurements, 6 Dec 2026, 01:31–01:34 IST, commit ece5f19, on a Mac that was also running other work. [Measurement script](scripts/measure-perf.mjs); [real GPU data](docs/perf-live-real.json) and [SwiftShader data](docs/perf-live-swiftshader.json). Chrome 1440×900, fresh context, cold HTTP cache, 4× CPU slowdown, actual mouse drawing, 180° orbit over 6 s at 60° pitch.
 
 | Run | GPU | First map (ms) | First envelope (ms) | Orbit p95 (ms) | Huge plot: longest observed long task (ms) | Huge plot frames (~1.8 s) |
 |---|---|---:|---:|---:|---:|---:|
