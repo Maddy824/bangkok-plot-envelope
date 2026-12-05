@@ -189,16 +189,6 @@ export function buildAssumptions(c: AssumptionInput): AssumptionItem[] {
     });
   }
 
-  out.push({
-    id: 'whole-floor-width',
-    label: 'Degenerate floor plates',
-    value: `Reject a whole floor if any connected part has mean width (2 × area / perimeter) below ${ASSUMPTIONS.minPlateMeanWidthM} m. Narrower wings and appendages within a floor are not checked.`,
-    basis: 'Design assumption, not law. This only excludes degenerate strips: even a 6 × 6 m square (36 m²) has mean width 3 m, and ordinary building plates are much larger.',
-    ifWrong: 'A detailed floor layout is needed to verify usable widths, rooms, corridors and access; gross areas and unit counts may overestimate usable space.',
-    ruleIds: ['R14', 'R17', 'R21', 'R23'],
-    severity: 'medium',
-  });
-
   // --- daylight depth of plates
   if (A) {
     const ground = c.lowrise.tiers.length ? multiArea(c.lowrise.tiers[0].polygons) : 0;

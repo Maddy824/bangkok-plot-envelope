@@ -215,9 +215,9 @@ describe('rule toggles',()=>{
   });
   it('preserves complete all-on baseline results apart from the corrected parking advice',()=>{
     // Hashes from the original all-on runs, removing only the separately
-    // tested parking sensitivity advice and whole-floor degeneracy disclosure.
+    // tested parking sensitivity assumption whose wording now reflects its checks.
     const hash=(r:SiteResult)=>createHash('sha256').update(JSON.stringify({
-      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa' && a.id!=='whole-floor-width'),
+      ...r,assumptions:r.assumptions?.filter(a=>a.id!=='parking-in-gfa'),
     })).digest('hex');
     expect(hash(computeSite(example))).toBe('e61fec7b0cbd849cca12a6bde4c4b8239d216ada57f08a8de324be35c6b66c1e');
     expect(fixtures.map(p=>hash(run(p)))).toEqual([
