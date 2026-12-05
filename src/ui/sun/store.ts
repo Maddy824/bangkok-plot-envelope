@@ -26,11 +26,11 @@ export function currentSun(s: SunState, origin: LngLat | null | undefined): SunP
 }
 
 /** What the map draws, or null when the study is off or nothing matches the shown plot. */
-export function shadowLayerData(result: SiteResult | null): { origin: LngLat; scheme: Ring[][]; neighbours: Ring[][]; strips: Ring[] } | null {
+export function shadowLayerData(result: SiteResult | null): { origin: LngLat; scheme: Ring[][]; neighbours: Ring[][]; strips: Ring[]; sun: SunPosition } | null {
   const s = useSun.getState();
   if (!s.on || !s.now || !result || result !== lastResult || !sameSunContext(s.now.key, s.wantNow)) return null;
   if (s.now.origin[0] !== result.origin[0] || s.now.origin[1] !== result.origin[1]) return null;
-  return { origin: s.now.origin, scheme: s.now.schemeShadow, neighbours: s.now.neighbourShadow, strips: s.now.strips };
+  return { origin: s.now.origin, scheme: s.now.schemeShadow, neighbours: s.now.neighbourShadow, strips: s.now.strips, sun: s.now.sun };
 }
 
 // --- worker ------------------------------------------------------------------

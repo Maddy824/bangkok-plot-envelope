@@ -1,3 +1,4 @@
+import { ILLUSTRATIVE_NOTE } from '../mapPalette';
 import { schemeEnvelope } from '../../engine/designStatus';
 // One A4 feasibility summary; the browser prints the same sheet shown in the preview.
 import './report.css';
@@ -219,6 +220,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
                     <i style={{ background: '#c7cfd3' }} />
                     Neighbouring buildings (OpenStreetMap)
                   </li>
+                  <li data-testid="report-illustrative-note">{ILLUSTRATIVE_NOTE}</li>
                 </ul>
               </section>
 

@@ -19,8 +19,11 @@ import { drawValidation, plotEditFlags, sameDrawnPlot } from './drawValidation';
 import type * as LayerModule from './layers';
 import { cacheByKeys } from './layerCache';
 import { shadowLayerData, subscribeShadows } from './sun/bridge';
+import { useSun } from './sun/inputs';
+import { contextLight, STUDIO_LIGHT } from './studyLight';
+import { plainContext, detailedContext } from './mapPalette';
 import { envelopeHeight, plotCamera } from './plotFraming';
-import { contextOpacity, pixelRatioFor, RenderQuality, type Quality } from './renderQuality';
+import { contextOpacity, pixelRatioFor, RenderQuality, DetailQuality, detailProfile, type Quality } from './renderQuality';
 import { perfMark, perfStart, perfEnd } from '../perfTrace';
 
 setWorkerUrl(workerUrl);
@@ -75,24 +78,27 @@ function webgl2Available(): boolean {
   }
 }
 
-export function MapView({ showMassing }: { showMassing: boolean }) {
+export function MapView({ showMassing, detailChoice, onDetailChange }: { showMassing: boolean; detailChoice: boolean | null; onDetailChange(v: boolean): void }) {
   const el = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const mapStatus = useApp(s => s.mapStatus);
 
   const showMassingRef = useRef(showMassing);
+  const detailChoiceRef = useRef(detailChoice);
   const refreshRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     showMassingRef.current = showMassing;
+    detailChoiceRef.current = detailChoice;
     refreshRef.current();
-  }, [showMassing]);
+  }, [showMassing, detailChoice]);
 
   useEffect(() => {
     if (!el.current) return;
     useApp.getState().setMapStatus('loading');
     useApp.getState().setMapQuality(0);
+    onDetailChange(false);
     if (!webgl2Available()) {
       useApp.getState().setMapStatus('unavailable');
       setError('This browser or device has WebGL2 switched off, which the 3D map needs. Try a current Chrome, Edge, Firefox or Safari with hardware acceleration on.');
@@ -161,8 +167,12 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
     let rendered = 0;
     let lastResult: unknown = null;
     const quality = new RenderQuality();
+    const detailQuality = new DetailQuality(detailProfile(map.getCanvas()));
     const nativeRatio = map.getPixelRatio();
     let appliedQuality: Quality = 0;
+    const effectiveDetail = () => detailQuality.effective(detailChoiceRef.current, appliedQuality);
+    let lastDetail = false;
+    let hasMassing = false;
     let qualityFrame = 0;
     let plotFit = false;
     let ownedPlot: LngLat[] | null = null;
@@ -191,6 +201,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       perfMark('webgl-context-lost');
       graphicsLost = true;
       setContextLost(true);
+      onDetailChange(false);
       delete document.body.dataset.mapReady;
       useApp.getState().setMapStatus('unavailable');
     });
@@ -204,6 +215,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       qualityFrame = 0;
       // A proposed level is not committed until the resize actually happens.
       quality.reset(appliedQuality);
+      detailQuality.reset();
     };
     map.on('movestart', (e) => {
       plotFit = (e as typeof e & { plotFit?: boolean }).plotFit === true;
@@ -220,8 +232,10 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       if (!plotFit && lastPose !== pose) releaseFit();
       lastPose = pose;
       perfMark('map-move-end', { plotFit });
+      if (!plotFit) detailQuality.finish();
       plotFit = false;
       resetQuality();
+      if (lastDetail !== effectiveDetail()) refresh();
     });
     const canAdapt = () => {
       const s = useApp.getState();
@@ -235,8 +249,12 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         resetQuality();
         return;
       }
-      const next = quality.frame(performance.now());
-      if (next === appliedQuality || qualityFrame) return;
+      const now = performance.now();
+      const next = quality.frame(now);
+      if (detailChoiceRef.current === null && appliedQuality === 0 && hasMassing && !pendingEnvelope) {
+        detailQuality.frame(now);
+      }
+      if ((next === appliedQuality && lastDetail === effectiveDetail()) || qualityFrame) return;
       // Resize outside the render callback: deck.gl shares this canvas.
       qualityFrame = requestAnimationFrame(() => {
         qualityFrame = 0;
@@ -244,16 +262,23 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
           resetQuality();
           return;
         }
+        if (next === appliedQuality) {
+          if (lastDetail !== effectiveDetail()) refresh();
+          return;
+        }
         const start = perfStart();
         appliedQuality = next;
+        useApp.getState().setMapQuality(next); // remove decorative geometry before resizing
         map.setPixelRatio(pixelRatioFor(nativeRatio, next));
         if (map.getLayer('ctx-buildings')) map.setPaintProperty('ctx-buildings', 'fill-extrusion-opacity', contextOpacity(next));
-        useApp.getState().setMapQuality(next);
         perfEnd('adaptive-quality', start, { level: next, ratio: map.getPixelRatio() });
         quality.reset(appliedQuality);
       });
     });
 
+    let originalLight: ReturnType<MLMap['getLight']> | undefined;
+    let lastContextDetail: boolean | undefined;
+    let lastLightKey = 'plain';
     const staticLayers = cacheByKeys(() => {
       const s = useApp.getState();
       return layerModule!.buildLayers({
@@ -262,27 +287,52 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         design: s.design,
         hoverRule: s.hoverRule,
         showMassing: showMassingRef.current,
+        detailed: effectiveDetail(),
+        roads: s.input?.roads ?? [],
+        mappedRoads: s.data?.roads ?? null,
+        mappedWaterways: s.data?.waterways ?? null,
         onHoverRule: s.setHoverRule,
       });
     });
     const refresh = () => {
       if (graphicsLost) return;
+      const s = useApp.getState();
+      const detailed = effectiveDetail();
+      if (lastDetail !== detailed) {
+        lastDetail = detailed;
+        onDetailChange(detailed);
+      }
+      const shadows = shadowLayerData(s.result);
+      const sunOn = useSun.getState().on;
+      // Match the moment actually painted by the shadow worker, including during scrubbing.
+      // Before it has a matching result, use ambient light rather than a contradictory key.
+      const light = sunOn ? shadows?.sun ?? null : STUDIO_LIGHT;
+      const lightKey = (sunOn || detailed) ? light ? `${light.azimuthDeg}:${light.altitudeDeg}` : 'ambient' : 'plain';
+      if (loaded && map.getLayer('ctx-buildings') && lastContextDetail !== detailed) {
+        map.setPaintProperty('ctx-buildings', 'fill-extrusion-color', detailed ? detailedContext : plainContext);
+        lastContextDetail = detailed;
+      }
+      const lightChanged = lightKey !== lastLightKey;
+      if (loaded && originalLight && lightChanged) {
+        map.setLight(lightKey === 'plain' ? originalLight : contextLight(light));
+      }
       if (!overlay || !layerModule) {
         if (loaded && useApp.getState().result?.envelopes) void ensureOverlay();
         return;
       }
-      const s = useApp.getState();
       if (s.result !== lastResult) {
         lastResult = s.result;
         if (s.result?.envelopes) pendingEnvelope = true;
       }
       const start = perfStart();
+      const layers = staticLayers([s.result, s.regime, s.design, s.hoverRule, showMassingRef.current, detailed, s.data?.roads, s.data?.waterways]);
+      hasMassing = layers.some(l => l.id === 'massing' || l.id === 'scheme-detail-solids');
+      const ground = layers[0]?.id === 'scheme-ground' ? layers.slice(0, 1) : [];
       overlay.setProps({
-        layers: [
-          ...layerModule.buildShadowLayers(shadowLayerData(s.result)),
-          ...staticLayers([s.result, s.regime, s.design, s.hoverRule, showMassingRef.current]),
-        ],
+        ...(lightChanged ? { effects: lightKey === 'plain' ? [] : [layerModule.studyLighting(light)] } : {}),
+        layers: [...ground, ...layerModule.buildShadowLayers(shadows), ...layers.slice(ground.length)],
       });
+      lastLightKey = lightKey;
       // Keep the side markers above newly attached volume and scheme layers.
       if (map.getLayer('frontage-sides') && map.getStyle().layers.at(-1)?.id !== 'frontage-side-highlight') {
         map.moveLayer('frontage-sides');
@@ -400,13 +450,14 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         );
       }
       if (data.buildings && !map.getSource('ctx-buildings-src')) {
+        lastContextDetail = effectiveDetail();
         map.addSource('ctx-buildings-src', { type: 'geojson', data: data.buildings });
         map.addLayer({
           id: 'ctx-buildings',
           type: 'fill-extrusion',
           source: 'ctx-buildings-src',
           paint: {
-            'fill-extrusion-color': ['match', ['get', 'src'], 'estimate', '#e3e8e9', '#c7cfd3'],
+            'fill-extrusion-color': effectiveDetail() ? detailedContext : plainContext,
             'fill-extrusion-height': ['get', 'h'],
             'fill-extrusion-base': ['get', 'min_h'],
             'fill-extrusion-opacity': contextOpacity(appliedQuality),
@@ -683,6 +734,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
         if (l.type === 'fill-extrusion') map.setLayoutProperty(l.id, 'visibility', 'none');
         else if (l.type === 'background') map.setPaintProperty(l.id, 'background-color', '#eef1f0');
       }
+      originalLight = { anchor: 'viewport', position: [1.15, 210, 30], color: '#ffffff', intensity: .5, ...map.getLight() };
       addDataLayers();
       // Start the compact (small-screen) attribution collapsed; the (i) button opens it.
       el.current?.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact')?.classList.remove('maplibregl-compact-show');
@@ -713,11 +765,12 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       }
       if (ownedPlot && !framedResult && s.result && s.resultVersion === s.inputVersion) requestFit(true);
       if (s.plot !== prev.plot || s.result !== prev.result || s.hoverSide !== prev.hoverSide) updateFrontage();
-      if (s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule) refresh();
+      if (s.data !== prev.data || s.result !== prev.result || s.regime !== prev.regime || s.design !== prev.design || s.hoverRule !== prev.hoverRule || s.mapQuality !== prev.mapQuality) refresh();
     });
 
     // Sun study: redraw when its shadows arrive or it is switched off.
     const unsubSun = subscribeShadows(refresh);
+    const unsubSunOn = useSun.subscribe((s, p) => { if (s.on !== p.on) refresh(); });
 
     return () => {
       disposed = true;
@@ -733,6 +786,7 @@ export function MapView({ showMassing }: { showMassing: boolean }) {
       layout.disconnect();
       unsub();
       unsubSun();
+      unsubSunOn();
       window.clearTimeout(fallbackTimer);
       try {
         draw?.stop();

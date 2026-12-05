@@ -14,6 +14,7 @@ const SunControl = lazy(() => import('./sun/SunControl').then(m => ({ default: m
 import { ShareStudyButton } from './report';
 import { LoadBoundary } from './LoadBoundary';
 import { StudySummary } from './StudySummary';
+import { ILLUSTRATIVE_NOTE } from './mapPalette';
 
 // The panel follows the order a developer works in: the land, the law, the volume, the schemes.
 const PARTS = [
@@ -41,6 +42,8 @@ export function App() {
   const mobile = useIsMobile();
   const showMassing = useApp(s => s.showMassing);
   const setShowMassing = useApp(s => s.setShowMassing);
+  const [detailChoice, setDetailChoice] = useState<boolean | null>(null);
+  const [detailed, setDetailed] = useState(false);
   const [part, setPart] = useState<PartId>('site');
   const panelRef = useRef<HTMLDivElement>(null);
   const panelHeaderRef = useRef<HTMLDivElement>(null);
@@ -214,12 +217,12 @@ export function App() {
 
   const map = (
     <div className="relative min-h-0 flex flex-1 flex-col">
-      <div className="relative min-h-0 flex-1"><MapView showMassing={showMassing} />
-        {!mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact={false} />}
+      <div className="relative min-h-0 flex-1"><MapView showMassing={showMassing} detailChoice={detailChoice} onDetailChange={setDetailed} />
+        {!mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} detailed={detailed} setDetailed={setDetailChoice} compact={false} />}
         {!mobile && <OptionalSun showMassing={showMassing} compact={false} />}
       </div>
-      {mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} compact />}
-      <MapCaption showMassing={showMassing} />
+      {mobile && <MapTools showMassing={showMassing} setShowMassing={setShowMassing} detailed={detailed} setDetailed={setDetailChoice} compact />}
+      <MapCaption showMassing={showMassing} detailed={detailed} />
     </div>
   );
 
@@ -335,7 +338,7 @@ function TopBar({ plotSet, showMassing }: { plotSet: boolean; showMassing: boole
 }
 
 /** Tools float on the map: drawing on the left, what is shown on the right, a one-line hint below. */
-function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boolean; setShowMassing(v: boolean): void; compact?: boolean }) {
+function MapTools({ showMassing, setShowMassing, detailed, setDetailed, compact }: { showMassing: boolean; setShowMassing(v: boolean): void; detailed: boolean; setDetailed(v: boolean): void; compact?: boolean }) {
   const mode = useDrawMode();
   const plot = useApp((s) => s.plot);
   const data = useApp((s) => s.data);
@@ -381,6 +384,10 @@ function MapTools({ showMassing, setShowMassing, compact }: { showMassing: boole
           <button className="btn" disabled={!ready || !plot} onClick={() => plot && mapCtl.fitPlot(plot)}>Frame plot</button>
           <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('top')}>Top view</button>
           <button className="btn" disabled={!ready} onClick={() => mapCtl.setView('3d')}>3D view</button>
+          <label className="scheme-checkbox flex items-center gap-1.5 px-1.5 text-[13px] text-[var(--c-ink-2)] whitespace-nowrap">
+            <input data-testid="detailed-look" aria-describedby={plot ? "map-illustrative-note" : undefined} type="checkbox" checked={detailed} onChange={e => setDetailed(e.target.checked)} className="h-4 w-4 accent-[var(--c-accent)]" />
+            Detailed look
+          </label>
         </div>
         {plot && (
           <div className={`pointer-events-auto flex items-center gap-2 ${compact ? 'flex-none' : 'rounded-lg border border-[var(--c-line-strong)] bg-[var(--c-surface)]/95 p-1.5 shadow-[0_2px_8px_rgba(20,32,41,.12)]'}`}>
@@ -447,15 +454,16 @@ function ResultNotice() {
   </div>;
 }
 
-function MapCaption({ showMassing }: { showMassing: boolean }) {
+function MapCaption({ showMassing, detailed }: { showMassing: boolean; detailed: boolean }) {
   const design = useApp(s => s.result?.designs.find(d => d.id === s.design));
   const hasPlot = useApp(s => !!s.plot);
   const regime = useApp(s => s.regime);
   const quality = useApp(s => s.mapQuality);
+  const schemeVisible = showMassing && design && selectableConcept(design) && schemeEnvelope(design) === regime;
   return <div className="map-caption flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
     {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) === regime ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
     {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) !== regime && <div data-testid="scheme-envelope-notice">Scheme {design.id} is hidden while comparing the other volume. Select its {schemeEnvelope(design) === 'lowrise' ? 'low-rise' : 'high-rise / extra-large'} envelope to see it.</div>}
-    <div id="map-legend" className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
+    <div id="map-legend" className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Use colours: scheme</span><span id="map-illustrative-note" data-testid="map-illustrative-note">{detailed ? (schemeVisible ? ILLUSTRATIVE_NOTE : 'Detailed map') : (schemeVisible ? 'Plain massing' : 'Plain map')}</span></>}
       {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;
 }

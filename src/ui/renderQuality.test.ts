@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RenderQuality, pixelRatioFor } from './renderQuality';
+import { RenderQuality, pixelRatioFor, DetailQuality, rendererProfile } from './renderQuality';
 
 describe('map render quality', () => {
   it('keeps native resolution at 60 fps and ignores isolated stalls and idle gaps', () => {
@@ -52,4 +52,54 @@ it('discards an unapplied resize proposal when movement ends or a plot fit inter
   expect(q.frame(t += 42)).toBe(1);
   q.reset(1);
   expect(q.frame(t += 42)).toBe(1);
+});
+
+describe('automatic detailed look', () => {
+  it('recognises software renderers without treating ANGLE hardware as software', () => {
+    for (const renderer of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))', 'llvmpipe (LLVM 15.0)', 'Microsoft Basic Render Driver', 'Software Rasterizer']) {
+      expect(rendererProfile(renderer)).toBe('software');
+    }
+    expect(rendererProfile('ANGLE (Apple, Apple M2, OpenGL 4.1)')).toBe('auto');
+    expect(rendererProfile('')).toBe('auto');
+  });
+
+  it('never automatically enables software detail, even with fast frames', () => {
+    const detail = new DetailQuality('software');
+    expect(detail.enabled).toBe(false);
+    for (let i = 0; i < 60; i++) detail.frame(i * 16.7);
+    detail.finish();
+    expect(detail.enabled).toBe(false);
+    expect(detail.effective(true, 0)).toBe(true);
+    expect(detail.effective(false, 0)).toBe(false);
+  });
+
+  it('starts detailed on hardware so a first visitor sees it without moving the map', () => {
+    expect(new DetailQuality('auto').effective(null, 0)).toBe(true);
+    expect(new DetailQuality('software').effective(null, 0)).toBe(false);
+  });
+
+  it('drops detail during slow movement and does not bring it back by itself', () => {
+    const detail = new DetailQuality('auto');
+    for (const t of [0, 33.3, 66.6, 83.3]) detail.frame(t);
+    expect(detail.enabled).toBe(true);
+    detail.frame(116.6); // third late frame, in a mixed cadence
+    expect(detail.enabled).toBe(false);
+    detail.finish();
+    for (let i = 0; i < 30; i++) detail.frame(2000 + i * 16.7);
+    detail.finish();
+    expect(detail.enabled).toBe(false);
+  });
+
+  it('discards incomplete samples and respects manual choices and reduced map quality', () => {
+    const detail = new DetailQuality('auto');
+    for (const t of [0, 33.3, 66.6]) detail.frame(t);
+    detail.reset(); // two late frames from an interrupted movement are discarded
+    for (const t of [1000, 1033.3]) detail.frame(t);
+    expect(detail.enabled).toBe(true);
+    const fast = new DetailQuality('fast');
+    expect(fast.effective(null, 0)).toBe(true);
+    expect(fast.effective(null, 1)).toBe(false);
+    expect(fast.effective(false, 0)).toBe(false);
+    expect(fast.effective(true, 1)).toBe(true);
+  });
 });

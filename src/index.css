@@ -355,6 +355,8 @@ summary:focus-visible { outline-offset: 3px; }
     scrollbar-width: none;
   }
   .map-caption > div > span { flex: none; }
+  /* Keep the disclosure visible without a third row; the remaining map key scrolls. */
+  #map-illustrative-note { order: -1; }
   .summary-schemes {
     display: grid;
     grid-auto-flow: column;

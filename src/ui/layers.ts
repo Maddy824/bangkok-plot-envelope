@@ -2,15 +2,18 @@ import { schemeEnvelope } from '../engine/designStatus';
 import { selectableConcept } from './schemeOptions';
 // deck.gl layers for the plot, the allowed envelope and the selected design.
 // All engine geometry is in metres around result.origin (METER_OFFSETS).
-import { COORDINATE_SYSTEM, type Layer } from '@deck.gl/core';
+import { AmbientLight, DirectionalLight, LightingEffect, COORDINATE_SYSTEM, type Layer } from '@deck.gl/core';
 import { PathLayer, SolidPolygonLayer } from '@deck.gl/layers';
-import type { Face, FloorUse, Ring, SiteResult } from '../engine';
+import type { Design, Envelope, Face, FloorUse, Ring, RoadInput, SiteResult } from '../engine';
 import type { DesignId, Regime } from '../store';
+import type { RoadFC, WaterwayFC } from '../data/load';
 import { FRONTAGE_STRIP_LINE, SHADOW_NEIGHBOUR, SHADOW_SCHEME } from './sun/palette';
 
 type RGBA = [number, number, number, number];
 
-import { USE_COLOURS } from './mapPalette';
+import { dividerColour, finishColour, GROUND_COLOUR, USE_COLOURS } from './mapPalette';
+import { buildSchemeDetail, type DetailLine, type DetailSolid, type SchemeDetail } from './schemeDetail';
+import { lightDirection, type StudyLight } from './studyLight';
 // The legal volume is marigold glass; a rule pointed at in the panel lights up magenta.
 const ENVELOPE: RGBA = [236, 172, 40, 62];
 const ENVELOPE_HI: RGBA = [208, 21, 107, 110];
@@ -31,6 +34,7 @@ export interface ShadowLayerData {
   scheme: Ring[][];
   neighbours: Ring[][];
   strips: Ring[];
+  sun: StudyLight;
 }
 
 export interface LayerState {
@@ -39,6 +43,10 @@ export interface LayerState {
   design: DesignId;
   hoverRule: string | null;
   showMassing: boolean;
+  detailed: boolean;
+  roads: readonly RoadInput[];
+  mappedRoads: RoadFC | null;
+  mappedWaterways: WaterwayFC | null;
   onHoverRule(id: string | null): void;
 }
 
@@ -83,6 +91,32 @@ interface FloorDatum {
   use: FloorUse;
 }
 
+// Retain each scheme's geometry for this immutable result, including across toggles and rule hovers.
+interface CachedDetail {
+  mappedRoads: RoadFC | null;
+  mappedWaterways: WaterwayFC | null;
+  detail: SchemeDetail;
+}
+const detailCache = new WeakMap<SiteResult, Map<Design, CachedDetail>>();
+function detailFor(r: SiteResult, d: Design, roads: readonly RoadInput[], mappedRoads: RoadFC | null, mappedWaterways: WaterwayFC | null, envelope: Envelope): SchemeDetail {
+  let byDesign = detailCache.get(r);
+  if (!byDesign) detailCache.set(r, byDesign = new Map());
+  let cached = byDesign.get(d);
+  if (!cached || cached.mappedRoads !== mappedRoads || cached.mappedWaterways !== mappedWaterways) {
+    cached = { mappedRoads, mappedWaterways, detail: buildSchemeDetail(d, r.plotLocal, r.origin, roads, mappedRoads, mappedWaterways, envelope) };
+    byDesign.set(d, cached);
+  }
+  return cached.detail;
+}
+
+export function studyLighting(sun: StudyLight | null): LightingEffect {
+  const direction = lightDirection(sun);
+  const ambient = new AmbientLight({ intensity: direction ? .88 : 1.25 });
+  return new LightingEffect(direction ? {
+    ambient, key: new DirectionalLight({ direction, intensity: .65 }),
+  } : { ambient });
+}
+
 export function buildLayers(s: LayerState): Layer[] {
   const r = s.result;
   if (!r) return [];
@@ -125,7 +159,28 @@ export function buildLayers(s: LayerState): Layer[] {
   }
 
   const design = r.designs.find((d) => d.id === s.design);
-  if (s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime) {
+  const detail = env && !env.empty && s.detailed && s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime
+    ? detailFor(r, design, s.roads, s.mappedRoads, s.mappedWaterways, env) : null;
+  if (detail?.solids.length) {
+    if (detail.ground.length) layers.unshift(new SolidPolygonLayer<Ring[]>({
+      ...common, id: 'scheme-ground', data: detail.ground,
+      getPolygon: p => lifted(p, .025) as never, getFillColor: GROUND_COLOUR,
+      extruded: false, material: false,
+    }));
+    layers.push(new SolidPolygonLayer<DetailSolid>({
+      ...common, id: 'scheme-detail-solids', data: detail.solids, extruded: true,
+      getPolygon: d => d.polygon as never, getElevation: d => d.height,
+      getFillColor: d => finishColour(d.use, d.finish),
+      material: { ambient: .81, diffuse: .61, shininess: 8, specularColor: [18, 18, 18] },
+    }));
+    if (detail.lines.length) layers.push(new PathLayer<DetailLine>({
+      ...common, id: 'scheme-detail-lines', data: detail.lines,
+      getPath: d => d.path, getColor: d => dividerColour(d.use),
+      getWidth: d => d.kind === 'louvre' ? .13 : .10,
+      widthUnits: 'meters', widthMinPixels: .6, widthMaxPixels: 2, billboard: true,
+      capRounded: false,
+    }));
+  } else if (s.showMassing && design && selectableConcept(design) && schemeEnvelope(design) === s.regime) {
     const floors: FloorDatum[] = [];
     for (const f of design.floors) {
       for (const poly of f.polygons) {
@@ -152,6 +207,7 @@ export function buildLayers(s: LayerState): Layer[] {
 
   if (env && !env.empty && env.faces.length) {
     const hi = s.hoverRule;
+    const envelopeColour: RGBA = detail?.solids.length ? [236, 172, 40, 36] : ENVELOPE;
     layers.push(
       new SolidPolygonLayer<Face>({
         ...common,
@@ -161,8 +217,8 @@ export function buildLayers(s: LayerState): Layer[] {
         extruded: false,
         pickable: true,
         getPolygon: (f) => f.points as never,
-        getFillColor: (f) => (hi && f.ruleId === hi ? ENVELOPE_HI : ENVELOPE),
-        updateTriggers: { getFillColor: hi },
+        getFillColor: (f) => (hi && f.ruleId === hi ? ENVELOPE_HI : envelopeColour),
+        updateTriggers: { getFillColor: [hi, !!detail?.solids.length] },
         // No culling: in interleaved mode the effective winding flips with the camera, so culling hid
         // different faces from different angles (checked in the browser). Faces are still oriented
         // outward by the engine (tested) in case a renderer needs it.
