@@ -1,3 +1,4 @@
+import { schemeEnvelope } from '../engine/designStatus';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp, type DesignId } from '../store';
 import { loadSiteData } from '../data/load';
@@ -449,9 +450,11 @@ function ResultNotice() {
 function MapCaption({ showMassing }: { showMassing: boolean }) {
   const design = useApp(s => s.result?.designs.find(d => d.id === s.design));
   const hasPlot = useApp(s => !!s.plot);
+  const regime = useApp(s => s.regime);
   const quality = useApp(s => s.mapQuality);
   return <div className="map-caption flex-none border-t border-[var(--c-line)] bg-[var(--c-surface)] px-3 py-1 text-xs leading-snug" data-testid="map-caption">
-    {hasPlot && showMassing && design && selectableConcept(design) ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
+    {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) === regime ? <div data-testid="scheme-map-label" className="font-medium">Scheme {design.id}{!design.feasible ? ' (conditional, does not fit)' : ''}, {design.floors.length} storeys · Roof deck {(design.heights?.roofDeckM ?? design.roofDeckM).toFixed(1)} m (23 m line, R19) · Top {(design.heights?.topM ?? design.heightM).toFixed(1)} m ({heightPlaneCaption(design, 'map')})</div> : null}
+    {hasPlot && showMassing && design && selectableConcept(design) && schemeEnvelope(design) !== regime && <div data-testid="scheme-envelope-notice">Scheme {design.id} is hidden while comparing the other volume. Select its {schemeEnvelope(design) === 'lowrise' ? 'low-rise' : 'high-rise / extra-large'} envelope to see it.</div>}
     <div id="map-legend" className="flex flex-wrap gap-x-3 text-[var(--c-ink-2)]"><span>Dashed brown: ย.10</span><span>Magenta: plot</span><span>Grey: buildings</span><span>Blue: water</span>{hasPlot && <><span>Teal: road-facing side</span><span>Gold: allowed volume</span><span>Blue-grey: scheme</span></>}
       {quality > 0 && <span role="status" data-testid="map-quality">Reduced map detail for smoother movement</span>}</div>
   </div>;

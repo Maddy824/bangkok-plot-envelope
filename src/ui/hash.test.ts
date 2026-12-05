@@ -201,3 +201,47 @@ it('only plot placements and building type changes warrant a new history entry',
   ]) expect(historyChange({ ...base, ...change }, base)).toBe('replace');
   expect(historyChange({ ...base, coordinateDraft: 'draft', inputVersion: 3 }, base)).toBeNull();
 });
+
+it.each([
+  ['w=osm-24910882:bad', /osm-24910882.*mapped.*width/i],
+  ['w=osm-24910882:', /osm-24910882.*mapped.*width/i],
+  ['w=osm-24910882:100', /osm-24910882.*80 m/i],
+  ['b=bad', /bonus.*0%/i],
+  ['b=99', /bonus.*20%/i],
+  ['d=old', /scheme.*A/i],
+  ['r=old', /regime.*low-rise/i],
+  ['off=R999', /R999.*enabled/i],
+] as const)('damaged link %s states the fallback', (setting, message) => {
+  expect(restoreHash('#'+GOOD+'&'+setting).problem).toMatch(message);
+});
+it('empty width retains mapped road width and obsolete plot key is disclosed', () => {
+  expect(restoreHash('#'+GOOD+'&w=osm-24910882:').saved.widthOverrides).toEqual({});
+  expect(restoreHash('#plot=100.57,13.73;100.571,13.73;100.57,13.731&t=condo').problem).toMatch(/plot.*empty/i);
+});
+
+it('ambiguous repeated settings and malformed road identifiers are disclosed', () => {
+  const r = restoreHash('#'+GOOD+'&b=10&b=20&w=%25:12,osm-1:10,osm-1:12');
+  expect(r.problem).toMatch(/bonus.*first/i);
+  expect(r.problem).toMatch(/road width.*mapped/i);
+  expect(r.problem).toMatch(/osm-1.*12 m/i);
+  expect(r.saved.farBonusPct).toBe(10);
+  expect(r.saved.widthOverrides).toEqual({'osm-1':12});
+});
+
+it('restores the sixth side of an old stepped-plot frontage link', async () => {
+  const { makeFrame } = await import('../engine/geo');
+  const plot = [[1,0],[40,0],[40,100],[.5000013,100],[.5000013,99],[0,99]].map(p => makeFrame([100.57,13.737]).toLngLat(p as [number,number]));
+  const link = readHash('#p='+plot.map(p=>p.join(',')).join(';')+'&f=5:');
+  expect(link.problem).toBeNull();
+  expect(link.saved.frontageOverride).toEqual({5:null});
+});
+
+it('maps an old frontage index by physical side rather than its new index, and rejects a removed diagonal', async () => {
+  const { makeFrame } = await import('../engine/geo');
+  const plot = [[0,0],[39.8,0],[40,.2],[40,40],[0,40]].map(p => makeFrame([100.57,13.737]).toLngLat(p as [number,number]));
+  const prefix = '#p='+plot.map(p=>p.join(',')).join(';');
+  expect(readHash(prefix+'&f=2:').saved.frontageOverride).toEqual({3:null});
+  expect(readHash(prefix+'&f=1:').problem).toMatch(/frontage choices/i);
+  const saved = restoreHash(prefix).saved;
+  expect(readHash(encodeHash({...saved,frontageOverride:{2:null}})).saved.frontageOverride).toEqual({2:null});
+});

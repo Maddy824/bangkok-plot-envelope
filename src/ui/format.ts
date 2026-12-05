@@ -28,8 +28,8 @@ export const EXAMPLE_PLOT: LngLat[] = [
 ];
 
 /** The same vertical tolerance as the R17/R18 checklist; do not round a failure into a pass. */
-export function planeMarginNote(margin: number): string {
-  if (!Number.isFinite(margin)) return '';
+export function planeMarginNote(margin: number | null): string {
+  if (margin === null || !Number.isFinite(margin)) return '';
   if (margin < -ASSUMPTIONS.heightPlaneToleranceM) {
     const excess = -margin;
     return excess < 0.05 ? `, ${n2(excess * 1000)} mm over it` : `, ${n1(excess)} m over it`;
@@ -42,6 +42,6 @@ export function planeMarginNote(margin: number): string {
 export function heightPlaneCaption(d: Design, style: 'card' | 'report' | 'map' = 'card'): string {
   const check = d.checks.find(c => !c.notChecked && (c.ruleId === 'R17' || c.ruleId === 'R18'));
   if (!check) return 'height plane not checked';
-  const note = style === 'map' ? '' : planeMarginNote(d.heights?.heightPlaneMarginM ?? NaN);
+  const note = style === 'map' ? '' : planeMarginNote(d.heights?.heightPlaneMarginM ?? null);
   return style === 'report' ? `tested against the height plane (${check.ruleId})${note}` : `height plane, ${check.ruleId}${note}`;
 }

@@ -1,3 +1,4 @@
+import { schemeEnvelope } from '../../engine/designStatus';
 // One A4 feasibility summary; the browser prints the same sheet shown in the preview.
 import './report.css';
 import { RuleSource, RuleIdLink } from '../RuleSource';
@@ -124,7 +125,7 @@ export default function Report({ onClose, showMassing }: { onClose(): void; show
   const designs = result?.designs ?? [];
   const rejectedTower = designs.find(d=>d.id==='B' && !d.feasible && selectableConcept(d));
   const rejected = designs.filter(d=>!d.feasible && d!==rejectedTower);
-  const shownDesign = showMassing ? designs.find(d=>d.id===selected && selectableConcept(d)) : undefined;
+  const shownDesign = showMassing ? designs.find(d=>d.id===selected && selectableConcept(d) && schemeEnvelope(d) === regime) : undefined;
   const rules = useMemo(() => (result ? rulesToPrint(result, !!data && !data.waterways) : []), [result, data]);
   const ok = !!result?.ok && !!t;
   const pages = 'A4, 1 page';

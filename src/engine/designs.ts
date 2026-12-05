@@ -47,7 +47,7 @@ const fmt = (x: number, d = 0) => x.toLocaleString('en-US', { minimumFractionDig
  * from the rounded top height. R18 can be the governing height-plane check. */
 function planeSummary(d: Design): string {
   const check = d.checks.find(c => c.ruleId === 'R17' || c.ruleId === 'R18');
-  return check?.status === 'pass' ? (d.heights!.heightPlaneMarginM < 0 ? `at the height plane (${check.ruleId}, within 1 mm tolerance)` : `under the height plane (${check.ruleId})`)
+  return check?.status === 'pass' ? ((d.heights?.heightPlaneMarginM ?? 0) < 0 ? `at the height plane (${check.ruleId}, within 1 mm tolerance)` : `under the height plane (${check.ruleId})`)
     : check?.status === 'fail' ? `exceeds the height plane (${check.ruleId})` : 'height plane not checked';
 }
 
@@ -65,8 +65,12 @@ function rememberSeeds(ctx: DesignContext, seeds: TrimSeed[]) {
 
 /** Units (or rooms) on the type's floors. */
 function unitsOf(floors: Floor[], ctx: DesignContext): UnitCount {
-  return countUnits(ctx.def, sumArea(floors.filter((f) => f.use === ctx.def.floorUse)), ctx.mix);
+  const main = floors.filter(f => f.use === ctx.def.floorUse);
+  return countUnits(ctx.def, sumArea(main), ctx.mix, largestPlate(main));
 }
+
+/** Use the largest connected gross plate as an upper bound, not a room layout. */
+const largestPlate = (floors: Floor[]) => Math.max(0, ...floors.flatMap(f => f.polygons.map(p => multiArea([p]))));
 
 /** Gross area of the type's own floors (e.g. office floors; lobby and parking excluded). */
 const useArea = (floors: Floor[], ctx: DesignContext) => sumArea(floors.filter((f) => f.use === ctx.def.floorUse));
@@ -96,7 +100,7 @@ export function farArea(floors: Floor[], opts: { disabledRules: string[] }): num
 
 const spacesOn = (f: Floor) => (f.use === 'parking' ? Math.floor(f.areaM2 / ASSUMPTIONS.parkingM2PerSpace) : f.use === 'lobby' ? Math.floor(Math.max(0, f.areaM2 - ASSUMPTIONS.lobbyM2) / ASSUMPTIONS.parkingM2PerSpace) : 0);
 
-function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignContext, summary: string): Design {
+function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignContext, summary: string, envelopeRegime: Regime = id === 'B' ? 'highrise' : 'lowrise'): Design {
   const gfa = floors.reduce((s, f) => s + f.areaM2, 0);
   const footprint = floors.length ? floors[0].areaM2 : 0;
   const top = floors[floors.length - 1];
@@ -105,6 +109,7 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
   const u = unitsOf(floors, ctx);
   const d: Design = {
     id,
+    envelopeRegime,
     name,
     summary,
     floors,
@@ -128,7 +133,7 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
     topM: height,
     highRiseLineM: RULES.R19.params.highRiseM,
     isHighRise: d.isHighRise,
-    heightPlaneMarginM: plane.margin,
+    heightPlaneMarginM: Number.isFinite(plane.margin) ? plane.margin : null,
   };
   if (u.byEntry.length) d.unitBreakdown = u.byEntry;
   d.farShareOfCap = d.far / ctx.totals.farCap;
@@ -136,6 +141,12 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
   const frontage = regime === 'highrise' ? r24Check(ctx.edges, ctx.roads, ctx.roadNetwork, gfa, ctx.opts) : null;
   d.checks = [...(frontage ? [frontage] : []), ...checksFor(d, regime, ctx, plane)];
   if (!usable(d,ctx)) d.checks.unshift({ruleId:'ASSUMPTION',label:'Usable building concept',required:ctx.def.units.kind === 'none' ? 'At least one office floor' : `At least one of the proposed ${ctx.def.unitNoun}`,actual:noUseReason(d,ctx),status:'fail'});
+  const largest = largestPlate(floors.filter(f => f.use === ctx.def.floorUse));
+  const oversized = u.byEntry.filter(e => e.sizeM2 > largest);
+  if (largest > 0 && oversized.length) {
+    d.checks.unshift({ ruleId: 'ASSUMPTION', label: 'Unit / room size', required: 'A unit or room must fit on one connected floor plate',
+      actual: `${oversized.map(e => `${e.label} (${e.sizeM2} m²)`).join(', ')} not counted: larger than the biggest main-use floor part (${fmt(largest, 1)} m² gross).`, status: 'warn' });
+  }
   d.feasible = floors.length > 0 && !d.checks.some((c) => c.status === 'fail');
   return d;
 }
@@ -143,7 +154,7 @@ function finish(id: Design['id'], name: string, floors: Floor[], ctx: DesignCont
 /** Recheck a candidate from a stricter search, without changing its geometry
  * or parking layout. A relaxed bounded search must not discard that option. */
 export function retainDesign(prior: Design, ctx: DesignContext): Design {
-  const d = finish(prior.id, prior.name, prior.floors, ctx, '');
+  const d = finish(prior.id, prior.name, prior.floors, ctx, '', prior.envelopeRegime);
   d.summary = `Retained the fitting ${prior.floors.length}-storey option from the stricter search; all remaining checks reapplied. Roof deck ${fmt(d.roofDeckM, 1)} m, top ${fmt(d.heightM, 1)} m, ${planeSummary(d)}.`;
   if (prior.binding?.label==='Smaller fitting alternative') {
     d.summary += ' ' + prior.binding.detail;
@@ -492,7 +503,7 @@ export function recoverDesign(ctx: DesignContext, attempts: Design[]): Design | 
         continue;
       }
       tried++;
-      const d = finish('C',hr?'Reduced high-rise / extra-large':'Reduced low-rise',floors,ctx,'');
+      const d = finish('C',hr?'Reduced high-rise / extra-large':'Reduced low-rise',floors,ctx,'',seed.id === 'B' ? 'highrise' : 'lowrise');
       if (!d.feasible) continue;
       const original = seed.floors;
       const failures = attempts.find(a=>a.id===seed.id)?.checks.filter(c=>c.status==='fail').map(c=>c.ruleId) ?? [];
@@ -608,7 +619,7 @@ export function designC(ctx: DesignContext, a: Design): Design | null {
         }
         if (floors.length < 2) continue;
         assignParking(floors,ctx,1);
-        const d = finish('C','Garden low-rise',floors,ctx,'');
+        const d = finish('C','Garden low-rise',floors,ctx,'',a.envelopeRegime);
         if (!d.feasible || d.footprintM2 >= a.footprintM2-1e-6 || d.gfaM2 >= a.gfaM2-1e-6) continue;
         d.variant = `Smaller block ${axis === dir ? (fromLow ? 'at the back' : 'at the front') : 'along one side'}, with a larger open garden`;
         d.binding = {ruleId:'ASSUMPTION',label:'Garden and lower massing',detail:`Voluntarily reserves about ${fmt(100*(1-fraction))}% of A’s footprint for additional open land${d.floors.length === a.floors.length-1 ? ', with one fewer storey' : d.floors.length < a.floors.length ? ', with fewer storeys' : ''}.`};

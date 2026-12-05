@@ -1,10 +1,11 @@
 // URL hash <-> app state, so a reload or a shared link restores the same study.
 // Format: #p=lon,lat;lon,lat;...&t=condo&w=roadId:12.0,...&off=R14,R21&b=10&d=A&r=lowrise&u=studio:28:30,1-bed:35:55
 // f=side:roadId,side: (zero-based cleaned side, empty ID = no road; absent = automatic)
+// fv=2 identifies conservative side numbering; absent means the historical cleaner.
 // (u = unit mix, label:size m²:share %, labels percent-encoded; absent = the engine's default mix)
 import type { BuildingType, LngLat, UnitMixEntry } from '../engine/types';
 import { plotSides } from '../engine/plotSides';
-import { BUILDING_TYPES } from '../engine/rules';
+import { BUILDING_TYPES, RULES } from '../engine/rules';
 import type { AppState, DesignId, Regime } from '../store';
 import { TIME_MIN, TIME_MAX, validDateISO } from './sun/time';
 import { checkLabel, checkShare, checkSize, MAX_ROWS } from './assumptions/unitMix';
@@ -27,7 +28,9 @@ export function decodeUnitMix(raw: string): { mix: UnitMixEntry[] } | { problem:
   for (let k = 0; k < parts.length; k++) {
     const f = parts[k].split(':');
     if (f.length !== 3) return why(`entry ${k + 1} is not name:size:share`);
-    const label = checkLabel(decode(f[0]));
+    let name: string;
+    try { name = decodeURIComponent(f[0]); } catch { return why(`entry ${k+1}: invalid name encoding`); }
+    const label = checkLabel(name);
     if (!label.ok) return why(`entry ${k + 1}: ${label.reason}`);
     const size = checkSize(f[1]);
     if (!size.ok) return why(`${label.value}: ${size.reason}`);
@@ -58,7 +61,7 @@ export function encodeHash(s: HashState): string {
   const w = Object.entries(s.widthOverrides);
   if (w.length) parts.push('w=' + w.map(([k, v]) => `${encodeURIComponent(k)}:${v}`).join(','));
   const f = Object.entries(s.frontageOverride ?? {});
-  if (f.length) parts.push('f=' + f.map(([i,id]) => `${i}:${id === null ? '' : encodeURIComponent(id)}`).join(','));
+  if (f.length) parts.push('f=' + f.map(([i,id]) => `${i}:${id === null ? '' : encodeURIComponent(id)}`).join(','), 'fv=2');
   if (s.disabledRules.length) parts.push('off=' + s.disabledRules.map(encodeURIComponent).join(','));
   if (s.farBonusPct) parts.push('b=' + s.farBonusPct);
   if (s.design !== 'A') parts.push('d=' + s.design);
@@ -71,7 +74,7 @@ export function encodeHash(s: HashState): string {
 
 /** Max corners accepted from a link (the engine refuses more; this stops a huge hash before any work). */
 export const MAX_HASH_CORNERS = 200;
-const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u', 'f', 'scheme', 'sun'];
+const KNOWN = ['p', 't', 'w', 'off', 'b', 'd', 'r', 'u', 'f', 'fv', 'scheme', 'sun'];
 const decode = (x: string) => {
   try {
     return decodeURIComponent(x);
@@ -111,6 +114,10 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
     problem = 'This link could not be read, so the study starts empty. Draw a plot or try the example.';
   }
   const more: string[] = [];
+  const names: Record<string, string> = { p:'plot', t:'building type', w:'road widths', off:'rule switches', b:'FAR bonus', d:'scheme', r:'envelope regime', u:'unit mix' };
+  for (const [key, name] of Object.entries(names)) if (params.getAll(key).length > 1)
+    more.push(`This link repeats the ${name} setting; using the first occurrence.`);
+  for (const key of new Set(params.keys())) if (!KNOWN.includes(key)) more.push(`Unknown link setting "${key}" ignored.${p === null ? ' The plot starts empty.' : ''}`);
   const t = params.get('t');
   if (t != null) {
     if (isBuildingType(t)) out.buildingType = t as BuildingType;
@@ -118,6 +125,7 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   }
   // u= is read from the raw hash: URLSearchParams would decode the labels' escaped "," and ":" before the split.
   const u = /(?:^|&)u=([^&]*)/.exec(raw);
+  if (params.has('u') && !u) more.push('The unit mix in this link was not used (invalid encoding); the default mix applies.');
   if (u) {
     const r = decodeUnitMix(u[1]);
     if ('mix' in r) out.unitMix = r.mix;
@@ -129,9 +137,12 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
   if (params.has('f') && !f) more.push('The frontage choices in this link were not used (invalid encoding); automatic detection applies.');
   if (f) {
     const choices: NonNullable<HashState['frontageOverride']> = {};
-    const count = plotSides(out.plot ?? null).length;
+    const sides = plotSides(out.plot ?? null);
+    const version = params.get('fv');
+    const savedSides = version === '2' ? sides : plotSides(out.plot ?? null, true);
+    const count = savedSides.length;
     const entries = f[1].split(',');
-    let valid = count > 0 && entries.length <= count && params.getAll('f').length === 1;
+    let valid = count > 0 && entries.length <= count && params.getAll('f').length === 1 && (version === null || version === '2') && params.getAll('fv').length <= 1;
     for (const entry of entries) {
       if (!valid) break;
       const match = /^(0|[1-9]\d*):([^:]*)$/.exec(entry);
@@ -139,35 +150,63 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
       const index = Number(match[1]);
       let id: string;
       try { id = decodeURIComponent(match[2]); } catch { valid = false; break; }
-      if (index >= count || Object.hasOwn(choices,index) || id.length > 128 ||
+      // Old indices describe the previous cleaner's physical sides. Only
+      // an identical segment can inherit that choice; never guess at a split.
+      const side = savedSides[index];
+      const mapped = side && sides.find(s => s.line.every((p,k) => p[0] === side.line[k][0] && p[1] === side.line[k][1]))?.index;
+      if (mapped === undefined || Object.hasOwn(choices,mapped) || id.length > 128 ||
           (id !== '' && !/^[A-Za-z0-9_-]+$/.test(id)) ||
           ['__proto__','constructor','prototype'].includes(id)) { valid = false; break; }
-      choices[index] = id || null;
+      choices[mapped] = id || null;
     }
     if (valid) out.frontageOverride = choices;
-    else more.push('The frontage choices in this link were not used (invalid side or road identifier); automatic detection applies.');
+    else more.push('The frontage choices in this link were not used (invalid or changed side, or invalid road identifier); automatic detection applies.');
   }
   const w = params.get('w');
-  if (w) {
+  if (w !== null) {
     out.widthOverrides = {};
     for (const kv of w.split(',')) {
       const i = kv.lastIndexOf(':');
-      const v = Number(kv.slice(i + 1));
-      if (i > 0 && Number.isFinite(v)) out.widthOverrides[decode(kv.slice(0, i))] = Math.min(80, Math.max(2, v));
+      const id = i > 0 ? decode(kv.slice(0, i)) : '';
+      const rawWidth = kv.slice(i + 1).trim();
+      const v = rawWidth === '' ? NaN : Number(rawWidth);
+      if (!/^[A-Za-z0-9_-]+$/.test(id) || !Number.isFinite(v) || ['__proto__','constructor','prototype'].includes(id)) {
+        more.push(`Road width ${id || '(missing road identifier)'} in this link was unusable; ${Object.hasOwn(out.widthOverrides,id) ? `retaining the earlier ${out.widthOverrides[id]} m width` : 'the mapped road width applies'}.`);
+        continue;
+      }
+      const width = Math.min(80, Math.max(2, v));
+      if (Object.hasOwn(out.widthOverrides,id)) more.push(`Road width ${id} is repeated in this link; using the last valid width, ${width} m.`);
+      out.widthOverrides[id] = width;
+      if (width !== v) more.push(`Road width ${id} in this link was out of range (${v} m); using ${width} m.`);
     }
   }
   const off = params.get('off');
-  if (off) out.disabledRules = off.split(',').filter(Boolean).map(decode);
-  const b = Number(params.get('b'));
-  if (Number.isFinite(b) && b > 0) out.farBonusPct = Math.min(20, b);
+  if (off) {
+    out.disabledRules = off.split(',').filter(Boolean).map(decode).filter(id => {
+      if (Object.hasOwn(RULES, id)) return true;
+      more.push(`Unknown rule ${id} in this link ignored; known rules stay enabled unless explicitly switched off.`);
+      return false;
+    });
+  }
+  const bonus = params.get('b');
+  if (bonus !== null) {
+    const b = bonus.trim() === '' ? NaN : Number(bonus);
+    if (Number.isFinite(b) && b >= 0 && b <= 20) out.farBonusPct = b;
+    else {
+      out.farBonusPct = Number.isFinite(b) ? Math.min(20, Math.max(0, b)) : 0;
+      more.push(`The FAR bonus in this link was unusable or out of range; using ${out.farBonusPct}%.`);
+    }
+  }
   const d = params.get('d');
   if (d === 'A' || d === 'B' || d === 'C') out.design = d as DesignId;
+  else if (d !== null) more.push(`Unknown scheme "${d}" in this link; starting with scheme A.`);
   const r = params.get('r');
   if (r === 'lowrise' || r === 'highrise') out.regime = r as Regime;
+  else if (r !== null) more.push(`Unknown envelope regime "${r}" in this link; using low-rise.`);
   const scheme = params.get('scheme');
   if (scheme !== null) {
     if (scheme === 'hidden' && params.getAll('scheme').length === 1) out.showMassing = false;
-    else more.push('The scheme visibility in this link was not used.');
+    else more.push('The scheme visibility in this link was not used; the scheme is shown.');
   }
   const sun = params.get('sun');
   if (sun !== null) {
@@ -175,7 +214,7 @@ export function readHash(hash: string): { saved: Saved; problem: string | null }
     const minutes = Number(match?.[2]);
     if (match && validDateISO(match[1]) && minutes >= TIME_MIN && minutes <= TIME_MAX && params.getAll('sun').length === 1 && out.plot)
       out.sun = { dateISO: match[1], minutes };
-    else more.push('The sun date or time in this link was not used.');
+    else more.push('The sun date or time in this link was not used; the sun study starts closed.');
   }
   if (more.length) problem = [problem, ...more].filter(Boolean).join(' ');
   return { saved: out, problem };
